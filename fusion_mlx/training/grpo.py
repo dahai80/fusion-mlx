@@ -247,9 +247,7 @@ class GRPOTrainer:
             ref_lps = mx.array(sample["ref_logprobs"])
             advantage = mx.array(sample["advantage"])
             ratio = mx.exp(per_token - ref_lps)
-            w = mx.stop_gradient(
-                mx.clip(ratio, None, 1 + self.config.cispo_epsilon)
-            )
+            w = mx.stop_gradient(mx.clip(ratio, None, 1 + self.config.cispo_epsilon))
             obj = w * advantage * per_token
             losses.append(-mx.mean(obj))
             ratios.append(mx.mean(ratio))

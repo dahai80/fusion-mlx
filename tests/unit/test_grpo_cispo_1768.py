@@ -195,9 +195,7 @@ class TestBackcompat:
         assert float(mean_ratio) > 0
 
     def test_ref_logprob_returns_sequence_sum(self):
-        trainer = GRPOTrainer(
-            GradModel(), FakeTokenizer(), "fake-path", GRPOConfig()
-        )
+        trainer = GRPOTrainer(GradModel(), FakeTokenizer(), "fake-path", GRPOConfig())
         calls = {}
 
         def fake_detail(prompt_ids, completion_ids):
