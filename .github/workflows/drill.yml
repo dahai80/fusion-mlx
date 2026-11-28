@@ -1,0 +1,47 @@
+name: drill
+
+# #1762 (companion to fusion#8 login-outage postmortem): on-demand
+# login-latency drill for the self-hosted runner fleet (capped at 2).
+# Dispatch-only — never runs on push/PR, does NOT touch the CI matrix.
+# Bounded smoke (~2-5 min) + an observational gateway-latency probe that
+# records whether CI load pushes the gateway :11432 past the fusion#8
+# <2s bar. The probe is non-failing: it is a measurement, not a gate.
+
+on:
+    workflow_dispatch:
+
+concurrency:
+    group: drill-${{ github.run_id }}
+    cancel-in-progress: false
+
+jobs:
+    smoke:
+        runs-on: macos-latest
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Bounded unit smoke (shared venv, isolated fallback)
+              run: |
+                  set -eu
+                  if [ -f /Users/dahai/fusion/.venv/bin/activate ]; then
+                      source /Users/dahai/fusion/.venv/bin/activate
+                  else
+                      python3 -m venv .venv-drill
+                      source .venv-drill/bin/activate
+                      pip install -q pytest pyyaml
+                  fi
+                  python -c "import sys; print('drill python:', sys.version.split()[0])"
+                  python -m pytest tests/unit/test_dependency_lock.py -q
+
+            - name: Gateway latency probe (observational, non-failing)
+              run: |
+                  for i in 1 2 3; do
+                      t=$(curl -so /dev/null -w "%{time_total}" --max-time 5 http://127.0.0.1:11432/health || true)
+                      if [ -n "$t" ]; then
+                          echo "probe $i: gateway /health ${t}s (fusion#8 bar: <2s)"
+                      else
+                          echo "probe $i: gateway unreachable (observational, not a drill failure)"
+                      fi
+                      sleep 1
+                  done
