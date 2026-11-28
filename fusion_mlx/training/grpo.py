@@ -35,6 +35,27 @@ class GRPOConfig:
     # final adapters.safetensors, the pre-#1564 behavior).
     save_every: int = 0
     reward_timeout: float = 30.0
+    # #1768: policy objective. "grpo" keeps the PPO-clipped sequence-level
+    # loss (bit-identical to the pre-#1768 behavior); "cispo" uses the
+    # MiniMax-M1 importance-sampling reweighted objective (arXiv 2506.10985):
+    # token-level, IS weight clamped from above and treated as a constant so
+    # clipped-away ratios cannot starve the gradient on long rollouts.
+    objective: str = "grpo"
+    # CISPO epsilon: IS weight is clamped to max=1+cispo_epsilon (paper
+    # default 1.0 -> clip at 2.0).
+    cispo_epsilon: float = 1.0
+
+    def __post_init__(self):
+        # Fail visibly on unknown objectives (route handlers construct this
+        # config from arbitrary JSON bodies).
+        if self.objective not in ("grpo", "cispo"):
+            raise ValueError(
+                f"GRPOConfig.objective must be 'grpo' or 'cispo', got {self.objective!r}"
+            )
+        if self.cispo_epsilon <= 0:
+            raise ValueError(
+                f"GRPOConfig.cispo_epsilon must be > 0, got {self.cispo_epsilon}"
+            )
 
     def to_dict(self):
         return {k: getattr(self, k) for k in self.__dataclass_fields__}
@@ -179,8 +200,10 @@ class GRPOTrainer:
             return [0.0 for _ in rewards]
         return [(r - mean) / (std + eps) for r in rewards]
 
-    def _ref_logprob(self, prompt_ids, completion_ids):
+    def _ref_logprob_detail(self, prompt_ids, completion_ids):
         # Load base model (no adapter), score, evict. Standalone load-and-evict.
+        # Returns (sum_logprob, per_token_logprobs list). #1768: CISPO needs
+        # per-token reference logprobs for the token-level IS weight.
         import gc
 
         import mlx_lm.utils as mlx_utils
@@ -189,12 +212,53 @@ class GRPOTrainer:
         try:
             from fusion_mlx.training.logprob import compute_logprob
 
-            total, _, _ = compute_logprob(model, prompt_ids, completion_ids)
-            return total
+            total, _, per_token = compute_logprob(model, prompt_ids, completion_ids)
+            return total, per_token
         finally:
             del model
             gc.collect()
             mx.clear_cache()
+
+    def _ref_logprob(self, prompt_ids, completion_ids):
+        # Sequence-sum form kept for the PPO path and back-compat.
+        total, _ = self._ref_logprob_detail(prompt_ids, completion_ids)
+        return total
+
+    def _cispo_loss(self, model, batch):
+        # #1768: CISPO objective (MiniMax-M1, arXiv 2506.10985). Token-level:
+        #   w_t = stop_gradient(clip(ratio_t, max=1 + cispo_epsilon))
+        #   obj = mean_t(w_t * advantage * policy_logprob_t); loss = -obj
+        # The IS weight is a constant multiplier on the policy logprob, so
+        # the gradient never starves when a ratio clips away (the failure
+        # mode that motivates CISPO on long rollouts). ratio_t uses the
+        # per-token reference logprobs stored at sampling time
+        # ("ref_logprobs"); advantage and ref logprobs are constants.
+        losses = []
+        ratios = []
+        for sample in batch:
+            completion_ids = sample["completion_ids"]
+            if not completion_ids:
+                continue
+            prompt_ids = mx.array(sample["prompt_ids"])
+            completion_arr = mx.array(completion_ids)
+            per_token, _ = _seq_logprob_differentiable(
+                model, prompt_ids, completion_arr
+            )
+            ref_lps = mx.array(sample["ref_logprobs"])
+            advantage = mx.array(sample["advantage"])
+            ratio = mx.exp(per_token - ref_lps)
+            w = mx.stop_gradient(
+                mx.clip(ratio, None, 1 + self.config.cispo_epsilon)
+            )
+            obj = w * advantage * per_token
+            losses.append(-mx.mean(obj))
+            ratios.append(mx.mean(ratio))
+        if not losses:
+            # All-empty batch: zero loss, zero ratio (no NaNs into the optimizer).
+            return mx.array(0.0), mx.array(0.0)
+        loss = mx.mean(mx.stack(losses))
+        mean_ratio = mx.mean(mx.stack(ratios))
+        return loss, mean_ratio
 
     def _grpo_loss(self, model, batch):
         # batch: list of dicts {prompt_ids, completion_ids, ref_logprob, advantage}.
@@ -226,9 +290,12 @@ class GRPOTrainer:
     def train_step(self, prompts_batch):
         # One GRPO step over a batch of prompts. Samples completions, queries
         # rewards, computes advantages + reference logprobs, then takes one
-        # optimizer step on the PPO-clipped policy loss.
+        # optimizer step on the configured policy loss (#1768: PPO-clipped
+        # "grpo" or token-level "cispo").
         cfg = self.config
-        loss_value_and_grad = nn.value_and_grad(self.model, self._grpo_loss)
+        is_cispo = cfg.objective == "cispo"
+        loss_fn = self._cispo_loss if is_cispo else self._grpo_loss
+        loss_value_and_grad = nn.value_and_grad(self.model, loss_fn)
 
         all_samples = []
         all_rewards = []
@@ -241,15 +308,16 @@ class GRPOTrainer:
             all_rewards.extend(rewards)
 
             for comp_ids, adv in zip(completions, advantages):
-                ref_lp = self._ref_logprob(prompt_ids, comp_ids)
-                all_samples.append(
-                    {
-                        "prompt_ids": prompt_ids,
-                        "completion_ids": comp_ids,
-                        "ref_logprob": ref_lp,
-                        "advantage": adv,
-                    }
-                )
+                ref_lp, ref_per_token = self._ref_logprob_detail(prompt_ids, comp_ids)
+                sample = {
+                    "prompt_ids": prompt_ids,
+                    "completion_ids": comp_ids,
+                    "ref_logprob": ref_lp,
+                    "advantage": adv,
+                }
+                if is_cispo:
+                    sample["ref_logprobs"] = list(ref_per_token)
+                all_samples.append(sample)
 
         (loss, mean_ratio), grad = loss_value_and_grad(self.model, all_samples)
         self.optimizer.update(self.model, grad)
