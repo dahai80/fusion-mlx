@@ -6,6 +6,12 @@ name: drill
 # Bounded smoke (~2-5 min) + an observational gateway-latency probe that
 # records whether CI load pushes the gateway :11432 past the fusion#8
 # <2s bar. The probe is non-failing: it is a measurement, not a gate.
+#
+# #1762 follow-up: the smoke is dependency-light on purpose. The runner
+# host is not the dev workstation — no shared venv there, and importing
+# fusion_mlx pulls uvicorn/fastapi (first drill run failed on
+# ModuleNotFoundError in a bare fallback venv). Python + YAML sanity +
+# the gateway probe is what a fleet liveness drill needs.
 
 on:
     workflow_dispatch:
@@ -21,18 +27,23 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
-            - name: Bounded unit smoke (shared venv, isolated fallback)
+            - name: Dependency-light smoke (python + workflow YAML sanity)
               run: |
                   set -eu
-                  if [ -f /Users/dahai/fusion/.venv/bin/activate ]; then
-                      source /Users/dahai/fusion/.venv/bin/activate
-                  else
-                      python3 -m venv .venv-drill
-                      source .venv-drill/bin/activate
-                      pip install -q pytest pyyaml
-                  fi
                   python -c "import sys; print('drill python:', sys.version.split()[0])"
-                  python -m pytest tests/unit/test_dependency_lock.py -q
+                  python3 -m pip install -q pyyaml
+                  python3 - <<'EOF'
+                  import glob
+
+                  import yaml
+
+                  for path in sorted(glob.glob(".github/workflows/*.yml")):
+                      with open(path) as fh:
+                          doc = yaml.safe_load(fh)
+                      assert isinstance(doc, dict), path
+                      print(f"yaml ok: {path} (jobs: {len(doc.get('jobs', {}))})")
+                  print("smoke ok")
+                  EOF
 
             - name: Gateway latency probe (observational, non-failing)
               run: |
