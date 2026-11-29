@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Inkling-2 model registration for the pinned mlx-lm (0.32.3.dev8).
+
+Vendors mlx-lm PR 2086 (Inkling2LoopForConditionalGeneration) verbatim
+under ./inkling2/ and fills the 5 module paths the vendored code imports
+that the pinned mlx-lm lacks (they come from the post-#2082 "New models
+layout"): mlx_lm.layers.common, mlx_lm.layers.distributed,
+mlx_lm.layers.moe (SwitchLinear subset), mlx_lm.kernels.common, and
+mlx_lm.models.muse_spark.model (multi-GPU shard entry only; raises).
+
+Shim modules are registered into sys.modules ONLY when the real module
+is not importable, so a future mlx-lm upgrade that ships the new layout
+shadows these automatically.
+
+Once the pinned mlx-lm carries PR 2086 upstream this package can be
+removed along with the dispatch branch in
+fusion_mlx/utils/model_loading.py.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import logging
+import sys
+import types
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+PR_HEAD_SHA = "e2b5bbd04a2f0479d0f5da5eb58a90147d3f16ab"
+PR_URL = "https://github.com/ml-explore/mlx-lm/pull/2086"
+
+_APPLIED = False
+
+# qualname -> shim-relative file. Parents (mlx_lm.layers, mlx_lm.kernels,
+# mlx_lm.models.muse_spark) are created as namespace stubs when missing.
+_SHIM_MODULES = {
+    "mlx_lm.layers.common": "layers/common.py",
+    "mlx_lm.layers.distributed": "layers/distributed.py",
+    "mlx_lm.layers.moe": "layers/moe.py",
+    "mlx_lm.kernels.common": "kernels/common.py",
+    "mlx_lm.models.muse_spark.model": "models/muse_spark/model.py",
+}
+
+
+def _module_is_importable(qualname: str) -> bool:
+    if qualname in sys.modules:
+        return True
+    try:
+        importlib.import_module(qualname)
+        return True
+    except ImportError:
+        return False
+
+
+def _register_shim(qualname: str, rel_path: str) -> None:
+    if _module_is_importable(qualname):
+        logger.debug("inkling2 shim skipped, real module present: %s", qualname)
+        return
+
+    here = Path(__file__).parent
+    shim_root = here / "_shim"
+
+    parts = qualname.split(".")
+    for i in range(1, len(parts)):
+        prefix = ".".join(parts[:i])
+        if prefix in sys.modules or _module_is_importable(prefix):
+            continue
+        stub = types.ModuleType(prefix)
+        stub.__path__ = [str(shim_root.joinpath(*prefix.split(".")[2:]))]
+        sys.modules[prefix] = stub
+        logger.info("Registered stub parent %s for inkling2 shim", prefix)
+
+    file_path = shim_root / rel_path
+    spec = importlib.util.spec_from_file_location(qualname, str(file_path))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not create spec for shim {qualname}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[qualname] = module
+    spec.loader.exec_module(module)
+    logger.info("Registered inkling2 shim %s", qualname)
+
+
+def _register_shims() -> None:
+    for qualname, rel_path in _SHIM_MODULES.items():
+        _register_shim(qualname, rel_path)
+
+
+def _register_vendored_model() -> None:
+    qualname = "mlx_lm.models.inkling2"
+    if qualname in sys.modules:
+        return
+    here = Path(__file__).parent
+    pkg_dir = here / "inkling2"
+    init_file = pkg_dir / "__init__.py"
+    spec = importlib.util.spec_from_file_location(
+        qualname, str(init_file), submodule_search_locations=[str(pkg_dir)]
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not create spec for {qualname}")
+    module = importlib.util.module_from_spec(spec)
+    module.__package__ = qualname
+    sys.modules[qualname] = module
+    spec.loader.exec_module(module)
+    logger.info("Registered %s from %s", qualname, pkg_dir)
+
+
+def _register_model_type_aliases() -> None:
+    try:
+        import mlx_lm.utils as _utils
+
+        remapping = getattr(_utils, "MODEL_REMAPPING", None)
+        if isinstance(remapping, dict):
+            remapping.setdefault("inkling2_loop", "inkling2")
+    except Exception as e:
+        logger.debug("inkling2 model_type remapping skipped: %s", e)
+
+    base = sys.modules.get("mlx_lm.models.inkling2")
+    if base is not None:
+        sys.modules.setdefault("mlx_lm.models.inkling2_loop", base)
+
+
+def apply_inkling2_patch() -> bool:
+    """Register the vendored inkling2 model. Idempotent.
+
+    Must run before mlx_lm.load() encounters model_type inkling2_loop.
+
+    Returns True if freshly applied, False if already applied or mlx_lm
+    is not importable.
+    """
+    global _APPLIED
+    if _APPLIED:
+        return False
+
+    try:
+        import mlx_lm  # noqa: F401
+    except ImportError:
+        logger.debug("mlx_lm not importable — inkling2 patch skipped")
+        return False
+
+    _register_shims()
+    _register_vendored_model()
+    _register_model_type_aliases()
+
+    _APPLIED = True
+    logger.info("Inkling-2 patch applied (PR 2086 head %s)", PR_HEAD_SHA[:8])
+    return True
+
+
+def is_applied() -> bool:
+    return _APPLIED
+
+
+from ..registry import register as _reg
+
+_reg(
+    "inkling2_mlxlm_pr2086",
+    "inkling2_loop",
+    "Inkling-2 looped model (mlx-lm PR 2086, not in pinned 0.32.3.dev8)",
+    lambda model, config: apply_inkling2_patch(),
+    upstream_issue=PR_URL,
+)
+
+__all__ = ["apply_inkling2_patch", "is_applied", "PR_HEAD_SHA", "PR_URL"]

@@ -38,6 +38,7 @@ def ensure_all_registered() -> None:
     _ALL_REGISTERED = True
     for name in (
         "deepseek_v4",
+        "inkling2",
         "glm_moe_dsa",
         "step3p7",
         "mlx_lm_mtp",
