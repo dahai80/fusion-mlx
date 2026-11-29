@@ -1590,6 +1590,12 @@ class EngineCore:
         # as "loaded" while every new request hangs on a dead loop.
         self._engine_dead: bool = False
         self._engine_dead_reason: str | None = None
+        # #1770: degraded flag — set while the last loop iteration failed
+        # (step error escaped the scheduler). A degraded engine keeps
+        # running (the next successful step clears it) but /health reports
+        # status "degraded" so orchestrators can tell healthy from
+        # broken-but-alive instead of trusting garbage output.
+        self._degraded_reason: str | None = None
         logger.debug("Engine %s initialized", self._engine_id)
 
     async def start(self) -> None:
@@ -1602,6 +1608,7 @@ class EngineCore:
         # engine is treated as healthy until it faults again.
         self._engine_dead = False
         self._engine_dead_reason = None
+        self._degraded_reason = None
         # AS-13: clear the per-signature breaker state for a fresh loop.
         self._consecutive_loop_errors = 0
         self._last_loop_error_sig = None
@@ -1677,6 +1684,18 @@ class EngineCore:
         # circuit-breaker trip or unrecoverable BaseException. EnginePool
         # consults this to reject new requests and trigger evict/reload.
         return self._engine_dead
+
+    def is_degraded(self) -> bool:
+        # #1770: true while the most recent engine-loop iteration failed.
+        # A degraded engine still runs (the next successful step clears
+        # the flag) but /health reports status "degraded" — the #1770
+        # incident showed a broken engine reporting healthy while every
+        # generation produced garbage.
+        return self._degraded_reason is not None
+
+    @property
+    def degraded_reason(self) -> str | None:
+        return self._degraded_reason
 
     @property
     def dead_reason(self) -> str | None:
@@ -2037,6 +2056,16 @@ class EngineCore:
                     if self._consecutive_loop_errors:
                         self._consecutive_loop_errors = 0
                         self._last_loop_error_sig = None
+                    # #1770: a successful step also clears the degraded
+                    # flag — /health returns to "healthy" only after the
+                    # engine actually produced a good step again.
+                    if self._degraded_reason is not None:
+                        logger.info(
+                            "Engine %s recovered from loop error: %s",
+                            self._engine_id,
+                            self._degraded_reason,
+                        )
+                        self._degraded_reason = None
 
                     contexts = self._active_contexts
                     eviction_request = None
@@ -2154,6 +2183,34 @@ class EngineCore:
                 import traceback
 
                 logger.error("Engine loop error: %s\n%s", e, traceback.format_exc())
+
+                # #1770: mark degraded immediately and fail every in-flight
+                # request loudly. A step that raised leaves the scheduler
+                # state untrustworthy — requests processed around the fault
+                # would otherwise complete with garbage tokens while /health
+                # stayed green (the #1770 incident mode). The P2-7 breaker
+                # below still governs when the loop itself stops.
+                self._degraded_reason = f"{type(e).__name__}: {e}"
+                try:
+                    failed_ids = await loop.run_in_executor(
+                        self._mlx_executor, self.scheduler.fail_all_requests
+                    )
+                except Exception:
+                    failed_ids = []
+                for rid in failed_ids:
+                    ctx = self._active_contexts.get(rid)
+                    if ctx is not None:
+                        try:
+                            ctx.collector.put(
+                                RequestOutput(
+                                    request_id=rid,
+                                    finished=True,
+                                    finish_reason="error",
+                                    error=f"engine step failed: {e}",
+                                )
+                            )
+                        except Exception:
+                            pass
 
                 # P2-7: circuit breaker. A persistent scheduler failure (e.g.
                 # corrupted KV, broken model forward) would otherwise spin the

@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 import os
 from typing import TYPE_CHECKING, Any, Optional
 
+import mlx.core as mx
 from mlx_lm.generate import (
     BatchGenerator,
 )
@@ -580,6 +581,24 @@ def _turboquant_kv_outlier_layers(self, prompt_cache: list[Any]) -> list[int]:
 
 
 def _apply_turboquant_kv_convert(self, prompt_cache: list[Any]) -> None:
+    # #1770: the conversion (outlier probe + make_turboquant_kv_cache) runs
+    # MLX ops on the executor thread OUTSIDE any mx.stream context. On a
+    # thread whose default-stream table entry was disturbed by eviction
+    # churn (model unload/reload on other engines sharing the process),
+    # those ops raise "There is no Stream(gpu, 0) in current thread", the
+    # #1712 default-stream retry included — killing the scheduler step and
+    # leaving the engine half-dead while /health stays green. Pin the whole
+    # conversion to the engine's own stream: the same stream every decode
+    # step on this thread already uses successfully via mx.stream contexts.
+    stream = getattr(self, "_stream", None)
+    if stream is not None:
+        with mx.stream(stream):
+            _apply_turboquant_kv_convert_impl(self, prompt_cache)
+    else:
+        _apply_turboquant_kv_convert_impl(self, prompt_cache)
+
+
+def _apply_turboquant_kv_convert_impl(self, prompt_cache: list[Any]) -> None:
     """Convert existing KVCache data to TurboQuantKVCache via from_cache().
 
     merge() blocker resolved via monkeypatches.py (BatchTurboQuantKVCache.merge).
