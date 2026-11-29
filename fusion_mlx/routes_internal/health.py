@@ -51,6 +51,26 @@ async def health():
         loaded_models = pool.get_loaded_model_ids()
     ready = pool is not None and not preloading and not draining
     status = "draining" if draining else ("preloading" if preloading else "healthy")
+    # #1770: an engine whose last loop iteration failed (step error escaped
+    # the scheduler) must not report plain "healthy" — the #1770 incident
+    # had every generation producing garbage while /health stayed green.
+    # Report status "degraded" plus the affected model ids; ready stays
+    # true (the engine may recover on its next successful step).
+    degraded_models: list[str] = []
+    if pool:
+        try:
+            for mid, entry in await pool.iter_entries():
+                engine = getattr(entry, "engine", None)
+                if (
+                    engine is not None
+                    and callable(getattr(engine, "is_degraded", None))
+                    and engine.is_degraded()
+                ):
+                    degraded_models.append(mid)
+        except Exception:
+            logger.debug("degraded-engine probe failed", exc_info=True)
+    if degraded_models and status == "healthy":
+        status = "degraded"
     # #1505: process start time lets eval harnesses tell an engine restart
     # (pid/started_at changed) from a transient network blip without
     # scraping logs.
@@ -64,6 +84,7 @@ async def health():
         "instance_id": get_instance_id(),
         "draining": draining,
         "started_at": started_at,
+        "degraded_models": degraded_models,
     }
 
 
