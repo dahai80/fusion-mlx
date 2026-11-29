@@ -124,6 +124,8 @@ _LAZY_ROUTES: dict[str, tuple[str, str, str | None]] = {
     # the gateway shell proxy dials the engine for these regardless of
     # whether the optional web bridge is running.
     "shell_module": (".api.shell_module_routes", "router", None),
+    # #1779: teacher-forced completion scoring (fusion-trainer #128).
+    "score": (".routes_internal.score", "router", "llm"),
 }
 
 
@@ -1620,6 +1622,7 @@ class Server:
             # None); the gateway shell proxy dials the engine for these
             # regardless of whether the optional web bridge is running.
             ("shell_module", None, None),
+            ("score", None, "llm"),
         ]
         _mounted: list[str] = []
         _skipped: list[str] = []

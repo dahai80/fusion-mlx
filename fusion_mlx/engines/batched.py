@@ -1932,3 +1932,61 @@ class BatchedEngine(BaseEngine):
 
     def get_cache_stats(self) -> dict[str, Any] | None:
         return self.get_enginecore_cache_stats()
+
+    async def score_completion(self, prompt: str, completion: str) -> dict[str, Any]:
+        # #1779: teacher-forced scoring of a GIVEN completion span against
+        # the loaded model (fusion-trainer #128 reverse-KL term). Reuses
+        # training.compute_logprob verbatim — single forward pass over
+        # prompt+completion, log_softmax gathered at predicting positions.
+        # Runs on the engine's own executor with the scheduler's stream
+        # pinned (#1770 lesson: never run MLX ops on a foreign thread
+        # without an explicit mx.stream context). Not routed through the
+        # scheduler batch — a standalone forward, so repeated calls on the
+        # same input are bitwise deterministic in isolation.
+        if self._model is None or self._tokenizer is None:
+            raise RuntimeError(
+                "engine not loaded: score_completion requires a loaded model"
+            )
+        scheduler = getattr(self._engine, "engine", None)
+        scheduler = getattr(scheduler, "scheduler", None) if scheduler else None
+        stream = getattr(scheduler, "_stream", None)
+
+        def _score():
+            # Resolve via sys.modules so the conftest mlx.core mock (and
+            # unit-test fakes) are honored; fall back to a real import.
+            import sys
+
+            mx = sys.modules.get("mlx.core") or __import__("mlx.core")
+
+            prompt_ids = self._tokenizer.encode(prompt)
+            completion_ids = self._tokenizer.encode(completion)
+            if not completion_ids:
+                raise ValueError("completion tokenized to zero tokens")
+            from ..training.logprob import compute_logprob
+
+            if stream is not None:
+                with mx.stream(stream):
+                    total, n, per_token = compute_logprob(
+                        self._model, prompt_ids, completion_ids
+                    )
+            else:
+                total, n, per_token = compute_logprob(
+                    self._model, prompt_ids, completion_ids
+                )
+            logger.info(
+                "score_completion: prompt=%d tok completion=%d tok sum_logprob=%.6f",
+                len(prompt_ids),
+                len(completion_ids),
+                total,
+            )
+            return total, n, per_token
+
+        loop = asyncio.get_running_loop()
+        total, n, per_token = await loop.run_in_executor(
+            self._engine._mlx_executor, _score
+        )
+        return {
+            "logprob": total,
+            "token_count": n,
+            "per_token": per_token,
+        }
