@@ -8,6 +8,7 @@ enforcer fatal_exit'd the engine with tens of GB of pure allocator cache
 still held. Covers the shared _purge_allocator_cache_and_remeasure helper
 both branches now use, and the reset-vs-escalate decision semantics.
 """
+
 import concurrent.futures
 
 import pytest
