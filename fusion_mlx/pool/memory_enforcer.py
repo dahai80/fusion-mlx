@@ -1813,6 +1813,24 @@ class ProcessMemoryEnforcer:
             self._host_floor_active = None
         return level
 
+    async def _purge_allocator_cache_and_remeasure(self) -> int:
+        # #1781: gc + MLX buffer-cache purge on the MLX executor, then
+        # re-measure phys footprint. The dynamic cache limit (up to
+        # working_set x 0.5) is reclaimable ONLY via mx.clear_cache(), so
+        # this is the one lever that can pull a training-sampling spill
+        # back under the ceiling without killing the engine. Returns the
+        # post-purge usage; callers compare against the ceiling and reset
+        # their unrecoverable counters on recovery.
+        gc.collect()
+        loop = asyncio.get_running_loop()
+        from ..engine_core import get_mlx_executor
+
+        await loop.run_in_executor(
+            get_mlx_executor(),
+            lambda: (mx.synchronize(), mx.clear_cache()),
+        )
+        return self._current_usage_bytes()
+
     def _maybe_escalate_unrecoverable(self, current: int, ceiling: int) -> None:
         # R-9 (#811): unrecoverable pressure — over the real ceiling with
         # nothing to evict/abort. After N consecutive such polls, flip draining
@@ -2457,13 +2475,43 @@ class ProcessMemoryEnforcer:
                                     "idle reclaim on %d scheduler(s).",
                                     requested,
                                 )
-                                # R-9 (#811): unrecoverable pressure — over the
-                                # real ceiling with nothing to evict/abort.
-                                # Escalate to drain/fatal when sustained.
+                                # #1781: a GRPO/training job keeps its engine
+                                # loaded, so this is the escalation path its
+                                # sampling spillover hits — and it never
+                                # purged the MLX buffer cache before counting
+                                # the poll as unrecoverable. The dynamic
+                                # cache limit (up to working_set x 0.5) is
+                                # reclaimable ONLY via mx.clear_cache(), so
+                                # escalating without a purge kills the engine
+                                # (and the job) with tens of GB of pure
+                                # allocator cache still held. Purge first,
+                                # re-measure, and only escalate when still
+                                # over the ceiling.
                                 if emergency:
-                                    self._maybe_escalate_unrecoverable(
-                                        emergency_current, ceiling
+                                    post_purge = (
+                                        await self._purge_allocator_cache_and_remeasure()
                                     )
+                                    if post_purge < ceiling:
+                                        if self._unrecoverable_polls:
+                                            logger.warning(
+                                                "Memory pressure recovered after "
+                                                "allocator cache purge: %s -> %s "
+                                                "(ceiling=%s); resetting "
+                                                "unrecoverable poll counter.",
+                                                _format_gb(emergency_current),
+                                                _format_gb(post_purge),
+                                                _format_gb(ceiling),
+                                            )
+                                        self._unrecoverable_polls = 0
+                                        self._no_models_loaded_cycles = 0
+                                    else:
+                                        # R-9 (#811): unrecoverable pressure —
+                                        # over the real ceiling with nothing to
+                                        # evict/abort. Escalate to drain/fatal
+                                        # when sustained.
+                                        self._maybe_escalate_unrecoverable(
+                                            post_purge, ceiling
+                                        )
                             else:
                                 # No models loaded but still over hard limit.
                                 # Backoff warning spam, run periodic self-rescue,
@@ -2480,21 +2528,31 @@ class ProcessMemoryEnforcer:
                                         self._no_models_loaded_cycles,
                                     )
                                 # Self-rescue every 5s: gc + clear Metal cache.
+                                purged = False
                                 if self._no_models_loaded_cycles % 5 == 0:
-                                    gc.collect()
-                                    loop = asyncio.get_running_loop()
-                                    from ..engine_core import get_mlx_executor
-
-                                    await loop.run_in_executor(
-                                        get_mlx_executor(),
-                                        lambda: (mx.synchronize(), mx.clear_cache()),
-                                    )
-                                # Escalate after 5 consecutive polls.
+                                    await self._purge_allocator_cache_and_remeasure()
+                                    purged = True
+                                # Escalate after 5 consecutive polls — but
+                                # #1781: only when STILL over the ceiling
+                                # after the purge; a successful purge resets
+                                # both counters instead of escalating.
                                 if self._no_models_loaded_cycles >= 5:
                                     current_now = self._current_usage_bytes()
-                                    self._maybe_escalate_unrecoverable(
-                                        current_now, ceiling
-                                    )
+                                    if purged and current_now < ceiling:
+                                        logger.warning(
+                                            "No-models memory pressure recovered "
+                                            "after allocator cache purge: "
+                                            "post_purge=%s (ceiling=%s); "
+                                            "resetting counters.",
+                                            _format_gb(current_now),
+                                            _format_gb(ceiling),
+                                        )
+                                        self._no_models_loaded_cycles = 0
+                                        self._unrecoverable_polls = 0
+                                    else:
+                                        self._maybe_escalate_unrecoverable(
+                                            current_now, ceiling
+                                        )
                     break
 
             finally:
