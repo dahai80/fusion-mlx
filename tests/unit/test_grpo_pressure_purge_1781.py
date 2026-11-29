@@ -9,7 +9,6 @@ still held. Covers the shared _purge_allocator_cache_and_remeasure helper
 both branches now use, and the reset-vs-escalate decision semantics.
 """
 import concurrent.futures
-from types import SimpleNamespace
 
 import pytest
 
