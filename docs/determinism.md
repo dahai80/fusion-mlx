@@ -3,7 +3,7 @@ doc_id: fusion-mlx/determinism
 product: fusion-mlx
 class: core
 entry: service
-doc_type: reference
+doc_type: guide
 title: { zh: "生成确定性与可复现性保证", en: "Generation determinism and reproducibility guarantees" }
 audience: engineer
 status: draft
