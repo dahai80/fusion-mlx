@@ -30,9 +30,12 @@ jobs:
             - name: Dependency-light smoke (python + workflow YAML sanity)
               run: |
                   set -eu
-                  python -c "import sys; print('drill python:', sys.version.split()[0])"
-                  python3 -m pip install -q pyyaml
-                  python3 - <<'EOF'
+                  python3 -c "import sys; print('drill python:', sys.version.split()[0])"
+                  # Runner python is Homebrew-managed (PEP 668) — pip install
+                  # to system python fails. Use a throwaway step-local venv.
+                  python3 -m venv .drill-venv
+                  ./.drill-venv/bin/pip install -q pyyaml
+                  ./.drill-venv/bin/python - <<'EOF'
                   import glob
 
                   import yaml
