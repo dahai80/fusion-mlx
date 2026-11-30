@@ -356,9 +356,12 @@ def run_kill_resume_leg(nodes, remote_dirs, args, report):
             "GET", f"{base}/admin/api/fine-tune/jobs/{job_ids[k]}", args.api_key
         )
         if state.get("progress", {}).get("step", 0) >= kill_at:
+            # training children are multiprocessing spawn_main processes
+            # (entrypoint fusion_mlx.training.service:execute_training_spec),
+            # not the mlx_lm.lora CLI binary
             out = ssh_cmd(
                 target,
-                "pkill -9 -f 'mlx_lm.lora' && echo KILLED || echo NONE",
+                "pkill -9 -f 'multiprocessing.spawn' && echo KILLED || echo NONE",
             )
             logger.info("kill rank %d mid-run: %s", k, out.stdout.strip() or out.stderr)
             killed = "KILLED" in out.stdout
