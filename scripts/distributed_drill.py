@@ -26,6 +26,7 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import socket
 import subprocess
 import threading
@@ -327,16 +328,22 @@ def assert_adapter_on_submitter(nodes, job_dict, ssh_target):
 
 
 def run_kill_resume_leg(nodes, remote_dirs, args, report):
-    # Leg 2: SIGKILL the rank-K training subprocess mid-run (after the
-    # step-N checkpoint save), watch the ring fail (by design — ring break
-    # fails every rank), then resume both ranks from the symmetric adapter
-    # checkpoint dir via init_adapter_path and assert loss parity again.
+    # Leg 2: SIGKILL the rank-K training subprocess mid-run, watch the ring
+    # fail (by design — ring break fails every rank), then resume both
+    # ranks from a symmetric checkpoint copy and assert loss parity again.
+    # mlx_lm writes checkpoints on RANK 0 ONLY (`it % steps_per_save == 0
+    # and rank == 0`), so the survivor's checkpoint is staged to an
+    # identical absolute path on every rank before resuming.
     k = args.kill_rank
     target = nodes[k].get("ssh_target", "")
     adapter_name = f"drill1765-kill-{int(time.time())}"
-    # Symmetric on both nodes: service saves to
-    # ~/.fusion-mlx/adapters/<model_id>/<adapter_name>/adapters.safetensors.
-    ckpt_dir = f"~/.fusion-mlx/adapters/{args.model}/{adapter_name}"
+    rank0_ckpt = os.path.expanduser(
+        f"~/.fusion-mlx/adapters/{args.model}/{adapter_name}"
+    )
+    # init_adapter_path is a single config field sent to every rank — it
+    # must resolve on each node's own filesystem, so stage the checkpoint
+    # at the same absolute path everywhere.
+    ckpt_dir = f"/tmp/fmlx-drill-ckpt/{adapter_name}"
     job = submit_job(
         nodes,
         remote_dirs,
@@ -376,12 +383,40 @@ def run_kill_resume_leg(nodes, remote_dirs, args, report):
             states[i].get("status"),
             states[i].get("error", "")[:120],
         )
-    # The checkpoint must exist on BOTH ranks (each rank saves its own);
-    # verify on the remote rank, the submitter is checked via the resume
-    # job itself (init_adapter_path raises loudly when the file is absent).
-    probe = ssh_cmd(target, f"test -f {ckpt_dir}/adapters.safetensors && echo OK")
+    # Checkpoint lives on rank 0 (the only saver); verify it there.
+    probe = subprocess.run(
+        f"test -f {rank0_ckpt}/adapters.safetensors && echo OK",
+        shell=True,
+        capture_output=True,
+        text=True,
+    )
     if "OK" not in probe.stdout:
-        raise DrillError(f"kill leg: checkpoint missing on rank {k}: {ckpt_dir}")
+        raise DrillError(
+            f"kill leg: checkpoint missing on rank 0 (saver): {rank0_ckpt}"
+        )
+    # Stage the checkpoint at the same absolute path on every node so the
+    # single init_adapter_path config value resolves on each rank.
+    os.makedirs(ckpt_dir, exist_ok=True)
+    shutil.copy(
+        os.path.join(rank0_ckpt, "adapters.safetensors"),
+        os.path.join(ckpt_dir, "adapters.safetensors"),
+    )
+    for node in nodes[1:]:
+        if node.get("ssh_target"):
+            ssh_cmd(node["ssh_target"], f"mkdir -p {ckpt_dir}")
+            subprocess.run(
+                [
+                    "scp",
+                    "-o",
+                    "BatchMode=yes",
+                    f"{ckpt_dir}/adapters.safetensors",
+                    f"{node['ssh_target']}:{ckpt_dir}/adapters.safetensors",
+                ],
+                check=True,
+                capture_output=True,
+                timeout=120,
+            )
+    logger.info("checkpoint staged on all ranks: %s", ckpt_dir)
     logger.info("resume from checkpoint: %s", ckpt_dir)
     job2 = submit_job(
         nodes,
