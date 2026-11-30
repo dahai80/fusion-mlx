@@ -794,6 +794,12 @@ def ngram_spec_step(
     if gen.tokens and len(gen.tokens) > 0:
         for t in accepted_only:
             gen.tokens[0].append(t)
+        # Sync the batch generator's per-row output counter (#1792): it
+        # increments only on regular decode steps, so spec-accepted
+        # tokens leave it behind and the length-cap check in the
+        # generator emits the difference as extra completion tokens
+        # (measured 268 completion tokens against max_tokens=256).
+        gen._num_tokens[0] += len(accepted_only)
 
     # Build RequestOutputs
     outputs = []
