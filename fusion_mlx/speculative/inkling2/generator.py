@@ -46,8 +46,11 @@ _CAP: dict = {
 }
 
 _INSTALLED = False
-_KERNEL_UNIFY = False
 _MOE_ROWLOOP = False
+
+# DSpark verify block = [anchor, 7 proposals] (drafter block=8, oMLX
+# contract). MoE row-loop applies only to these block-sized forwards.
+VERIFY_BLOCK = 8
 
 
 def install_moe_rowloop() -> None:
@@ -55,10 +58,14 @@ def install_moe_rowloop() -> None:
     # (~6e-8 fp32 accumulation noise on expert tiles): a verify row and
     # the same row decoded alone round to different bf16 outputs and the
     # perturbation reaches an argmax flip within 64 tokens (E2E: spec vs
-    # plain diverges without the loop, matches with it). Route every
-    # multi-row MoE call through per-row 1-row calls — the exact grouping
-    # the plain path sees. Opt out via FUSION_INKLING2_MOE_ROWLOOP=0 for
-    # throughput-only runs.
+    # plain diverges without the loop, matches with it). Route verify-
+    # sized multi-row MoE calls through per-row 1-row calls — the exact
+    # grouping the plain path sees. Prefill (L > VERIFY_BLOCK) keeps the
+    # grouped GEMM: its rows are never compared against a plain per-row
+    # decode, both spec and plain prefill run the identical grouped call,
+    # and the per-row loop on a 430-row prompt costs ~21x (measured
+    # 8.0 s vs 0.37 s for 430 tokens — the serve-path TTFT pathology).
+    # Opt out via FUSION_INKLING2_MOE_ROWLOOP=0 for throughput-only runs.
     import os
 
     if os.environ.get("FUSION_INKLING2_MOE_ROWLOOP", "1") != "1":
@@ -71,84 +78,29 @@ def install_moe_rowloop() -> None:
     orig = ink_layers.SparseMoeBlock.__call__
 
     def moe_call(self, hidden_states):
-        if hidden_states.shape[1] <= 1:
+        L = hidden_states.shape[1]
+        if L <= 1 or L > VERIFY_BLOCK:
             return orig(self, hidden_states)
-        outs = [
-            orig(self, hidden_states[:, j : j + 1])
-            for j in range(hidden_states.shape[1])
-        ]
+        outs = [orig(self, hidden_states[:, j : j + 1]) for j in range(L)]
         return mx.concatenate(outs, axis=1)
 
     ink_layers.SparseMoeBlock.__call__ = moe_call
     _MOE_ROWLOOP = True
-    logger.info("Inkling2 MoE per-row loop installed (batch-invariant)")
+    logger.info(
+        "Inkling2 MoE per-row loop installed (verify blocks L<=%d only)",
+        VERIFY_BLOCK,
+    )
 
 
 def install_kernel_unify() -> None:
-    # Parity fact 6: the vendored _attention dispatches L>1 to the
-    # relative_attention Metal kernel but L==1 to fused sdpa. The two
-    # reductions round differently and T=0 greedy diverges. The kernel
-    # reduces each query row over its own visible key range (key_start),
-    # so a 1-row decode step through the same kernel follows the exact
-    # reduction order of the matching verify row. Route every bf16/GPU
-    # forward through the kernel regardless of L.
-    global _KERNEL_UNIFY
-    if _KERNEL_UNIFY:
-        return
-    from mlx_lm.models.inkling2 import layers as ink_layers
-    from mlx_lm.models.inkling2.kernels import relative_attention
+    # Moved to the vendored patch (patches.inkling2.install_attention_unify)
+    # so it applies at model registration time in every process — a
+    # drafter-less plain server must decode L==1 through the same kernel
+    # as the spec verify rows or T=0 greedy diverges (bug #1789 rig).
+    # Kept as a delegate for API compatibility with probes and tests.
+    from fusion_mlx.patches.inkling2 import install_attention_unify
 
-    _use_kernels = ink_layers._use_kernels
-
-    def _attention(self, query, key, value, position_bias, sinks, cache):
-        B, _, L, _ = query.shape
-        S = key.shape[2]
-        end = cache.offset if cache is not None else L
-        bf16 = query.dtype == key.dtype == value.dtype == mx.bfloat16
-        if not (_use_kernels() and bf16):
-            return self._attention_reference_fallback(
-                query, key, value, position_bias, sinks, cache
-            )
-        key_start = mx.broadcast_to(S - end, (B,))
-        return relative_attention(
-            query,
-            key,
-            value,
-            position_bias,
-            sinks,
-            scale=self.scaling,
-            window=self.sliding_window,
-            key_start=key_start,
-        )
-
-    orig = ink_layers.Attention._attention
-
-    def _fallback(self, query, key, value, position_bias, sinks, cache):
-        from mlx_lm.models.inkling2.layers import (
-            _attention_reference,
-            _key_positions,
-            _positions,
-        )
-
-        B, _, L, _ = query.shape
-        S = key.shape[2]
-        end = cache.offset if cache is not None else L
-        return _attention_reference(
-            query,
-            key,
-            value,
-            position_bias,
-            sinks,
-            scale=self.scaling,
-            window=self.sliding_window,
-            query_positions=_positions(end - L, L),
-            key_positions=_key_positions(cache, S, L, end),
-        )
-
-    ink_layers.Attention._attention_reference_fallback = _fallback
-    ink_layers.Attention._attention = _attention
-    _KERNEL_UNIFY = True
-    logger.info("Inkling2 attention unified on relative_attention kernel (all L)")
+    install_attention_unify()
 
 
 def _capture_layer_call(orig):

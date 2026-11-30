@@ -121,6 +121,85 @@ def _register_model_type_aliases() -> None:
         sys.modules.setdefault("mlx_lm.models.inkling2_loop", base)
 
 
+_UNIFY = False
+
+
+def install_attention_unify() -> None:
+    """Unify every attention forward on the relative_attention kernel.
+
+    The vendored dispatch routes L>1 to the relative_attention Metal
+    kernel but L==1/B==1 to fused sdpa. The two reductions round
+    differently and T=0 greedy diverges between a verify row and the
+    same row decoded alone. The kernel reduces each query row over its
+    own visible key range (key_start), so a 1-row decode step through
+    the same kernel follows the exact reduction order of the matching
+    verify row.
+
+    Installed at patch-apply time so EVERY server that loads the model
+    gets it — with or without the DSpark drafter attached. Without this
+    a drafter-less plain server decodes L==1 through fused sdpa and
+    diverges from the spec path within 64 tokens (bug #1789 rig).
+    """
+    global _UNIFY
+    if _UNIFY:
+        return
+
+    import mlx.core as mx
+
+    from mlx_lm.models.inkling2 import layers as ink_layers
+    from mlx_lm.models.inkling2.kernels import relative_attention
+
+    _use_kernels = ink_layers._use_kernels
+
+    def _attention(self, query, key, value, position_bias, sinks, cache):
+        B, _, L, _ = query.shape
+        S = key.shape[2]
+        end = cache.offset if cache is not None else L
+        bf16 = query.dtype == key.dtype == value.dtype == mx.bfloat16
+        if not (_use_kernels() and bf16):
+            return self._attention_reference_fallback(
+                query, key, value, position_bias, sinks, cache
+            )
+        key_start = mx.broadcast_to(S - end, (B,))
+        return relative_attention(
+            query,
+            key,
+            value,
+            position_bias,
+            sinks,
+            scale=self.scaling,
+            window=self.sliding_window,
+            key_start=key_start,
+        )
+
+    def _fallback(self, query, key, value, position_bias, sinks, cache):
+        from mlx_lm.models.inkling2.layers import (
+            _attention_reference,
+            _key_positions,
+            _positions,
+        )
+
+        B, _, L, _ = query.shape
+        S = key.shape[2]
+        end = cache.offset if cache is not None else L
+        return _attention_reference(
+            query,
+            key,
+            value,
+            position_bias,
+            sinks,
+            scale=self.scaling,
+            window=self.sliding_window,
+            query_positions=_positions(end - L, L),
+            key_positions=_key_positions(cache, S, L, end),
+        )
+
+    ink_layers.Attention._attention_reference_fallback = _fallback
+    ink_layers.Attention._attention = _attention
+    _UNIFY = True
+    logger.info("Inkling-2 attention unified on relative_attention kernel (all L)")
+
+
 def apply_inkling2_patch() -> bool:
     """Register the vendored inkling2 model. Idempotent.
 
@@ -142,6 +221,7 @@ def apply_inkling2_patch() -> bool:
     _register_shims()
     _register_vendored_model()
     _register_model_type_aliases()
+    install_attention_unify()
 
     _APPLIED = True
     logger.info("Inkling-2 patch applied (PR 2086 head %s)", PR_HEAD_SHA[:8])
@@ -162,4 +242,10 @@ _reg(
     upstream_issue=PR_URL,
 )
 
-__all__ = ["apply_inkling2_patch", "is_applied", "PR_HEAD_SHA", "PR_URL"]
+__all__ = [
+    "apply_inkling2_patch",
+    "install_attention_unify",
+    "is_applied",
+    "PR_HEAD_SHA",
+    "PR_URL",
+]
