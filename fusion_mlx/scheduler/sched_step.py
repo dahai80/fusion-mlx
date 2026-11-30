@@ -1033,6 +1033,17 @@ def _decide_spec_method(self, request) -> str:
     loaded = self._loaded_spec_methods()
     model_name = getattr(self.config, "model_name", "") or ""
     model_family = _detect_family_from_path(model_name)
+    if model_family is None:
+        # Path-pattern detection misses local/renamed checkpoint dirs
+        # (#1792 rig: ".../models/model-src"). The loaded model's own
+        # model_type is authoritative - the family gates router rules
+        # (e.g. the inkling2 dspark repetition-signal policy), so a
+        # silent None disables them for exactly the models that need them.
+        model_type = getattr(self.model, "model_type", None) or getattr(
+            getattr(self.model, "config", None), "model_type", None
+        )
+        if model_type in ("inkling2_loop", "inkling2"):
+            model_family = "inkling2_loop"
     is_recurrent = False
     if (
         self._spec_decode_state is not None
