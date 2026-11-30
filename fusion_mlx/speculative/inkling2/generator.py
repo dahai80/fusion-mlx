@@ -49,16 +49,24 @@ _INSTALLED = False
 _KERNEL_UNIFY = False
 _MOE_ROWLOOP = False
 
+# DSpark verify block = [anchor, 7 proposals] (drafter block=8, oMLX
+# contract). MoE row-loop applies only to these block-sized forwards.
+VERIFY_BLOCK = 8
+
 
 def install_moe_rowloop() -> None:
     # The MoE grouped GEMM is not bit-stable across batch composition
     # (~6e-8 fp32 accumulation noise on expert tiles): a verify row and
     # the same row decoded alone round to different bf16 outputs and the
     # perturbation reaches an argmax flip within 64 tokens (E2E: spec vs
-    # plain diverges without the loop, matches with it). Route every
-    # multi-row MoE call through per-row 1-row calls — the exact grouping
-    # the plain path sees. Opt out via FUSION_INKLING2_MOE_ROWLOOP=0 for
-    # throughput-only runs.
+    # plain diverges without the loop, matches with it). Route verify-
+    # sized multi-row MoE calls through per-row 1-row calls — the exact
+    # grouping the plain path sees. Prefill (L > VERIFY_BLOCK) keeps the
+    # grouped GEMM: its rows are never compared against a plain per-row
+    # decode, both spec and plain prefill run the identical grouped call,
+    # and the per-row loop on a 430-row prompt costs ~21x (measured
+    # 8.0 s vs 0.37 s for 430 tokens — the serve-path TTFT pathology).
+    # Opt out via FUSION_INKLING2_MOE_ROWLOOP=0 for throughput-only runs.
     import os
 
     if os.environ.get("FUSION_INKLING2_MOE_ROWLOOP", "1") != "1":
@@ -71,17 +79,18 @@ def install_moe_rowloop() -> None:
     orig = ink_layers.SparseMoeBlock.__call__
 
     def moe_call(self, hidden_states):
-        if hidden_states.shape[1] <= 1:
+        L = hidden_states.shape[1]
+        if L <= 1 or L > VERIFY_BLOCK:
             return orig(self, hidden_states)
-        outs = [
-            orig(self, hidden_states[:, j : j + 1])
-            for j in range(hidden_states.shape[1])
-        ]
+        outs = [orig(self, hidden_states[:, j : j + 1]) for j in range(L)]
         return mx.concatenate(outs, axis=1)
 
     ink_layers.SparseMoeBlock.__call__ = moe_call
     _MOE_ROWLOOP = True
-    logger.info("Inkling2 MoE per-row loop installed (batch-invariant)")
+    logger.info(
+        "Inkling2 MoE per-row loop installed (verify blocks L<=%d only)",
+        VERIFY_BLOCK,
+    )
 
 
 def install_kernel_unify() -> None:
