@@ -522,6 +522,20 @@ class BatchedEngine(BaseEngine):
             return None
         return bundled_inkling2_dspark_path(local)
 
+    def _resolve_inkling2_local_path(self):
+        import os
+
+        name = self._model_name
+        if os.path.isdir(name):
+            return name
+        try:
+            from huggingface_hub import snapshot_download
+
+            return snapshot_download(name, local_files_only=True)
+        except Exception as e:
+            logger.debug("inkling2 local path resolve failed: %s", e)
+            return None
+
     def _load_inkling2_dspark(self, mtp_path):
         from pathlib import Path
 
@@ -567,9 +581,26 @@ class BatchedEngine(BaseEngine):
 
         def _load_model_sync():
             start = time.monotonic()
+            load_path = self._model_name
+            # #1782: oQ-layout Inkling-2 checkpoints (e.g. *-oQ4e-mtp) store
+            # weights in the oQ runtime layout; convert once to the vendored
+            # mlx-lm layout and serve the cached conversion instead.
+            if self._model_is_inkling2():
+                try:
+                    from ..speculative.inkling2.oq_target import resolve_oq_target
+
+                    local = self._resolve_inkling2_local_path()
+                    if local:
+                        load_path = resolve_oq_target(local)
+                except Exception:
+                    logger.error(
+                        "Inkling-2 oQ layout conversion failed; loading original",
+                        exc_info=True,
+                    )
+                    load_path = self._model_name
             logger.info(
                 "Loading model: %s (trust_remote_code=%s)",
-                self._model_name,
+                load_path,
                 self._trust_remote_code,
             )
             load_kwargs = {
@@ -583,12 +614,10 @@ class BatchedEngine(BaseEngine):
                 logger.info("Applying LoRA adapter: %s", self._lora_path)
             from ..engine.gguf_guard import assert_not_gguf
 
-            assert_not_gguf(self._model_name, engine_kind="LLM")
+            assert_not_gguf(load_path, engine_kind="LLM")
             from ..utils.model_loading import load_with_gpu_timeout_retry
 
-            model, tokenizer = load_with_gpu_timeout_retry(
-                load, self._model_name, **load_kwargs
-            )
+            model, tokenizer = load_with_gpu_timeout_retry(load, load_path, **load_kwargs)
             # Post-load transforms (IndexCache freq dispatch, etc.) run on
             # the load thread so mutated weights bind to the same stream as
             # prefill/decode (#KV-0 same-thread rule). Settings-driven;
