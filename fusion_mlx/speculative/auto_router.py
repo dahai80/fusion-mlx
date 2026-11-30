@@ -446,6 +446,29 @@ class SpecAutoRouter:
                 cooldown_len,
                 streak,
             )
+            # Repetition-signal gate (#1792, inkling2 markov drafter only):
+            # the bundled Inkling-2 DSpark drafter monetizes context
+            # repetition exactly like n-gram/suffix - a suffix acceptance
+            # below the abandon floor means the prompt context is diverse,
+            # and the markov drafter measured ~1/7 acceptance on the same
+            # traffic (vs 5.3-6.6/7 on repeated context), where the 8-row
+            # verify is 3-6x slower than plain decode. Co-trained external
+            # DSpark drafters (e.g. Qwen3-8B) do NOT share this signal and
+            # keep the old escalation path.
+            if (
+                signals.model_family == "inkling2_loop"
+                and METHOD_DSPARK in avail
+                and METHOD_DSPARK not in excluded
+            ):
+                self._record(
+                    "",
+                    "no ngram->dspark escalation (diverse context)",
+                    signals,
+                    avail,
+                    rate,
+                    rate_source,
+                )
+                return ""
 
         if (
             cur is not None
@@ -467,6 +490,30 @@ class SpecAutoRouter:
         candidates = avail - excluded
 
         if signals.model_family is not None:
+            # Fresh inkling2 request (#1792): the bundled DSpark drafter
+            # needs a 16-cycle prime before its circuit breaker can judge
+            # acceptance, which taxes TTFT on every request it loses
+            # (serve-measured markov acceptance 2.2-2.7/7 on chat traffic,
+            # at/below the 2.33 break-even). Suffix probes the same
+            # repetition signal for free, so fresh requests start there
+            # and keep/abandon hysteresis plus the escalation gate steer
+            # from measured evidence. --spec-decode dspark stays available
+            # as an explicit override.
+            if (
+                signals.model_family == "inkling2_loop"
+                and cur is None
+                and METHOD_NGRAM in candidates
+                and METHOD_DSPARK in candidates
+            ):
+                self._record(
+                    METHOD_NGRAM,
+                    "inkling2 fresh: suffix probes repetition (free) before dspark",
+                    signals,
+                    candidates,
+                    rate,
+                    rate_source,
+                )
+                return METHOD_NGRAM
             result = self._table_route(signals, candidates)
             if result is not None:
                 self._record(
@@ -497,6 +544,25 @@ class SpecAutoRouter:
                 METHOD_NGRAM, "ngram fallback", signals, candidates, rate, rate_source
             )
             return METHOD_NGRAM
+        # Cooldown companion of the escalation gate above (#1792, inkling2
+        # only): suffix sitting out a low-acceptance cooldown marks the
+        # traffic context as diverse; a dspark-only candidate set must not
+        # become an escalation route. spec stays off until the cooldown
+        # expires and suffix re-measures the repetition signal.
+        if (
+            signals.model_family == "inkling2_loop"
+            and METHOD_NGRAM in excluded
+            and candidates == frozenset({METHOD_DSPARK})
+        ):
+            self._record(
+                "",
+                "no dspark-only selection while suffix in cooldown",
+                signals,
+                candidates,
+                rate,
+                rate_source,
+            )
+            return ""
         fallback = next(iter(sorted(candidates)), METHOD_NGRAM)
         self._record(
             fallback, "sorted fallback", signals, candidates, rate, rate_source
