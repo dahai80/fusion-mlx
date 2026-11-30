@@ -205,6 +205,17 @@ def _host_logprobs(value):
     return value
 
 
+def _spec_decode_disabled_by_master_switch(scheduler_config) -> bool:
+    # CLI master switch (#1789): --spec-decode none (with suffix decoding
+    # off) disables every speculative method that would otherwise attach
+    # itself — n-gram env default, Inkling-2 bundled drafter shipped inside
+    # the checkpoint. Same predicate as the n-gram gate in start().
+    return (
+        not getattr(scheduler_config, "enable_suffix_decoding", False)
+        and getattr(scheduler_config, "spec_decode", "none") == "none"
+    )
+
+
 class _Inkling2DSparkRuntime:
     # Session-compatible with the external DSparkRuntime: the spec step
     # only touches .generator (stream_from_tokens yields accepted chunks).
@@ -1134,27 +1145,37 @@ class BatchedEngine(BaseEngine):
         # oQ4e-mtp drafter cross-attach). Self-contained generator, same
         # session contract as the external DSpark runtime.
         if self._model_is_inkling2():
-            try:
-                inkling2_mtp = self._resolve_inkling2_dspark_path()
-                if inkling2_mtp:
-                    draft_model = await loop.run_in_executor(
-                        self._model_load_executor,
-                        lambda: self._load_inkling2_dspark(inkling2_mtp),
-                    )
-                    self._engine.engine.scheduler._inkling2_dspark_runtime = (
-                        _Inkling2DSparkRuntime(draft_model)
-                    )
-                    logger.info(
-                        "Inkling2 DSpark spec-decode enabled for %s (draft=%s)",
-                        self._model_name,
-                        inkling2_mtp,
-                    )
-            except Exception as e:
-                logger.error(
-                    "Inkling2 DSpark drafter load failed for %s: %s",
+            # CLI master switch: --spec-decode none disables the bundled
+            # drafter even though the checkpoint ships mtp.safetensors
+            # (#1789). Same coexistence gate as the n-gram block above.
+            if _spec_decode_disabled_by_master_switch(scheduler_config):
+                logger.info(
+                    "Inkling2 DSpark spec disabled for %s "
+                    "(spec-decode=none, CLI master switch)",
                     self._model_name,
-                    e,
                 )
+            else:
+                try:
+                    inkling2_mtp = self._resolve_inkling2_dspark_path()
+                    if inkling2_mtp:
+                        draft_model = await loop.run_in_executor(
+                            self._model_load_executor,
+                            lambda: self._load_inkling2_dspark(inkling2_mtp),
+                        )
+                        self._engine.engine.scheduler._inkling2_dspark_runtime = (
+                            _Inkling2DSparkRuntime(draft_model)
+                        )
+                        logger.info(
+                            "Inkling2 DSpark spec-decode enabled for %s (draft=%s)",
+                            self._model_name,
+                            inkling2_mtp,
+                        )
+                except Exception as e:
+                    logger.error(
+                        "Inkling2 DSpark drafter load failed for %s: %s",
+                        self._model_name,
+                        e,
+                    )
 
         # DSpine parallel-drafter speculative decode (#1549)
         dspine_path = (
