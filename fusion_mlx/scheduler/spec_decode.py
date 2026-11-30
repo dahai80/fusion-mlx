@@ -893,6 +893,15 @@ class DSparkSpecState:
         self._last_request_id = None
         self._sessions: dict = {}
         self._session_order: list[str] = []
+        # Gate-3 telemetry (#1782): per-step accept histogram + per-request
+        # spec-token accounting. The generator yields only ACCEPTED tokens,
+        # so proposals are estimated as block_size per step (the last cycle
+        # of a request may propose fewer) and the decisive per-request
+        # signal is spec_tokens vs the response completion_tokens:
+        # plain_scheduler_tokens = completion_tokens - spec_tokens.
+        self.total_spec_tokens = 0
+        self.accept_histogram: dict[int, int] = {}
+        self._session_stats: dict[str, dict] = {}
 
     def on_new_request(self, request_id: str):
         # #1074: total_spec_steps / total_draft_proposed / total_draft_accepted
@@ -918,8 +927,32 @@ class DSparkSpecState:
             )
         self._sessions[request_id] = session
         self._session_order.append(request_id)
+        self._session_stats[request_id] = {
+            "cycles": 0,
+            "accepted": 0,
+            "proposed": 0,
+        }
 
     def _close_session(self, request_id: str):
+        stats = self._session_stats.pop(request_id, None)
+        if stats and stats["cycles"]:
+            rate = (
+                stats["accepted"] / stats["proposed"] if stats["proposed"] > 0 else 0.0
+            )
+            # Gate-3 evidence line: per-request spec contribution. Plain
+            # scheduler tokens for this request = response completion_tokens
+            # minus accepted (compare against the API response usage).
+            logger.info(
+                "spec_session_summary: request=%s cycles=%d accepted=%d "
+                "proposed=%d accept=%.1f%% (plain_tokens = "
+                "completion_tokens - %d)",
+                request_id[:8],
+                stats["cycles"],
+                stats["accepted"],
+                stats["proposed"],
+                rate * 100,
+                stats["accepted"],
+            )
         session = self._sessions.pop(request_id, None)
         if request_id in self._session_order:
             self._session_order.remove(request_id)
@@ -940,10 +973,17 @@ class DSparkSpecState:
     def cleanup_request(self, request_id: str):
         self._close_session(request_id)
 
-    def record_result(self, n_accepted: int, n_total: int):
+    def record_result(self, request_id: str, n_accepted: int, n_proposed: int):
         self.total_spec_steps += 1
-        self.total_draft_proposed += n_total
+        self.total_draft_proposed += n_proposed
         self.total_draft_accepted += n_accepted
+        self.total_spec_tokens += n_accepted
+        self.accept_histogram[n_accepted] = self.accept_histogram.get(n_accepted, 0) + 1
+        stats = self._session_stats.get(request_id)
+        if stats is not None:
+            stats["cycles"] += 1
+            stats["accepted"] += n_accepted
+            stats["proposed"] += n_proposed
 
     def get_stats(self) -> dict:
         rate = (
@@ -957,6 +997,8 @@ class DSparkSpecState:
             "draft_accepted": self.total_draft_accepted,
             "acceptance_rate": rate,
             "active_sessions": len(self._sessions),
+            "spec_tokens": self.total_spec_tokens,
+            "accept_histogram": dict(self.accept_histogram),
         }
 
 
@@ -1157,7 +1199,7 @@ def dspark_spec_step(
             return []
 
         n_accepted = len(accepted_tokens)
-        dspark_state.record_result(n_accepted, n_accepted)
+        dspark_state.record_result(request_id, n_accepted, block_size)
 
         if dspark_state.total_spec_steps % DSPARK_SPEC_LOG_INTERVAL == 1:
             stats = dspark_state.get_stats()
@@ -1241,7 +1283,11 @@ def inkling2_spec_step(
             dspark_state.remove_session(request_id)
             return []
 
-        dspark_state.record_result(len(accepted_tokens), len(accepted_tokens))
+        dspark_state.record_result(
+            request_id,
+            len(accepted_tokens),
+            getattr(dspark_state.runtime.generator, "block_size", 8),
+        )
         return _emit_spec_tokens(scheduler, request_id, accepted_tokens)
     except Exception as e:
         logger.warning("inkling2_spec: session error: %s", e)
