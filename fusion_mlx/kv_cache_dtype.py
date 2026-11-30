@@ -88,6 +88,11 @@ _SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
         "gemma3",
         "gemma3_text",
         "gpt_oss",
+        # #1782: Inkling-2 interleaves sliding-window and full attention
+        # with per-visit CacheList(KVCache, conv-state) layouts; the TQ
+        # quantized-KV wrap does not support the CacheList slot layout
+        # (TurboQuantMSEState attribute errors at decode).
+        "inkling2_loop",
     }
 )
 

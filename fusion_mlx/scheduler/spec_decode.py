@@ -1177,6 +1177,78 @@ def dspark_spec_step(
         return []
 
 
+def inkling2_spec_step(
+    scheduler,
+    output,
+    current_token: int,
+    request_id: str,
+) -> list[RequestOutput]:
+    """Inkling-2 bundled DSpark speculative decode step (#1782).
+
+    Same session contract as dspark_spec_step, but the Inkling2 generator
+    yields a LIST of accepted tokens per propose-verify cycle instead of
+    one token per yield.
+    """
+    dspark_state = getattr(scheduler, "_inkling2_dspark_state", None)
+    if dspark_state is None:
+        runtime = getattr(scheduler, "_inkling2_dspark_runtime", None)
+        if runtime is None:
+            return []
+        dspark_state = DSparkSpecState(runtime)
+        scheduler._inkling2_dspark_state = dspark_state
+
+    request = scheduler.running.get(request_id)
+    if request is None:
+        return []
+
+    if dspark_state._last_request_id != request_id:
+        dspark_state.on_new_request(request_id)
+
+    session = dspark_state.get_session(request_id)
+    if session is None:
+        prompt_tokens = getattr(request, "prompt_token_ids", None)
+        if not prompt_tokens:
+            return []
+        generator = dspark_state.runtime.generator
+        try:
+            max_tokens = request.max_tokens or 4096
+            token_iter = generator.stream_from_tokens(
+                prompt_tokens,
+                max_new_tokens=max_tokens,
+                temperature=0.0,
+            )
+            dspark_state.set_session(request_id, token_iter)
+            session = token_iter
+            logger.info(
+                "inkling2_spec: started session for request=%s, "
+                "prompt_len=%d, max_tokens=%d",
+                request_id[:8],
+                len(prompt_tokens),
+                max_tokens,
+            )
+        except Exception as e:
+            logger.warning("inkling2_spec: failed to start session: %s", e)
+            return []
+
+    try:
+        accepted_tokens = []
+        for chunk in session:
+            accepted_tokens.extend(int(t) for t in chunk)
+            if len(accepted_tokens) >= 8:
+                break
+
+        if not accepted_tokens:
+            dspark_state.remove_session(request_id)
+            return []
+
+        dspark_state.record_result(len(accepted_tokens), len(accepted_tokens))
+        return _emit_spec_tokens(scheduler, request_id, accepted_tokens)
+    except Exception as e:
+        logger.warning("inkling2_spec: session error: %s", e)
+        dspark_state.remove_session(request_id)
+        return []
+
+
 DFLASH2_SPEC_LOG_INTERVAL = 50
 DFLASH2_SPEC_WARMUP_STEPS = 3
 DFLASH2_CIRCUIT_BREAKER_WINDOW = 10

@@ -890,6 +890,9 @@ def _close_spec_session(scheduler, request_id: str):
     dspark_state = getattr(scheduler, "_dspark_spec_state", None)
     if dspark_state is not None:
         dspark_state.remove_session(request_id)
+    inkling2_state = getattr(scheduler, "_inkling2_dspark_state", None)
+    if inkling2_state is not None:
+        inkling2_state.remove_session(request_id)
 
 
 def _selfcontained_spec_step(self, output: SchedulerOutput, request) -> list:
@@ -902,6 +905,36 @@ def _selfcontained_spec_step(self, output: SchedulerOutput, request) -> list:
     from .spec_decode import dspark_spec_step
 
     request_id = request.request_id
+    if (
+        self._dspark_runtime is None
+        and getattr(self, "_inkling2_dspark_runtime", None) is not None
+    ):
+        from .spec_decode import inkling2_spec_step
+
+        try:
+            result = inkling2_spec_step(self, output, None, request_id)
+        except Exception as e:
+            logger.warning(
+                "selfcontained inkling2 spec step failed for %s: %s; falling "
+                "back to normal decode for the rest of this request",
+                request_id[:8],
+                e,
+            )
+            return []
+        if not result:
+            return []
+        output.has_work = True
+        output.outputs.extend(result)
+        finished_ids = {so.request_id for so in result if so.finished}
+        if finished_ids:
+            output.finished_request_ids = finished_ids
+            for fid in finished_ids:
+                _close_spec_session(self, fid)
+            self._cleanup_finished(finished_ids)
+            logger.info(
+                "step(%d): inkling2_spec_finished=%s", self._step_counter, finished_ids
+            )
+        return result
     try:
         result = dspark_spec_step(self, output, None, request_id)
     except Exception as e:
@@ -955,7 +988,8 @@ def _loaded_spec_methods(self) -> dict[str, bool]:
         eagle3=eagle3_loaded,
         dflash=self._dflash_runtime is not None,
         dflash2=getattr(self, "_dflash2_runtime", None) is not None,
-        dspark=self._dspark_runtime is not None,
+        dspark=self._dspark_runtime is not None
+        or getattr(self, "_inkling2_dspark_runtime", None) is not None,
         dspine=getattr(self, "_dspine_runtime", None) is not None,
         mtp=_loaded_mtp_flag(self.model),
         medusa=medusa_loaded,
@@ -1175,6 +1209,16 @@ def _try_spec_decode(
         from .spec_decode import dspark_spec_step
 
         result = dspark_spec_step(self, output, current_token, request_id)
+        if result:
+            return result
+    elif (
+        method == METHOD_DSPARK
+        and self._dspark_runtime is None
+        and getattr(self, "_inkling2_dspark_runtime", None) is not None
+    ):
+        from .spec_decode import inkling2_spec_step
+
+        result = inkling2_spec_step(self, output, current_token, request_id)
         if result:
             return result
     elif method == METHOD_DSPINE and getattr(self, "_dspine_runtime", None) is not None:

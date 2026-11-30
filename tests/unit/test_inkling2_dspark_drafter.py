@@ -172,14 +172,20 @@ class _FakeTarget(nn.Module):
         super().__init__()
         self.lm_head = lm_head
 
-        class _Text:
+        class _LM:
             pass
 
-        text = _Text()
+        lm = _LM()
 
         def embed(tokens):
             return mx.zeros((tokens.shape[0], 64))
 
-        text.embed = embed
-        text.embed_norm = nn.RMSNorm(64, eps=1e-6)
+        lm.embed = embed
+        lm.embed_norm = nn.RMSNorm(64, eps=1e-6)
+
+        class _Text:
+            pass
+
+        text = _Text()
+        text.language_model = lm
         self.model = text

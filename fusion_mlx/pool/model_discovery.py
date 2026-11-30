@@ -740,6 +740,18 @@ def detect_model_type(model_path: Path) -> ModelType:
             override,
         )
         return override
+    # #1782: Inkling-2 ships a vision_config (multimodal checkpoint) but
+    # mlx_vlm has no inkling2_loop model class — the vendored support
+    # (fusion_mlx/patches/inkling2, mlx-lm PR 2086) is text-side only.
+    # Classify as LLM so serve dispatches BatchedEngine; vision support
+    # is an upstream follow-up.
+    try:
+        inkling_cfg = json.loads((model_path / "config.json").read_text())
+        if inkling_cfg.get("model_type") == "inkling2_loop":
+            logger.info("Inkling-2 checkpoint served as text LLM (#1782)")
+            return "llm"
+    except (OSError, json.JSONDecodeError):
+        pass
     # #1663: BiRefNet matting checkpoints (config.json model_type
     # "birefnet") are image models but need MattingEngine, not ImageGen.
     try:

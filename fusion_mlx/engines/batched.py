@@ -205,6 +205,13 @@ def _host_logprobs(value):
     return value
 
 
+class _Inkling2DSparkRuntime:
+    # Session-compatible with the external DSparkRuntime: the spec step
+    # only touches .generator (stream_from_tokens yields accepted chunks).
+    def __init__(self, generator):
+        self.generator = generator
+
+
 class BatchedEngine(BaseEngine):
     def __init__(
         self,
@@ -383,6 +390,24 @@ class BatchedEngine(BaseEngine):
             or "v4"
         )
 
+    def _model_is_inkling2(self) -> bool:
+        # #1782: read the checkpoint's model_type once; inkling2_loop needs
+        # its own cache-layout gates (CacheList KV + conv state slots).
+        if getattr(self, "_inkling2_flag", None) is None:
+            try:
+                import json
+                from pathlib import Path
+
+                cfg = (
+                    json.loads((Path(self._model_name) / "config.json").read_text())
+                    if Path(self._model_name).is_dir()
+                    else {}
+                )
+                self._inkling2_flag = cfg.get("model_type") == "inkling2_loop"
+            except Exception:
+                self._inkling2_flag = False
+        return self._inkling2_flag
+
     def _turboquant_should_enable(self) -> bool:
         # Decision for the post-load TurboQuant KV block. No explicit
         # setting auto-enables for eligible models, with two stand-downs:
@@ -392,6 +417,16 @@ class BatchedEngine(BaseEngine):
         # explicit-flag conflict is refused in serve_command; this gate
         # also catches auto-enabled TQ.
         if self._model_settings is None:
+            return False
+        # #1782: Inkling-2 wraps every layer KV in CacheList(KVCache(),
+        # conv-state) — the TQ quantized-KV wrap does not support the
+        # CacheList slot layout (TurboQuantMSEState attribute error at
+        # decode). Stand down unconditionally for inkling2_loop.
+        if self._model_is_inkling2():
+            logger.info(
+                "TurboQuant KV cache disabled: Inkling-2 CacheList KV layout "
+                "unsupported (#1782)"
+            )
             return False
         tq_explicit = self._turboquant_explicit()
         tq_enabled = True if tq_explicit is None else tq_explicit
@@ -441,6 +476,67 @@ class BatchedEngine(BaseEngine):
             tier_weights_path=getattr(scheduler, "tier_weights_path", None),
             tier_latent_clamp=getattr(scheduler, "tier_latent_clamp", None),
         )
+
+    def _resolve_inkling2_dspark_path(self):
+        # External drafter dir wins; otherwise detect the bundled
+        # mtp.safetensors in the served checkpoint itself.
+        from pathlib import Path
+
+        from ..speculative.inkling2.dspark_drafter import bundled_inkling2_dspark_path
+
+        external = (
+            getattr(self._model_settings, "inkling2_dspark_path", None)
+            if self._model_settings
+            else None
+        )
+        if external:
+            mtp = Path(external) / "mtp.safetensors"
+            if not mtp.is_file():
+                logger.error(
+                    "inkling2_dspark_path has no mtp.safetensors: %s", external
+                )
+                return None
+            return mtp
+        import os
+
+        name = self._model_name
+        if os.path.isdir(name):
+            mtp = bundled_inkling2_dspark_path(name)
+            if mtp is None:
+                logger.info(
+                    "Inkling-2 checkpoint has no bundled mtp.safetensors; "
+                    "spec decode off (set model_settings.inkling2_dspark_path "
+                    "to cross-attach a drafter)"
+                )
+            return mtp
+        try:
+            from huggingface_hub import snapshot_download
+
+            local = snapshot_download(
+                name,
+                allow_patterns=["config.json", "mtp.safetensors"],
+                local_files_only=True,
+            )
+        except Exception as e:
+            logger.debug("inkling2 drafter: model path resolve failed: %s", e)
+            return None
+        return bundled_inkling2_dspark_path(local)
+
+    def _load_inkling2_dspark(self, mtp_path):
+        from pathlib import Path
+
+        from ..speculative.inkling2.dspark_drafter import load_inkling2_dspark_model
+        from ..speculative.inkling2.generator import Inkling2DSparkGenerator
+
+        drafter_dir = mtp_path.parent
+        target_dir = (
+            self._model_name if Path(self._model_name).is_dir() else str(drafter_dir)
+        )
+        draft = load_inkling2_dspark_model(
+            drafter_dir, config_path=drafter_dir, target_config_path=target_dir
+        )
+        draft.bind(self._model)
+        return Inkling2DSparkGenerator(self._model, self._tokenizer, draft)
 
     async def start(self) -> None:
         if self._loaded:
@@ -999,6 +1095,34 @@ class BatchedEngine(BaseEngine):
             except Exception as e:
                 logger.error(
                     "DSpark drafter load failed for %s: %s", self._model_name, e
+                )
+
+        # Inkling-2 bundled DSpark drafter (#1782): mtp.safetensors ships
+        # inside the checkpoint (oQ4e-mtp layout), or an external drafter
+        # dir via model_settings.inkling2_dspark_path (Mini-4bit target +
+        # oQ4e-mtp drafter cross-attach). Self-contained generator, same
+        # session contract as the external DSpark runtime.
+        if self._model_is_inkling2():
+            try:
+                inkling2_mtp = self._resolve_inkling2_dspark_path()
+                if inkling2_mtp:
+                    draft_model = await loop.run_in_executor(
+                        self._model_load_executor,
+                        lambda: self._load_inkling2_dspark(inkling2_mtp),
+                    )
+                    self._engine.engine.scheduler._inkling2_dspark_runtime = (
+                        _Inkling2DSparkRuntime(draft_model)
+                    )
+                    logger.info(
+                        "Inkling2 DSpark spec-decode enabled for %s (draft=%s)",
+                        self._model_name,
+                        inkling2_mtp,
+                    )
+            except Exception as e:
+                logger.error(
+                    "Inkling2 DSpark drafter load failed for %s: %s",
+                    self._model_name,
+                    e,
                 )
 
         # DSpine parallel-drafter speculative decode (#1549)

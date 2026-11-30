@@ -631,7 +631,9 @@ def _apply_turboquant_kv_convert_impl(self, prompt_cache: list[Any]) -> None:
     # See _apply_turboquant_kv_empty: partial restores must keep the final
     # layer fp16 even when it is the only remaining plain KVCache.
     skip_last = self._turboquant_skip_last and len(prompt_cache) > 1
-    last_kv_idx = kv_indices[-1] if skip_last else -1
+    # #1782: Inkling-2 wraps every layer KV in CacheList(KVCache(), ...) —
+    # no plain KVCache entries, nothing to convert.
+    last_kv_idx = kv_indices[-1] if skip_last and kv_indices else -1
 
     converted = 0
     bits = float(self._turboquant_kv_bits)

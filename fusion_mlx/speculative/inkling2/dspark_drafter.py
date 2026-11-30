@@ -213,8 +213,8 @@ class Inkling2MarkovHead(nn.Module):
         rows, biases = [], []
         for start in range(0, weight.shape[0], 16384):
             head = weight[start : start + 16384].astype(mx.float32)
-            rows.append((head @ proj).astype(mx.bfloat16))
-            biases.append((head @ bias).astype(mx.bfloat16))
+            rows.append((head @ proj).astype(mx.float16))
+            biases.append((head @ bias).astype(mx.float16))
             mx.eval(rows[-1], biases[-1])
         self._fold_weight = mx.concatenate(rows, axis=0)
         self._fold_bias = mx.concatenate(biases, axis=0)
@@ -283,18 +283,19 @@ class Inkling2DSparkModel(nn.Module):
         )
         self.markov_head = Inkling2MarkovHead(config)
         self.rope = nn.RoPE(config.head_dim, traditional=False, base=config.rope_theta)
-        self.context_dtype = mx.bfloat16
+        self.context_dtype = mx.float16
         self._embed_fn = None
         self._lm_head_fn = None
 
     def bind(self, target: nn.Module) -> Inkling2DSparkModel:
-        # Share the target's normalized embedding and LM head.
-        text = target.model
-        self._embed_fn = lambda tokens: text.embed_norm(text.embed(tokens))
+        # Share the target's normalized embedding and LM head. The vendored
+        # TextModel.embed() already applies embed_norm (oMLX's does not).
+        text = target.model.language_model
+        self._embed_fn = lambda tokens: text.embed(tokens)
         lm_head = target.lm_head
         self._lm_head_fn = lambda hidden: lm_head(hidden)
         alpha = mx.softmax(self.fuse_weight.astype(mx.float32), axis=-1).astype(
-            mx.bfloat16
+            mx.float16
         )
         for index, layer in enumerate(self.layers):
             layer.self_attn._alpha = alpha[index]

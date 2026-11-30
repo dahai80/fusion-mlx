@@ -98,6 +98,11 @@ class ModelSettings:
     dflash2_draft_bits: int | None = None
     dflash2_disabled: bool = False
 
+    # #1782: Inkling-2 DSpark drafter — bundled mtp.safetensors auto-detects
+    # on oQ4e-mtp checkpoints; this points at an external drafter dir (e.g.
+    # Mini-4bit target + oQ4e-mtp drafter cross-attach).
+    inkling2_dspark_path: str | None = None
+
     mtp_enabled: bool = False
 
     lsa_enabled: bool = False
