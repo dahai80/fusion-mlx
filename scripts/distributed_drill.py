@@ -168,8 +168,9 @@ def fanout_dataset(nodes, args, job_tag):
     # identical shards; per-node sharding is a production concern, not a
     # wiring one).
     remote_dirs = []
+    data_base = os.path.expanduser(args.remote_data_dir)
     for i, node in enumerate(nodes):
-        remote_dir = os.path.join(args.remote_data_dir, job_tag, f"rank{i}")
+        remote_dir = os.path.join(data_base, job_tag, f"rank{i}")
         if node.get("ssh_target"):
             ssh_cmd(node["ssh_target"], f"mkdir -p {remote_dir}")
             subprocess.run(
