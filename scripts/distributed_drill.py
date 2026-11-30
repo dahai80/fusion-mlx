@@ -169,14 +169,15 @@ def fanout_dataset(nodes, args, job_tag):
     # wiring one).
     remote_dirs = []
     for i, node in enumerate(nodes):
-        if node.get("ssh_target"):
-            # expand against the REMOTE home, not the submitter's
-            out = ssh_cmd(node["ssh_target"], "echo $HOME").stdout.strip()
-            data_base = out or os.path.expanduser(args.remote_data_dir)
-            if not os.path.isabs(data_base):
-                data_base = os.path.expanduser(args.remote_data_dir)
-        else:
-            data_base = os.path.expanduser(args.remote_data_dir)
+        data_base = args.remote_data_dir
+        if data_base.startswith("~"):
+            if node.get("ssh_target"):
+                # expand the tilde against the REMOTE home, not the submitter's
+                out = ssh_cmd(node["ssh_target"], "echo $HOME").stdout.strip()
+                home = out or os.path.expanduser("~")
+            else:
+                home = os.path.expanduser("~")
+            data_base = os.path.join(home, data_base[2:] if len(data_base) > 1 else "")
         remote_dir = os.path.join(data_base, job_tag, f"rank{i}")
         if node.get("ssh_target"):
             ssh_cmd(node["ssh_target"], f"mkdir -p {remote_dir}")
