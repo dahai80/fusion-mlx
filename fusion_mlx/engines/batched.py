@@ -617,7 +617,9 @@ class BatchedEngine(BaseEngine):
             assert_not_gguf(load_path, engine_kind="LLM")
             from ..utils.model_loading import load_with_gpu_timeout_retry
 
-            model, tokenizer = load_with_gpu_timeout_retry(load, load_path, **load_kwargs)
+            model, tokenizer = load_with_gpu_timeout_retry(
+                load, load_path, **load_kwargs
+            )
             # Post-load transforms (IndexCache freq dispatch, etc.) run on
             # the load thread so mutated weights bind to the same stream as
             # prefill/decode (#KV-0 same-thread rule). Settings-driven;
