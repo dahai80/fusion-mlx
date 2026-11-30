@@ -1,3 +1,19 @@
+---
+doc_id: fusion-mlx/guide/distributed-drill
+product: fusion-mlx
+class: core
+entry: service
+doc_type: guide
+title: { zh: "分布式微调双 Mac 演习 (#1765)", en: "Distributed fine-tune 2-Mac drill (#1765)" }
+audience: engineer
+status: draft
+version: 0.10.81
+updated: 2026-11-30
+owner: @dahai
+source_of_truth:
+  - docs/distributed-drill.md
+---
+
 # Distributed Fine-Tune Drill (#1765)
 
 Physical 2-Mac validation of the #1566 distributed fine-tune ring, closing
@@ -39,7 +55,7 @@ ssh -N -o BatchMode=yes -o ServerAliveInterval=30 \
     -L 12500:127.0.0.1:11500 \
     -L 45101:127.0.0.1:45101 \
     -R 45100:127.0.0.1:45100 \
-    kongweibu@192.168.43.24
+    kongweibu@<worker-mac-lan>
 ```
 
 Topology for 2 Macs (`--ring-port 45100`):
@@ -66,7 +82,7 @@ python scripts/distributed_drill.py \
     --node 127.0.0.1:11795 \
     --node 127.0.0.1:12500 \
     --ssh-target "" \
-    --ssh-target kongweibu@192.168.43.24 \
+    --ssh-target kongweibu@<worker-mac-lan> \
     --model Qwen3-0.6B-4bit-fused \
     --dataset /tmp/drill-train.jsonl \
     --iters 6 --batch-size 1 --max-seq-length 512 \
@@ -108,6 +124,16 @@ derived automatically (`_ring_hostfile` increments the port per rank from
   training jobs; if the drill fails with a command-buffer timeout, re-run.
 - **mlx_lm needs a dataset directory** (`train.jsonl` inside), not a bare
   file path — the drill's `fanout_dataset` handles this layout.
+- **`batch_size` must be divisible by the worker count** (mlx_lm
+  distributed loader requirement): 2 Macs need `--batch-size 2` or more.
+- **Ring dial is one-shot across ssh forwards.** mlx's ring rendezvous
+  does not retry a refused connect, and an ssh port-forward channel closes
+  immediately when the far-end listener is not up yet. If a rank dials
+  before its peer's training child binds, both ranks deadlock (dialer
+  closed, accepter waiting forever). Mitigation used on the worker side: a
+  retry proxy in front of the forwarded ring port
+  (`ring_retry_proxy.py <listen> <target> <seconds>`, liveness-probes the
+  forward and retries until the peer's child binds).
 - **Ring break = all ranks fail.** Killing one rank fails every rank; that
   is the designed behavior, asserted (not worked around) in the kill leg.
 - **Commit drift between nodes** fails preflight — pull both nodes to the
