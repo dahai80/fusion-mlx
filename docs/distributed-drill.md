@@ -26,12 +26,45 @@ Tool: `scripts/distributed_drill.py` (self-contained, stdlib-only).
    `~/.fusion-mlx/settings.json`), passed via `--api-key` or
    `FUSION_MLX_API_KEY`.
 
-## Run (2 Macs)
+## Loopback iron law + ssh tunnels
+
+The #1492 loopback iron law makes every fusion-mlx server AND every MLX
+ring rank bind `127.0.0.1` only — direct LAN binding is refused
+(`LoopbackBindError`, no env escape). Cross-machine rings therefore run
+over bidirectional ssh tunnels, so every bind stays on loopback:
+
+```bash
+# from the submitter Mac (tunnel lives here)
+ssh -N -o BatchMode=yes -o ServerAliveInterval=30 \
+    -L 12500:127.0.0.1:11500 \
+    -L 45101:127.0.0.1:45101 \
+    -R 45100:127.0.0.1:45100 \
+    kongweibu@192.168.43.24
+```
+
+Topology for 2 Macs (`--ring-port 45100`):
+
+| path | carried by |
+|---|---|
+| submitter API -> mac2 API | `-L 12500 -> mac2:11500` |
+| rank0 ring connect -> rank1 bind (45101) | `-L 45101 -> mac2:45101` |
+| rank1 ring connect -> rank0 bind (45100) | `-R 45100` (remote forward) |
+
+Each rank binds only its OWN port locally; the preflight probes exactly
+that port per node (probing the full reserved range locally would hit the
+ssh forwards themselves and false-positive BUSY).
+
+Auth: the submitter fans out to workers forwarding its own `Authorization`
+header, so every node's server must accept the SAME api key. Set it per
+drill server via the internal transport env tier:
+`FUSION_MLX_API_KEY=<submitter key> fusion-mlx serve ... --port 11500`.
+
+Run command under tunnels (both nodes addressed as loopback):
 
 ```bash
 python scripts/distributed_drill.py \
-    --node 127.0.0.1:11434 \
-    --node 192.168.43.24:11434 \
+    --node 127.0.0.1:11795 \
+    --node 127.0.0.1:12500 \
     --ssh-target "" \
     --ssh-target kongweibu@192.168.43.24 \
     --model Qwen3-0.6B-4bit-fused \
