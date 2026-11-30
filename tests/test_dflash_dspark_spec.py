@@ -138,7 +138,7 @@ class TestDSparkSpecState:
 
     def test_record_result(self):
         state = DSparkSpecState(MagicMock())
-        state.record_result(5, 5)
+        state.record_result("req-001", 5, 5)
         assert state.total_draft_accepted == 5
         assert state.total_draft_proposed == 5
 

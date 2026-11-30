@@ -1260,6 +1260,13 @@ def inkling2_spec_step(
                 temperature=0.0,
             )
             dspark_state.set_session(request_id, token_iter)
+            # The generator is shared across requests and cycle_accepts
+            # accumulates over its lifetime; a new session must start
+            # reading from the current length, not from 0, or it would
+            # inherit the previous request's acceptance history (#1792).
+            dspark_state._session_stats[request_id]["cycle_cursor"] = len(
+                generator.cycle_accepts
+            )
             session = token_iter
             logger.info(
                 "inkling2_spec: started session for request=%s, "
@@ -1273,21 +1280,85 @@ def inkling2_spec_step(
             return []
 
     try:
+        generator = dspark_state.runtime.generator
+        stats = dspark_state._session_stats[request_id]
+        cursor = stats.get("cycle_cursor", 0)
+        emitted_any = stats.get("emitted_any", False)
         accepted_tokens = []
-        for chunk in session:
-            accepted_tokens.extend(int(t) for t in chunk)
-            if len(accepted_tokens) >= 8:
-                break
+        if not emitted_any:
+            # Prime phase (#1792): hold every yielded chunk until the
+            # breaker has a warmup sample of true cycle acceptances.
+            # Tripping here emits NOTHING, so the caller's plain-decode
+            # fallback regenerates from the prompt without duplicating
+            # already-streamed tokens.
+            warmup_cycles = 16
+            while len(generator.cycle_accepts) - cursor < warmup_cycles:
+                chunk = next(session, None)
+                if chunk is None:
+                    break
+                accepted_tokens.extend(int(t) for t in chunk)
+        else:
+            for chunk in session:
+                accepted_tokens.extend(int(t) for t in chunk)
+                if len(accepted_tokens) >= 8:
+                    break
 
-        if not accepted_tokens:
+        if not accepted_tokens and len(generator.cycle_accepts) == cursor:
             dspark_state.remove_session(request_id)
             return []
 
-        dspark_state.record_result(
-            request_id,
-            len(accepted_tokens),
-            getattr(dspark_state.runtime.generator, "block_size", 8),
-        )
+        # True per-cycle acceptance (#1792): the generator records the
+        # accepted depth m of every propose-verify cycle; pulled-token
+        # counts cannot recover the cycle count because the pull loop
+        # batches chunks until >= 8 tokens. proposed = cycles * 7 makes
+        # the accept% in telemetry the real per-proposal rate.
+        block = generator.draft.config.block_size - 1
+        accepts = generator.cycle_accepts[cursor:]
+        cycles = len(accepts)
+        dspark_state.record_result(request_id, sum(accepts), cycles * block)
+
+        # Prime-phase circuit breaker (#1792): the DSpark drafter's
+        # acceptance tracks context repetition. On diverse single-pass
+        # text (most chat traffic) acceptance sits near 1/7 and the
+        # 8-row verify makes the spec path 3-6x SLOWER than plain
+        # decode. The breaker decides ONLY during the prime phase,
+        # while nothing has been emitted: tripping here lets the
+        # caller's plain-decode fallback regenerate from the prompt
+        # with no duplication. A mid-request trip would double-emit
+        # (the fallback's own token accounting does not reconcile with
+        # spec-emitted tokens: measured 337 completion tokens against
+        # max_tokens=256), so once the prime sample clears the floor
+        # the session runs to completion. The floor sits above the
+        # measured break-even acceptance (2.49x speedup at 5.8/7
+        # implies the 8-row verify costs ~2.3 plain steps).
+        hist = stats.setdefault("cycle_accepts", [])
+        hist.extend(accepts)
+        stats["cycle_cursor"] = cursor + cycles
+        if not emitted_any:
+            warmup = 16
+            floor = 3.0
+            mean_accept = sum(hist) / len(hist) if hist else 0.0
+            if len(hist) >= warmup and mean_accept < floor:
+                logger.info(
+                    "inkling2_spec: circuit breaker tripped for request=%s "
+                    "(mean accept %.2f/%d over first %d cycles) - falling "
+                    "back to plain decode before any emission",
+                    request_id[:8],
+                    mean_accept,
+                    block,
+                    len(hist),
+                )
+                dspark_state.remove_session(request_id)
+                return []
+
+        if not accepted_tokens:
+            # Session exhausted during the prime phase without tripping
+            # (short max_tokens): emit what was held.
+            if not hist:
+                dspark_state.remove_session(request_id)
+            return []
+
+        stats["emitted_any"] = True
         return _emit_spec_tokens(scheduler, request_id, accepted_tokens)
     except Exception as e:
         logger.warning("inkling2_spec: session error: %s", e)

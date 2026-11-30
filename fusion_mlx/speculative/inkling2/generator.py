@@ -216,6 +216,11 @@ class Inkling2DSparkGenerator:
         self.conv_counts = [4 for _ in self.text_model.layer_visits]
         self.dtype = mx.float16
         self._caches = None
+        # Per-cycle accepted depth (m) for the whole generator lifetime.
+        # The scheduler pull loop consumes yielded chunks, so pulled-token
+        # counts cannot recover the true propose-verify cycle count —
+        # telemetry and the low-acceptance circuit breaker both read this.
+        self.cycle_accepts: list[int] = []
         install_capture_patches()
         install_kernel_unify()
         install_moe_rowloop()
@@ -431,6 +436,7 @@ class Inkling2DSparkGenerator:
         m = 0
         while m < len(props) and int(mx.argmax(v_logits[0, m]).item()) == props[m]:
             m += 1
+        self.cycle_accepts.append(m)
         bonus = int(mx.argmax(v_logits[0, m]).item())
         trim = len(props) - m
         if trim:
