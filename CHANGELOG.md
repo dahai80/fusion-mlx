@@ -14,6 +14,11 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [Unreleased] — Inkling-2 looped-architecture serving + DSpark speculative decode
+
+### Added
+- **#1782**: `model_type: inkling2_loop` checkpoints (mlx-lm PR 2086) now serve on the pinned mlx-lm via a vendored model package (`patches/inkling2/`), with the DSpark speculative-decode path wired end-to-end: `Inkling-2-Mini-4bit` target + `Inkling-2-Mini-oQ4e-mtp` drafter (bundled `mtp.safetensors` auto-attaches; `model_settings.inkling2_dspark_path` cross-attaches a drafter to checkpoints without one). oQ4e checkpoints ship in the oQ runtime layout (`model.layers.N.attn.in_proj` et al.) and are converted once to the vendored layout on first load (`speculative/inkling2/oq_target.py`, cached under `~/.fusion-mlx/converted-inkling2/`, version-keyed). Spec-route maps `inkling2_loop → dspark`; in-process gates: acceptance 6.88/7 on a natural 1k prompt, 64-token spec == plain greedy MATCH on the Mini-4bit target. Stand-downs: TurboQuant KV is disabled for inkling2_loop (CacheList KV layout unsupported), KV dtype pinned bf16 via the sliding-window safelist, and the model is served as a text LLM (mlx_vlm has no inkling2 class; the oQ vision tower is dropped for text-only serving).
+
 ## [0.10.80] - 2026-11-28 — /v1/completions logprobs + VLM engine logprobs plumbing
 
 ### Fixed

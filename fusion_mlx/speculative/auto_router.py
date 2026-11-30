@@ -280,6 +280,13 @@ _SPEC_ROUTING_TABLE: list[SpecRouteEntry] = [
         methods=(METHOD_NGRAM,),
         constraints=(),
     ),
+    # Inkling-2 (#1782): bundled DSpark drafter (mtp.safetensors) is the
+    # only supported method; the generator is self-contained per session.
+    SpecRouteEntry(
+        family="inkling2_loop",
+        methods=(METHOD_DSPARK,),
+        constraints=(),
+    ),
     SpecRouteEntry(
         family="*",
         methods=(METHOD_NGRAM,),

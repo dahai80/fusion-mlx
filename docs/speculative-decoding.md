@@ -58,10 +58,33 @@ encodes this judgment; manual selection should follow the same logic.
 | **DFlash2** (`dflash2`) | Block-diffusion drafter (z-lab `dflash` pkg, GDN conv + CandidateSelector), bound to a Qwen3.8 dense target; reads target hidden states at `target_layer_ids` | One drafter load at boot | Qwen3.8-27B dense, greedy + sampling | ✅ |
 | **MTP** (`mtp`) | Model-native multi-token-prediction heads (Qwen3.5/3.6, DeepSeek-V4) via mlx-lm PR #990 | None — uses target's own heads | Any eligible model | ✅ |
 | **DSpark** (`dspark`) | DeepSeek DeepSpec lossless block speculative decode, distribution-preserving rejection sampling | One converted draft load at boot | Qwen3 4B/8B/14B bf16 targets | 🧪 |
+| **Inkling-2 DSpark** (`dspark`, `inkling2_loop` targets) | DSpark block drafter bound to Inkling-2 looped-architecture targets; greedy single-stream verify with MoE per-row batching for bit-greedy equality | Bundled `mtp.safetensors` auto-attaches; otherwise `model_settings.inkling2_dspark_path` | `inkling2_loop` checkpoints (Mini-4bit target / oQ4e-mtp drafter) | 🧪 |
 | **VLM MTP** (`vlm-mtp`) | MTP drafter for vision-language models (`gemma4_assistant` drafter) | Drafter load | VLM generation | ✅ |
 
 Canonical method names (the `method=` field in `speculative/registry.py`) are
 shown in parentheses. CLI aliases are documented under [Activation](#activation).
+
+### Inkling-2 targets (`inkling2_loop`)
+
+Serving an Inkling-2 checkpoint routes to the DSpark method automatically
+(`spec-route: family=inkling2_loop -> dspark`). Model-specific behavior:
+
+- **Drafter attach**: `*-oQ4e-mtp` checkpoints bundle `mtp.safetensors` — the
+  drafter loads from it with no configuration. Checkpoints without a bundled
+  drafter (e.g. Mini-4bit) cross-attach one via
+  `model_settings.inkling2_dspark_path` (exact path, trailing slash matters).
+- **oQ layout conversion**: oQ4e checkpoints store the oQ runtime layout; the
+  engine converts once to the vendored layout on first load and caches the
+  result under `~/.fusion-mlx/converted-inkling2/<hash>` (version-keyed —
+  delete the directory after a fusion-mlx upgrade if the converter version
+  changed).
+- **Bit-greedy scope**: spec == plain greedy equality is verified on the
+  Mini-4bit target (64/64 tokens). On oQ4e-mtp targets a ~0.04-logit
+  Metal GEMM M-sensitivity perturbation can flip one near-tie (measured
+  worst gap 0.038) — outputs may diverge by a token from the plain path.
+- **Stand-downs**: TurboQuant KV is disabled for `inkling2_loop` (the
+  CacheList KV layout is unsupported); KV dtype is pinned bf16; the model
+  serves as a text LLM (the oQ vision tower is dropped, text-only).
 
 ---
 
@@ -187,6 +210,11 @@ Is the workload tool-call / JSON / code-edit (high token repetition)?
 
 Is the target Qwen3 4B/8B/14B bf16 with a converted DSpark draft?
   → DSpark (dspark)      # lossless; serial single-user mode
+
+Is the target an inkling2_loop checkpoint (Inkling-2)?
+  → DSpark (dspark)      # drafter auto-attaches from bundled mtp.safetensors
+                         #   (or model_settings.inkling2_dspark_path); oQ4e-mtp
+                         #   checkpoints are layout-converted once on first load
 
 Is the target Qwen3.8 dense (e.g. Qwen3.8-27B-4bit) with a DFlash2 draft?
   → DFlash2 (dflash2)    # block-diffusion, reads target hidden states;

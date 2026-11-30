@@ -1347,6 +1347,83 @@ def _render_spec_decode_metrics() -> list[str]:
             logger.debug(
                 "accept-bucket spec-decode metrics render error", exc_info=True
             )
+        try:
+            # Gate-3 telemetry (#1782): serve-path self-contained DSpark
+            # cycles (external dspark + Inkling-2 bundled drafter). Per-step
+            # accept histogram separates spec cycles from plain scheduler
+            # steps; spec_tokens vs the response completion_tokens gives the
+            # plain-token share per request.
+            from ..server import _server_state
+
+            pool = _server_state.get("engine_pool")
+            for _mid, entry in (getattr(pool, "_entries", {}) or {}).items():
+                core = getattr(getattr(entry, "engine", None), "engine", None)
+                scheduler = getattr(core, "scheduler", None)
+                for attr, strategy in (
+                    ("_dspark_spec_state", "dspark_serve"),
+                    ("_inkling2_dspark_state", "inkling2_serve"),
+                ):
+                    state = getattr(scheduler, attr, None) if scheduler else None
+                    if state is None:
+                        continue
+                    stats = state.get_stats()
+                    if int(stats.get("spec_steps", 0)) == 0:
+                        continue
+                    lines.extend(
+                        _fmt_metric(
+                            "fusion_mlx_spec_decode_cycles_total",
+                            "counter",
+                            "Self-contained spec-decode scheduler steps "
+                            "(cumulative).",
+                            int(stats["spec_steps"]),
+                            {"strategy": strategy},
+                        )
+                    )
+                    lines.extend(
+                        _fmt_metric(
+                            "fusion_mlx_spec_decode_accepted_total",
+                            "counter",
+                            _HELP,
+                            int(stats["draft_accepted"]),
+                            {"strategy": strategy},
+                        )
+                    )
+                    lines.extend(
+                        _fmt_metric(
+                            "fusion_mlx_spec_decode_drafted_total",
+                            "counter",
+                            "Speculative-decoding draft tokens proposed "
+                            "(cumulative, block_size-estimated).",
+                            int(stats["draft_proposed"]),
+                            {"strategy": strategy},
+                        )
+                    )
+                    lines.extend(
+                        _fmt_metric(
+                            "fusion_mlx_spec_decode_accept_rate",
+                            "gauge",
+                            _RATE_HELP,
+                            round(float(stats["acceptance_rate"]), 6),
+                            {"strategy": strategy},
+                        )
+                    )
+                    for n_accepted, cycles in sorted(
+                        stats.get("accept_histogram", {}).items()
+                    ):
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_spec_decode_step_histogram",
+                                "counter",
+                                "Scheduler spec steps by accepted-token count "
+                                "(accepted label = tokens emitted by the step).",
+                                int(cycles),
+                                {"strategy": strategy, "accepted": str(n_accepted)},
+                            )
+                        )
+        except Exception:
+            logger.debug(
+                "dspark serve-path spec-decode metrics render error", exc_info=True
+            )
     except Exception:
         logger.debug("spec-decode metrics render error", exc_info=True)
     return lines

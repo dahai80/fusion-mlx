@@ -615,6 +615,7 @@ _FAMILY_FROM_PATH: list[tuple[re.Pattern, str]] = [
     (re.compile(r"qwen3(?![._]5|[._]6|[._]8)", re.IGNORECASE), "qwen3"),
     (re.compile(r"deepseek", re.IGNORECASE), "deepseek"),
     (re.compile(r"llama", re.IGNORECASE), "llama3"),
+    (re.compile(r"inkling", re.IGNORECASE), "inkling2_loop"),
 ]
 
 

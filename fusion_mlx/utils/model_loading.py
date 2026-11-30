@@ -344,6 +344,12 @@ def maybe_apply_pre_load_patches(
         if apply_glm_moe_dsa_patch():
             logger.info("GLM MoE DSA pre-load patch applied for %s", model_name)
 
+    if model_type == "inkling2_loop":
+        from ..patches.inkling2 import apply_inkling2_patch
+
+        if apply_inkling2_patch():
+            logger.info("Inkling-2 pre-load patch applied for %s", model_name)
+
     if model_type == "qwen3_5":
         # LSA arms only when the model settings carry lsa_enabled; the map is
         # validated here so a bad --lsa-map fails the boot, not the first decode
