@@ -156,6 +156,12 @@ class FineTuneConfig:
     # default — it changes batch composition, so results are not
     # byte-comparable with unpacked runs.
     pack_sequences: bool = False
+    # #1787: per-sample loss weighting (on-policy distillation). When set,
+    # each train.jsonl row must carry this field (e.g. "weight": float);
+    # the row's token losses are scaled by it (weighted mean CE).
+    # Validation rows stay unweighted. Incompatible with pack_sequences and
+    # chunked_ce_loss (all three override the training loss).
+    sample_weight_key: str = ""
 
     def to_mlx_args(self, adapter_path: str, data_path: str, model_path: str):
         lora_params = {
@@ -195,6 +201,7 @@ class FineTuneConfig:
             "mask_prompt": self.mask_prompt,
             "pack_sequences": self.pack_sequences,
             "chunked_ce_loss": self.chunked_ce_loss,
+            "sample_weight_key": self.sample_weight_key,
             "lr_schedule": self.lr_schedule,
             "hf_dataset": False,
             "test": False,
@@ -286,6 +293,13 @@ class FineTuneConfig:
                 "chunked_ce_loss is incompatible with pack_sequences "
                 "(both override the training loss; packing needs its own "
                 "block-diagonal mask handling)"
+            )
+        # #1787: sample weighting overrides the training loss too; it also
+        # assumes one dataset row per train.jsonl line, which packing breaks.
+        if self.sample_weight_key and (self.pack_sequences or self.chunked_ce_loss):
+            raise ValueError(
+                "sample_weight_key is incompatible with pack_sequences and "
+                "chunked_ce_loss (both override the training loss)"
             )
         # #1186: isolation knobs.
         if self.execution_mode not in ("process", "thread"):
@@ -826,6 +840,35 @@ def execute_training_core(
             1024,
         )
 
+    # #1787: per-sample loss weighting (on-policy distillation). Reads the
+    # weight field from train.jsonl rows and scales each row's token CE.
+    # The weighted iterator records dataset-row indices per batch so the
+    # loss closure can fetch weights; the validation set evaluates
+    # unweighted (default_loss semantics).
+    if cfg.sample_weight_key:
+        from .weights import make_loss_and_iterator, read_sample_weights
+
+        weights = read_sample_weights(dataset_path, cfg.sample_weight_key)
+        if len(weights) != len(train_set):
+            raise ValueError(
+                f"sample_weight_key={cfg.sample_weight_key!r}: "
+                f"{len(weights)} weights but {len(train_set)} training rows "
+                f"(train.jsonl rows must map 1:1 to dataset rows)"
+            )
+        train_cd = CacheDataset(train_set)
+        weights_by_dataset = {id(train_cd): weights}
+        val_cd = CacheDataset(valid_set) if valid_set else None
+        if val_cd is not None:
+            weights_by_dataset[id(val_cd)] = None
+        loss_fn, iter_fn = make_loss_and_iterator(weights_by_dataset)
+        train_kwargs["loss"] = loss_fn
+        train_kwargs["iterate_batches"] = iter_fn
+        logger.info(
+            "Per-sample loss weighting enabled: key=%s rows=%d",
+            cfg.sample_weight_key,
+            len(weights),
+        )
+
     # Run training
     logger.info(
         f"Starting training: iters={cfg.iters} "
@@ -841,8 +884,14 @@ def execute_training_core(
             model=model,
             args=training_args,
             optimizer=optimizer,
-            train_dataset=CacheDataset(train_set),
-            val_dataset=CacheDataset(valid_set) if valid_set else None,
+            train_dataset=(
+                train_cd if cfg.sample_weight_key else CacheDataset(train_set)
+            ),
+            val_dataset=(
+                val_cd
+                if cfg.sample_weight_key
+                else (CacheDataset(valid_set) if valid_set else None)
+            ),
             training_callback=callback,
             **train_kwargs,
         )
