@@ -124,22 +124,21 @@ def preflight(nodes, args):
         health = http_json("GET", f"{base}/health", args.api_key)
         checks[f"health[{i}]"] = health.get("status") == "healthy"
         logger.info("node[%d] %s health: %s", i, base, health.get("status"))
-    # Ring rendezvous ports must be free on both ends.
+    # Ring rendezvous: each rank binds exactly ONE port (ring_port + rank)
+    # on its own loopback. Tunnel topologies legitimately occupy the OTHER
+    # ranks' ports locally (the ssh forward), so only the rank's own bind
+    # port is probed here — the full ring_port..+16 range stays reserved
+    # by convention (docs/distributed-drill.md).
     for i, node in enumerate(nodes):
-        probe_host = node["host"]
+        own_port = args.ring_port + i
         if node.get("ssh_target"):
             out = ssh_cmd(
                 node["ssh_target"],
-                f"for p in $(seq {args.ring_port} {args.ring_port + RING_PORT_RESERVE}); do "
-                "nc -z 127.0.0.1 $p 2>/dev/null && echo BUSY$p; done; true",
+                f"nc -z 127.0.0.1 {own_port} 2>/dev/null && echo BUSY || echo FREE",
             ).stdout
-            busy = [ln for ln in out.split() if ln.startswith("BUSY")]
+            busy = ["BUSY"] if "BUSY" in out else []
         else:
-            busy = [
-                f"BUSY{p}"
-                for p in range(args.ring_port, args.ring_port + RING_PORT_RESERVE)
-                if not port_free("127.0.0.1", p)
-            ]
+            busy = [] if port_free("127.0.0.1", own_port) else ["BUSY"]
         checks[f"ring_ports[{i}]"] = not busy
         if busy:
             logger.warning("node[%d] ring ports busy: %s", i, busy)
