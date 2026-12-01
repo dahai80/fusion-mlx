@@ -615,6 +615,29 @@ class TestConvertAnthropicToInternal:
         assert len(result) == 1
         assert result[0]["role"] == "user"
 
+    def test_system_fusion_billing_header_filtered(self):
+        # fusion-code#426 renamed the header; both names must be stripped (#1796)
+        request = MessagesRequest(
+            model="claude-3",
+            max_tokens=1024,
+            messages=[AnthropicMessage(role="user", content="Hello")],
+            system=[
+                SystemContent(
+                    text="x-fusion-billing-header: cc_version=2.1.333.fda; cc_entrypoint=cli; cch=deadbeef;"
+                ),
+                SystemContent(
+                    text="x-anthropic-billing-header: cc_version=2.1.333.fda; cc_entrypoint=cli; cch=deadbeef;"
+                ),
+                SystemContent(text="You are Claude Code."),
+            ],
+        )
+        result = convert_anthropic_to_internal(request)
+        assert len(result) == 2
+        assert result[0]["role"] == "system"
+        assert "x-fusion-billing-header" not in result[0]["content"]
+        assert "x-anthropic-billing-header" not in result[0]["content"]
+        assert "You are Claude Code." in result[0]["content"]
+
     def test_tool_result_block(self):
         request = MessagesRequest(
             model="claude-3",

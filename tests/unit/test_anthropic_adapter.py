@@ -1010,6 +1010,22 @@ class TestAnthropicToOpenaiMigrated:
         assert result.messages[0].role == "system"
         assert result.messages[0].content == "Be concise."
 
+    def test_system_billing_header_stripped_both_names(self):
+        # fusion-code#426 renamed x-anthropic-billing-header to
+        # x-fusion-billing-header; strip both (#1796)
+        req = self._make_request(
+            system=(
+                "x-fusion-billing-header: cc_version=2.1.333.fda; cch=aa11;\n"
+                "x-anthropic-billing-header: cc_version=2.1.333.fda; cch=bb22;\n"
+                "Be helpful."
+            )
+        )
+        result = anthropic_to_openai(req)
+        content = result.messages[0].content
+        assert "x-fusion-billing-header" not in content
+        assert "x-anthropic-billing-header" not in content
+        assert "Be helpful." in content
+
     def test_temperature_default_forwards_none(self):
         req = self._make_request()
         result = anthropic_to_openai(req)

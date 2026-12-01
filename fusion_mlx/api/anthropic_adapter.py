@@ -123,8 +123,14 @@ def anthropic_to_openai(request: MessagesRequest) -> ChatCompletionRequest:
             system_text = str(request.system)
         # Strip per-request billing/tracking headers injected by some
         # clients (e.g. Claude Code).  These contain a per-request hash
-        # that prevents prefix-cache reuse across turn boundaries.
-        system_text = re.sub(r"x-anthropic-billing-header:[^\n]*\n?", "", system_text)
+        # that prevents prefix-cache reuse across turn boundaries. The old
+        # x-anthropic- name is kept for one release alongside the renamed
+        # x-fusion- header (fusion-code#426, #1796).
+        system_text = re.sub(
+            r"(?:x-fusion-billing-header|x-anthropic-billing-header):[^\n]*\n?",
+            "",
+            system_text,
+        )
         messages.append(Message(role="system", content=system_text))
 
     # Convert each message
