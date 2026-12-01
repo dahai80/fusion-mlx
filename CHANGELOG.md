@@ -14,6 +14,11 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [Unreleased]
+
+### Changed
+- **#1796**: system-prompt billing header strip now covers the renamed `x-fusion-billing-header:` (fusion-code#426) alongside `x-anthropic-billing-header:`, in both the Anthropic adapter regex and the system-block prefix filter. The old name is kept for one release so in-flight sessions written by older fusion-code builds are still stripped. Both must not reach model context (per-request hash breaks prefix cache).
+
 ## [0.10.82] - 2026-11-30 — Inkling-2 DSpark serving + distributed FT drill + per-sample loss weighting
 
 ### Added
