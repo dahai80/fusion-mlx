@@ -112,5 +112,60 @@ class TestModelManagerLoadUnload(unittest.TestCase):
             self.assertTrue(data["pinned"])
 
 
+class TestModelManagerPinUnpin(unittest.TestCase):
+    def test_pin_model_not_found(self):
+        mock_pool = MagicMock()
+        mock_pool.get_entry.return_value = None
+        app = _make_app()
+        with patch(
+            "fusion_mlx.admin.model_manager_route._get_engine_pool",
+            return_value=mock_pool,
+        ):
+            client = TestClient(app)
+            resp = client.post("/api/model-manager/models/no-such-model/pin")
+            self.assertEqual(resp.status_code, 404)
+
+    def test_pin_model_any_type(self):
+        mock_pool = MagicMock()
+        entry = MagicMock()
+        entry.model_type = "llm"
+        mock_pool.get_entry.return_value = entry
+        app = _make_app()
+        with patch(
+            "fusion_mlx.admin.model_manager_route._get_engine_pool",
+            return_value=mock_pool,
+        ):
+            client = TestClient(app)
+            resp = client.post("/api/model-manager/models/test-model/pin")
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.json()["pinned"])
+            mock_pool.set_pinned.assert_called_once_with("test-model", True)
+
+    def test_unpin_model_any_type(self):
+        mock_pool = MagicMock()
+        entry = MagicMock()
+        entry.model_type = "vlm"
+        mock_pool.get_entry.return_value = entry
+        app = _make_app()
+        with patch(
+            "fusion_mlx.admin.model_manager_route._get_engine_pool",
+            return_value=mock_pool,
+        ):
+            client = TestClient(app)
+            resp = client.post("/api/model-manager/models/test-model/unpin")
+            self.assertEqual(resp.status_code, 200)
+            self.assertFalse(resp.json()["pinned"])
+            mock_pool.set_pinned.assert_called_once_with("test-model", False)
+
+    def test_pin_no_pool(self):
+        app = _make_app()
+        with patch(
+            "fusion_mlx.admin.model_manager_route._get_engine_pool", return_value=None
+        ):
+            client = TestClient(app)
+            resp = client.post("/api/model-manager/models/test-model/pin")
+            self.assertEqual(resp.status_code, 503)
+
+
 if __name__ == "__main__":
     unittest.main()
