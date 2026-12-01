@@ -79,15 +79,19 @@ def _run_watcher(monkeypatch, rss_seq, env, memory_limit_gb):
     monkeypatch.setattr(psutil, "Process", _FakePsutilProc)
 
     calls = {"n": 0}
+    stop = threading.Event()
 
-    def _wait(self, t=None):
+    # Patch the stop EVENT INSTANCE, not threading.Event globally: a
+    # class-level patch counts waits from ANY thread (coverage/pytest
+    # internals on CI), inflated the counter past the runaway guard and
+    # set stop before the 3rd over-limit poll — killed == [] flake.
+    def _wait(t=None):
         calls["n"] += 1
         if not reads or calls["n"] > 10:
-            self.set()
-        return self.is_set()
+            stop.set()
+        return stop.is_set()
 
-    monkeypatch.setattr(threading.Event, "wait", _wait)
-    stop = threading.Event()
+    monkeypatch.setattr(stop, "wait", _wait)
     notes = []
     proc = _FakeProc()
     killed = []
