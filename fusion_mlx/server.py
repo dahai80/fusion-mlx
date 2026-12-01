@@ -2131,6 +2131,27 @@ class Server:
                 timeout_graceful_shutdown=15,
             )
 
+    def _log_effective_config(self):
+        """#1801: one-line "what actually ran" summary at startup.
+
+        Operators and bench harnesses need chunk size, cache modes, spec
+        mode, and memory tier visible without log spelunking; start.sh
+        status greps this line.
+        """
+        cfg = self.config
+        sched = cfg.scheduler
+        mem = getattr(cfg, "memory", None)
+        tier = getattr(mem, "tier", "unknown") if mem else "unknown"
+        parts = [
+            f"chunked_prefill_tokens={sched.chunked_prefill_tokens}",
+            f"prefix_cache={sched.enable_prefix_cache}",
+            f"spec_decode={sched.spec_decode}",
+            f"kv_turboquant={sched.kv_cache_turboquant}",
+            f"paged_ssd={bool(sched.paged_ssd_cache_dir)}",
+            f"memory_tier={tier}",
+        ]
+        logger.info("Effective config: %s", " ".join(parts))
+
     async def _lifespan(self):
         """Startup/shutdown lifecycle."""
         from ._parent_watchdog import (
@@ -2172,6 +2193,7 @@ class Server:
             await self._startup()
             write_status("running")
             clear_crash_counter()
+            self._log_effective_config()
             _install_sighup_reload()
             yield
             _startup_ok = True
