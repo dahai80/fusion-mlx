@@ -750,10 +750,17 @@ show_status() {
         health=$(health_curl 2>/dev/null || echo "unreachable")
         printf "  Health: %s\n" "${health}"
 
-        # Memory usage
-        local rss
+        # Memory usage. RSS alone excludes Metal wired buffers (IOAccelerator),
+        # which hold MLX weights/KV on Apple Silicon and dwarf RSS once a
+        # large model is loaded (#1799). phys_footprint includes them.
+        local rss wired
         rss=$(ps -o rss= -p "${pid}" 2>/dev/null | awk '{printf "%.1f GB", $1/1024/1024}')
-        printf "  Memory: %s\n" "${rss:-unknown}"
+        wired=$(footprint "${pid}" 2>/dev/null | grep -m1 "Footprint:" | sed -E 's/.*Footprint: ([0-9.]+ [A-Z]+).*/\1/')
+        if [[ -n "${wired}" ]]; then
+            printf "  Memory: %s (RSS) / %s (incl. Metal wired)\n" "${rss:-unknown}" "${wired}"
+        else
+            printf "  Memory: %s (RSS — excludes Metal wired buffers, not a capacity indicator for loaded models)\n" "${rss:-unknown}"
+        fi
 
         # Uptime
         local uptime
