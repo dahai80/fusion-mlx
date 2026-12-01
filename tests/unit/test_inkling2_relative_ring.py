@@ -47,14 +47,24 @@ def test_wrapped_ring_matches_reference():
     cache.values = v
 
     out_rot = relative_attention(
-        q, k, v, rel, sinks,
-        scale=D ** -0.5, window=S,
+        q,
+        k,
+        v,
+        rel,
+        sinks,
+        scale=D**-0.5,
+        window=S,
         key_start=mx.broadcast_to(S - N, (B,)),
         key_rot=mx.full((B,), idx, mx.int32),
     )
     out_ref = ink_layers._attention_reference(
-        q, k, v, rel, sinks,
-        scale=D ** -0.5, window=S,
+        q,
+        k,
+        v,
+        rel,
+        sinks,
+        scale=D**-0.5,
+        window=S,
         query_positions=ink_layers._positions(N - 1, 1),
         key_positions=ink_layers._key_positions(cache, S, 1, N),
     )
@@ -70,13 +80,23 @@ def test_ring_zero_rotation_matches_end_aligned():
     Hq, Hkv, D, S, R, B = 24, 8, 128, 256, 256, 1
     q, k, v, rel, sinks = _build_ring(S, S, B, Hq, Hkv, D, R)
     out_none = relative_attention(
-        q, k, v, rel, sinks,
-        scale=D ** -0.5, window=S,
+        q,
+        k,
+        v,
+        rel,
+        sinks,
+        scale=D**-0.5,
+        window=S,
         key_start=mx.broadcast_to(mx.array(0), (B,)),
     )
     out_rot0 = relative_attention(
-        q, k, v, rel, sinks,
-        scale=D ** -0.5, window=S,
+        q,
+        k,
+        v,
+        rel,
+        sinks,
+        scale=D**-0.5,
+        window=S,
         key_start=mx.broadcast_to(mx.array(0), (B,)),
         key_rot=mx.zeros((B,), mx.int32),
     )
