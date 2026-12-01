@@ -136,6 +136,7 @@ _RELATIVE_ATTENTION_SOURCE = """
     const int kv_head = head / (HQ / HKV);
     const int q0 = threadgroup_position_in_grid.x * BQ;
     const int start = key_start[batch];
+    const int rot = key_rot[batch];
     const float qscale = scale * LOG2E;
 
     // The lane holds row fm and columns fn, fn + 1 of each 8x8 fragment.
@@ -216,7 +217,19 @@ _RELATIVE_ATTENTION_SOURCE = """
         for (int kb = 0; kb < BK / 8; ++kb) {
             for (int e = 0; e < 2; ++e) {
                 const int key = k0 + kb * 8 + fn + e;
-                const int d = diag - key;
+                int d;
+                if (RING != 0) {
+                    // Wrapped ring layout (RotatingKVCache after the ring
+                    // is full): slot `key` holds the token at chronological
+                    // distance S - 1 - ((key - rot) mod S), where rot is
+                    // the next write slot (offset % S). C % keeps the sign
+                    // of the dividend, so shift before the modulo.
+                    const int ks = ((key - rot) % S + S) % S;
+                    d = diag - ks;
+                } else {
+                    // End-aligned layout: newest key in the last slot.
+                    d = diag - key;
+                }
                 const bool visible = row_ok && d >= 0 && key >= start
                     && (WINDOW == 0 || d < WINDOW);
                 float s = -INFINITY;
@@ -270,7 +283,7 @@ _RELATIVE_ATTENTION_SOURCE = """
 
 _relative_attention_kernel = mx.fast.metal_kernel(
     name="relative_attention",
-    input_names=["q", "k", "v", "rel", "sinks", "key_start", "sizes", "scale"],
+    input_names=["q", "k", "v", "rel", "sinks", "key_start", "key_rot", "sizes", "scale"],
     output_names=["out"],
     source=_RELATIVE_ATTENTION_SOURCE,
     ensure_row_contiguous=False,
@@ -287,13 +300,21 @@ def relative_attention(
     scale: float,
     window: int,
     key_start: mx.array,
+    key_rot: mx.array | None = None,
 ) -> mx.array:
     """q: (B, Hq, L, D), k and v: (B, Hkv, S, D), all bfloat16, with the queries
     at the last L keys. rel: (B, L, Hq, R), the bias at distances below R.
     sinks: (B, L, Hq). key_start: (B,), the first key of each row. Returns
-    (B, L, Hq, D)."""
+    (B, L, Hq, D).
+
+    key_rot: (B,) int32 or None. None means end-aligned keys (newest in the
+    last slot). For a wrapped RotatingKVCache ring, pass offset % S so the
+    kernel maps slot -> chronological distance; the RING template path is
+    compiled out otherwise, keeping the end-aligned arithmetic bit-identical
+    to the pre-ring kernel."""
     B, Hq, L, D = q.shape
     Hkv, S = k.shape[1], k.shape[2]
+    ring = key_rot is not None
     return _relative_attention_kernel(
         inputs=[
             q,
@@ -302,6 +323,7 @@ def relative_attention(
             mx.contiguous(rel),
             mx.contiguous(sinks.astype(mx.float32)),
             mx.contiguous(key_start.astype(mx.int32)),
+            mx.contiguous(key_rot.astype(mx.int32)) if ring else mx.zeros((1,), mx.int32),
             mx.array([L, S], dtype=mx.int32),
             scalar(scale),
         ],
@@ -312,6 +334,7 @@ def relative_attention(
             ("HKV", Hkv),
             ("R", rel.shape[-1]),
             ("WINDOW", window),
+            ("RING", 1 if ring else 0),
             ("BQ", _BQ),
             ("TG", _TG),
         ],

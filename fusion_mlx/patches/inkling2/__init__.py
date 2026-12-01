@@ -146,6 +146,7 @@ def install_attention_unify() -> None:
 
     import mlx.core as mx
 
+    from mlx_lm.models.cache import RotatingKVCache
     from mlx_lm.models.inkling2 import layers as ink_layers
     from mlx_lm.models.inkling2.kernels import relative_attention
 
@@ -161,6 +162,19 @@ def install_attention_unify() -> None:
                 query, key, value, position_bias, sinks, cache
             )
         key_start = mx.broadcast_to(S - end, (B,))
+        # A single-row decode step on a rotating cache sees the raw ring
+        # (newest slot at offset % S - 1), not the end-aligned layout the
+        # multi-row path gets from _update_concat. Without the rotation the
+        # kernel indexes the distance bias at the wrong lag once the ring
+        # has wrapped (context > window). RING=0 callers stay bit-exact.
+        key_rot = None
+        if (
+            L == 1
+            and B == 1
+            and cache is not None
+            and isinstance(cache, RotatingKVCache)
+        ):
+            key_rot = mx.full((B,), end % S, mx.int32)
         return relative_attention(
             query,
             key,
@@ -170,6 +184,7 @@ def install_attention_unify() -> None:
             scale=self.scaling,
             window=self.sliding_window,
             key_start=key_start,
+            key_rot=key_rot,
         )
 
     def _fallback(self, query, key, value, position_bias, sinks, cache):
