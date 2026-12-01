@@ -190,4 +190,52 @@ async def unpin_embedding_model(
     return {"status": "ok", "model_id": model_id, "pinned": False}
 
 
+@_router.post("/models/{model_id}/pin")
+async def pin_model(
+    model_id: str,
+    role: str = Depends(verify_scoped_api_key),
+):
+    """Pin any resident-capable model (type-agnostic eviction protection)."""
+    engine_pool = _get_engine_pool()
+    if engine_pool is None:
+        raise HTTPException(status_code=503, detail="Engine pool not initialized")
+
+    entry = engine_pool.get_entry(model_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+
+    engine_pool.set_pinned(model_id, True)
+    logger.info(
+        "model-manager: pinned %s (type=%s role=%s)",
+        model_id,
+        entry.model_type,
+        role,
+    )
+    return {"status": "ok", "model_id": model_id, "pinned": True}
+
+
+@_router.post("/models/{model_id}/unpin")
+async def unpin_model(
+    model_id: str,
+    role: str = Depends(verify_scoped_api_key),
+):
+    """Unpin any model previously pinned via the generic pin route."""
+    engine_pool = _get_engine_pool()
+    if engine_pool is None:
+        raise HTTPException(status_code=503, detail="Engine pool not initialized")
+
+    entry = engine_pool.get_entry(model_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+
+    engine_pool.set_pinned(model_id, False)
+    logger.info(
+        "model-manager: unpinned %s (type=%s role=%s)",
+        model_id,
+        entry.model_type,
+        role,
+    )
+    return {"status": "ok", "model_id": model_id, "pinned": False}
+
+
 router = _router
