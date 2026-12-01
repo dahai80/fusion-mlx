@@ -77,6 +77,50 @@ class TestCanonicalSingleModelTarget(unittest.TestCase):
         self.assertEqual(served, "org/m")
         self.assertEqual(model_path, "org/m")
 
+    def test_alias_fallback_adopts_registry_entry(self):
+        # #1808: served name is a settings alias; the registry/HF-cache
+        # resolver misses but the settings-alias chain finds the entry.
+        entry = _Entry("/models/qwen3-8b-4bit")
+
+        class _AliasPool(_Pool):
+            _settings_manager = object()
+
+            def resolve_model_id(self, model_id_or_alias, settings_manager):
+                return (
+                    "qwen3-8b-4bit"
+                    if model_id_or_alias == "my-alias"
+                    else model_id_or_alias
+                )
+
+        pool = _AliasPool({"qwen3-8b-4bit": entry}, lambda mid: mid)
+        served, model_path = self._call(pool, "my-alias", "my-alias")
+        self.assertEqual(served, "qwen3-8b-4bit")
+        self.assertEqual(model_path, "/models/qwen3-8b-4bit")
+
+    def test_alias_fallback_non_entry_key_unchanged(self):
+        class _AliasPool(_Pool):
+            _settings_manager = object()
+
+            def resolve_model_id(self, model_id_or_alias, settings_manager):
+                return "ghost-key"
+
+        pool = _AliasPool({}, lambda mid: mid)
+        served, model_path = self._call(pool, "my-alias", "my-alias")
+        self.assertEqual(served, "my-alias")
+        self.assertEqual(model_path, "my-alias")
+
+    def test_alias_fallback_resolve_failure_unchanged(self):
+        class _BoomPool(_Pool):
+            _settings_manager = object()
+
+            def resolve_model_id(self, model_id_or_alias, settings_manager):
+                raise RuntimeError("settings manager exploded")
+
+        pool = _BoomPool({}, lambda mid: mid)
+        served, model_path = self._call(pool, "my-alias", "my-alias")
+        self.assertEqual(served, "my-alias")
+        self.assertEqual(model_path, "my-alias")
+
     def test_missing_pool_unchanged(self):
         served, model_path = Server._canonical_single_model_target(
             types.SimpleNamespace(), "org/m", "org/m"

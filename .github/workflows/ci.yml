@@ -17,9 +17,9 @@ concurrency:
 
 jobs:
     # #1550 (fusion#2 checklist): docs-only changes skip the heavy jobs.
-    # Job-level conditional (not `paths-ignore`) so the required checks still
-    # report (skipped = success for branch protection) instead of never
-    # appearing. Mirrors the cowork#429/#433 pattern.
+    # #1809 follow-up: a SKIPPED job conclusion does NOT satisfy a required
+    # status check, so the gated jobs below always run and short-circuit at
+    # step level instead of being skipped at job level.
     changes:
         runs-on: ubuntu-latest
         outputs:
@@ -114,18 +114,29 @@ jobs:
             matrix:
                 shard: ["core", "llm", "modal", "infra", "exp", "rest", "rest2"]
         needs: changes
-        if: needs.changes.outputs.code == 'true'
+        # #1809 follow-up: the job itself must ALWAYS run and report — a
+        # skipped (SKIPPED-conclusion) check never satisfies a required
+        # status check, which permanently blocked docs/style-only PRs.
+        # The skip decision moved to step level: on non-code changes the
+        # job completes green with a single marker step.
         runs-on: macos-latest
         # Shards normally finish in 5-15 min; the runner occasionally
         # hangs indefinitely (observed 30 min - 10.5 h). Cap so a hang
         # fails the shard instead of wedging the queue.
         timeout-minutes: 60
         steps:
+            - name: Skip (no code changes)
+              id: skipgate
+              if: needs.changes.outputs.code != 'true'
+              run: echo "no code changes — test shards skipped"
             - uses: actions/checkout@v7
+              if: needs.changes.outputs.code == 'true'
             - uses: actions/setup-python@v7
+              if: needs.changes.outputs.code == 'true'
               with:
                   python-version: "3.12"
             - uses: astral-sh/setup-uv@v6
+              if: needs.changes.outputs.code == 'true'
             # Install [vlm] so conftest's mlx_vlm mock is NOT triggered on
             # macOS CI (real mlx_vlm 0.5.0 installs cleanly on Apple Silicon).
             # Without it, 38 VLM tests fail: `from mlx_vlm.models.X import Y`
@@ -134,15 +145,18 @@ jobs:
             # uv: parallel downloads + fast editable install. macOS pip -e
             # rebuilds were ~20 min per job; uv cuts setup to a few minutes.
             - name: Install with uv
+              if: needs.changes.outputs.code == 'true'
               run: |
                   uv pip install --system -e ".[dev,vlm]" pytest-cov pytest-timeout
             - name: Resolve shard file list
               id: shard
+              if: needs.changes.outputs.code == 'true'
               run: |
                   FILES=$(python scripts/shard_tests.py ${{ matrix.shard }})
                   echo "count: $(echo $FILES | wc -w) files in shard ${{ matrix.shard }}"
                   echo "files=$FILES" >> "$GITHUB_OUTPUT"
             - name: Run unit tests with coverage
+              if: needs.changes.outputs.code == 'true'
               run: |
                   set -eo pipefail
                   # Per-shard coverage is REPORTED only, not gated: each shard
@@ -159,7 +173,9 @@ jobs:
                   # offered by pytest-timeout on macOS runners.
                   pytest ${{ steps.shard.outputs.files }} -v --tb=short --cov=fusion_mlx --cov-report=term-missing --cov-report=xml --cov-fail-under=0 --timeout=600 --junitxml=pytest-junit.xml 2>&1 | tee pytest-output.txt
             - name: Guard against excessive skips
-              if: always()
+              # always() + code gate: on a skip run pytest-output.txt does not
+              # exist and the guard would fail; only enforce on real runs.
+              if: always() && needs.changes.outputs.code == 'true'
               run: |
                   # Count PASSED and SKIPPED from per-test lines in pytest-output.txt.
                   # The final summary line may be missing if GHA log display truncates,
@@ -186,19 +202,27 @@ jobs:
             matrix:
                 python-version: ["3.11", "3.13"]
         needs: changes
-        if: needs.changes.outputs.code == 'true'
+        # #1809 follow-up: always-run job, step-level skip (see test job).
         runs-on: macos-latest
         # core-shard-only job; normally <15 min. See test job timeout note.
         timeout-minutes: 30
         steps:
+            - name: Skip (no code changes)
+              if: needs.changes.outputs.code != 'true'
+              run: echo "no code changes — version shards skipped"
             - uses: actions/checkout@v7
+              if: needs.changes.outputs.code == 'true'
             - uses: actions/setup-python@v7
+              if: needs.changes.outputs.code == 'true'
               with:
                   python-version: ${{ matrix.python-version }}
             - uses: astral-sh/setup-uv@v6
+              if: needs.changes.outputs.code == 'true'
             - name: Install with uv (version job)
+              if: needs.changes.outputs.code == 'true'
               run: uv pip install --system -e ".[dev,vlm]" pytest-cov pytest-timeout
             - name: Run core shard (version coverage)
+              if: needs.changes.outputs.code == 'true'
               run: |
                   set -eo pipefail
                   FILES=$(python scripts/shard_tests.py core)
@@ -214,22 +238,30 @@ jobs:
         # hang the runner itself). Time-boxed: every scenario asserts its
         # own detection/recovery bounds; the job timeout is the backstop.
         needs: changes
-        if: needs.changes.outputs.code == 'true'
+        # #1809 follow-up: always-run job, step-level skip (see test job).
         runs-on: macos-latest
         timeout-minutes: 15
         steps:
+            - name: Skip (no code changes)
+              if: needs.changes.outputs.code != 'true'
+              run: echo "no code changes — chaos suite skipped"
             - uses: actions/checkout@v7
+              if: needs.changes.outputs.code == 'true'
             - uses: actions/setup-python@v7
+              if: needs.changes.outputs.code == 'true'
               with:
                   python-version: "3.12"
             - name: Cache pip wheels
               uses: actions/cache@v4
+              if: needs.changes.outputs.code == 'true'
               with:
                   path: ~/.cache/pip
                   key: ${{ runner.os }}-pip-3.12-${{ hashFiles('pyproject.toml') }}
                   restore-keys: ${{ runner.os }}-pip-3.12-
             - run: pip install -e ".[dev]"
+              if: needs.changes.outputs.code == 'true'
             - name: Run chaos fault-injection suite
+              if: needs.changes.outputs.code == 'true'
               run: |
                   set -eo pipefail
                   pytest tests/chaos -v --tb=short 2>&1 | tee chaos-output.txt
@@ -245,22 +277,31 @@ jobs:
         # exists (evals/baselines/), regressions beyond threshold become enforce.
         # CI has no running server → gates skip gracefully (advisory contract).
         needs: changes
-        if: needs.changes.outputs.code == 'true'
+        # #1809 follow-up: always-run job, step-level skip (see test job).
         runs-on: macos-latest
         # ADVISORY gate; normally <20 min. See test job timeout note.
         timeout-minutes: 30
         steps:
+            - name: Skip (no code changes)
+              if: needs.changes.outputs.code != 'true'
+              run: echo "no code changes — eval gate skipped"
             - uses: actions/checkout@v7
+              if: needs.changes.outputs.code == 'true'
             - uses: actions/setup-python@v7
+              if: needs.changes.outputs.code == 'true'
               with:
                   python-version: "3.12"
             - run: pip install -e ".[dev]"
+              if: needs.changes.outputs.code == 'true'
             - name: Run perf gate (ADVISORY — skips if no server)
+              if: needs.changes.outputs.code == 'true'
               run: |
                   python -m fusion_mlx.eval.perf_gate --model noop \
                     --baseline evals/baselines/perf_baseline.json 2>&1 | tee eval-output.txt || true
             - name: Verify gate skipped gracefully (advisory contract)
+              if: needs.changes.outputs.code == 'true'
               run: |
                   grep -q "ADVISORY\|no samples\|server unreachable" eval-output.txt
             - name: Run eval gate unit tests
+              if: needs.changes.outputs.code == 'true'
               run: pytest tests/unit/test_eval_gates.py -q

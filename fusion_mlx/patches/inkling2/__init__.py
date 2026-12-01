@@ -122,6 +122,33 @@ def _register_model_type_aliases() -> None:
 
 
 _UNIFY = False
+_COMPILE = False
+
+
+def install_compile_decode(model) -> bool:
+    """Compile whole decode visits (sliding + global layers) behind
+    FUSION_INKLING2_COMPILE=1.
+
+    Opt-in until the real-shape speed gate passes: the compiled path falls
+    back to the original implementation outside its steady state (B=1,
+    L=1, ring at size, no conv mask), so correctness never depends on it.
+    Decode attention inside the compiled fns goes through the same
+    relative_attention kernel (with key_rot) as the eager path, keeping
+    decode and spec verify rows consistent.
+    """
+    global _COMPILE
+    if _COMPILE:
+        return False
+    import os
+
+    if os.environ.get("FUSION_INKLING2_COMPILE") != "1":
+        return False
+    from .compiled_decode import patch_model
+
+    n = patch_model(model)
+    _COMPILE = True
+    logger.info("Inkling-2 compiled decode installed (%s sliding layers)", n)
+    return True
 
 
 def install_attention_unify() -> None:
@@ -146,6 +173,7 @@ def install_attention_unify() -> None:
 
     import mlx.core as mx
 
+    from mlx_lm.models.cache import RotatingKVCache
     from mlx_lm.models.inkling2 import layers as ink_layers
     from mlx_lm.models.inkling2.kernels import relative_attention
 
@@ -161,6 +189,19 @@ def install_attention_unify() -> None:
                 query, key, value, position_bias, sinks, cache
             )
         key_start = mx.broadcast_to(S - end, (B,))
+        # A single-row decode step on a rotating cache sees the raw ring
+        # (newest slot at offset % S - 1), not the end-aligned layout the
+        # multi-row path gets from _update_concat. Without the rotation the
+        # kernel indexes the distance bias at the wrong lag once the ring
+        # has wrapped (context > window). RING=0 callers stay bit-exact.
+        key_rot = None
+        if (
+            L == 1
+            and B == 1
+            and cache is not None
+            and isinstance(cache, RotatingKVCache)
+        ):
+            key_rot = mx.full((B,), end % S, mx.int32)
         return relative_attention(
             query,
             key,
@@ -170,6 +211,7 @@ def install_attention_unify() -> None:
             scale=self.scaling,
             window=self.sliding_window,
             key_start=key_start,
+            key_rot=key_rot,
         )
 
     def _fallback(self, query, key, value, position_bias, sinks, cache):
@@ -238,13 +280,17 @@ _reg(
     "inkling2_mlxlm_pr2086",
     "inkling2_loop",
     "Inkling-2 looped model (mlx-lm PR 2086, not in pinned 0.32.3.dev8)",
-    lambda model, config: apply_inkling2_patch(),
+    lambda model, config: (
+        apply_inkling2_patch(),
+        install_compile_decode(model),
+    )[0],
     upstream_issue=PR_URL,
 )
 
 __all__ = [
     "apply_inkling2_patch",
     "install_attention_unify",
+    "install_compile_decode",
     "is_applied",
     "PR_HEAD_SHA",
     "PR_URL",
