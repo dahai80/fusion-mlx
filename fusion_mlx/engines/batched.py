@@ -514,7 +514,7 @@ class BatchedEngine(BaseEngine):
         if os.path.isdir(name):
             mtp = bundled_inkling2_dspark_path(name)
             if mtp is None:
-                logger.info(
+                logger.warning(
                     "Inkling-2 checkpoint has no bundled mtp.safetensors; "
                     "spec decode off (set model_settings.inkling2_dspark_path "
                     "to cross-attach a drafter)"
@@ -529,7 +529,16 @@ class BatchedEngine(BaseEngine):
                 local_files_only=True,
             )
         except Exception as e:
-            logger.debug("inkling2 drafter: model path resolve failed: %s", e)
+            # #1801: silent debug here made spec-decode-off invisible — a
+            # bench would silently run AR-only. Warn loudly instead.
+            logger.warning(
+                "inkling2 drafter: model path %r not a local dir and not "
+                "resolvable from the HF cache (%s) — spec decode off. Pass "
+                "model_settings.inkling2_dspark_path or serve the checkpoint "
+                "by its local path.",
+                name,
+                e,
+            )
             return None
         return bundled_inkling2_dspark_path(local)
 
