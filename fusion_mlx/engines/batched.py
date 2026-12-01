@@ -554,9 +554,12 @@ class BatchedEngine(BaseEngine):
         from ..speculative.inkling2.generator import Inkling2DSparkGenerator
 
         drafter_dir = mtp_path.parent
-        target_dir = (
-            self._model_name if Path(self._model_name).is_dir() else str(drafter_dir)
-        )
+        # The served model may be a repo id, not a local dir; resolve its
+        # snapshot so the Markov head masks the SERVED target's vocabulary.
+        # Falling back to the drafter config applies the drafter checkpoint's
+        # unpadded-vocab mask to a differently-padded target (cross-attach).
+        local_target = self._resolve_inkling2_local_path() or self._model_name
+        target_dir = local_target if Path(local_target).is_dir() else str(drafter_dir)
         draft = load_inkling2_dspark_model(
             drafter_dir, config_path=drafter_dir, target_config_path=target_dir
         )
