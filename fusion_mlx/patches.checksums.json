@@ -32,7 +32,7 @@
   "patches/inkling2/inkling2/checkpoint.py": "5230aba76a856c3854886fe9aceaa6e4b568eccd278301fb07e7f4e2efe612d6",
   "patches/inkling2/inkling2/config.py": "3ae416845bb790fc3025b630c04e02b00783d5c37b6af64eda041add08962394",
   "patches/inkling2/inkling2/kernels.py": "68a29f846dc5d766850fa5f742e30ff35b7613b5cf2d123d634ee47792143e40",
-  "patches/inkling2/inkling2/layers.py": "d6b0ccaedd726030035c874e4dac4c6cb2a2e2e3d232301277ca70438659d938",
+  "patches/inkling2/inkling2/layers.py": "7b5d7d567ab39b7f100785a5c6c32c2859eb492f21c1aed968ebba612aa3815a",
   "patches/inkling2/inkling2/model.py": "66676f0e6aeb30a07fb3b37b9b272b2e1ca701be1a7566fe647da30d14f8646b",
   "patches/inkling2/inkling2/processor.py": "d2d4cbfb6845a511c9348f699517061a357efd6df416834b442c338523006956",
   "patches/inkling2/inkling2/vision.py": "23dceaf8e40d8a412d3f82554f9fa2908ccb0b3602b0595045c4958415efa4b5",
