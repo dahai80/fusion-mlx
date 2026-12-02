@@ -4658,8 +4658,13 @@ class EnginePool:
             effective_ttl = settings.ttl_seconds
             if effective_ttl is None:
                 effective_ttl = global_idle_timeout_seconds
-            if effective_ttl is not None:
-                ttl_by_model[model_id] = effective_ttl
+            if effective_ttl is None:
+                # #1815: mirror _resolve_effective_ttl — the #1172 default
+                # TTL must gate the actual sweep, not just the status path.
+                # Without this, an idle engine stays resident forever (guard
+                # deadlock) while get_status reports a 600s TTL.
+                effective_ttl = self._DEFAULT_TTL_SECONDS
+            ttl_by_model[model_id] = effective_ttl
 
         # Decision pass under the lock — cheap, no I/O.
         async with self._lock:
