@@ -94,11 +94,13 @@ def w4a8_fused_matmul(
         "back to mx.quantized_matmul (W4-only, A8 activation quant NOT "
         "active)"
     )
+    # mx.quantized_matmul signature is (activations, w, scales, biases); the
+    # weight triple must NOT lead the argument list.
     return mx.quantized_matmul(
+        activations,
         w_quantized,
         w_scales,
         w_biases,
-        activations,
         group_size=group_size,
         bits=bits,
     )
