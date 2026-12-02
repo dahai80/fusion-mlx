@@ -1342,12 +1342,11 @@ def inkling2_spec_step(
                 logger.info(
                     "inkling2_spec: circuit breaker tripped for request=%s "
                     "(mean accept %.2f/%d over first %d cycles) - falling "
-                    "back to plain decode before any emission; accepts=%s",
+                    "back to plain decode before any emission",
                     request_id[:8],
                     mean_accept,
                     block,
                     len(hist),
-                    hist,
                 )
                 dspark_state.remove_session(request_id)
                 return []

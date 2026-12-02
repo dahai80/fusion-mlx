@@ -17,7 +17,6 @@
 # Usage:
 #     from fusion_mlx.patches.inkling2.compiled_decode import patch_model
 #     patch_model(model)
-import atexit
 import logging
 import os
 import time
@@ -352,22 +351,6 @@ HITS = {"compiled": 0, "fallback": 0}
 FB = {}
 CPU_NS = {"calls": 0, "ns": 0}
 VISIT_MS = []
-
-
-def _dump_stats():
-    if os.environ.get("INK_COMPILE_STATS") != "1":
-        return
-    try:
-        import json as _json
-
-        with open("/tmp/ink_compile_stats.log", "w") as f:
-            f.write(_json.dumps({"HITS": HITS, "FB": FB,
-                                 "CPU_NS": CPU_NS}) + "\n")
-    except Exception:
-        pass
-
-
-atexit.register(_dump_stats)
 
 
 def patch_model(model):
