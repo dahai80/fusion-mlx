@@ -16,6 +16,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Added
+- **opt-in MoE decode compile**: new model setting `moe_compile_enabled` (env fallback `FUSION_MLX_MOE_COMPILE=1`) wraps each MoE block's mlp with `mx.compile` at load time. Measured on Kimi-Linear-48B-A3B b1 decode (M5 Max): 8.46 → 7.37 ms/token (-13%). Default off; no effect on dense models.
+
 ### Changed
 - **#1796**: system-prompt billing header strip now covers the renamed `x-fusion-billing-header:` (fusion-code#426) alongside `x-anthropic-billing-header:`, in both the Anthropic adapter regex and the system-block prefix filter. The old name is kept for one release so in-flight sessions written by older fusion-code builds are still stripped. Both must not reach model context (per-request hash breaks prefix cache).
 - **#1799**: `start.sh status` now reports physical footprint (via `footprint(1)`, includes Metal wired IOAccelerator buffers holding MLX weights/KV) alongside RSS — `Memory: 23.1 GB (RSS) / 26 GB (incl. Metal wired)`. RSS alone is not a capacity indicator for loaded models on Apple Silicon. When `footprint` is unavailable, the status line carries an explicit warning instead of the bare RSS number.
