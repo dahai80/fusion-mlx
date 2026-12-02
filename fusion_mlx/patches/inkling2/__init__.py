@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import logging
+import os
 import sys
 import types
 from pathlib import Path
@@ -179,8 +180,19 @@ def install_attention_unify() -> None:
 
     _use_kernels = ink_layers._use_kernels
 
+    # Opt-in fast decode: the vendored pre-unify L==1/B==1 sdpa branch.
+    # Changes T=0 greedy bits vs the unified kernel path (decode/verify
+    # reduction orders differ), so it must stay off whenever spec decoding
+    # is active.
+    _sdpa_decode = os.environ.get("FUSION_INKLING2_SDPA_DECODE") == "1"
+    _decode_attention_orig = ink_layers.Attention._attention
+
     def _attention(self, query, key, value, position_bias, sinks, cache):
         B, _, L, _ = query.shape
+        if _sdpa_decode and L == 1 and B == 1:
+            return _decode_attention_orig(
+                self, query, key, value, position_bias, sinks, cache
+            )
         S = key.shape[2]
         end = cache.offset if cache is not None else L
         bf16 = query.dtype == key.dtype == value.dtype == mx.bfloat16

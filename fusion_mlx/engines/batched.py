@@ -650,6 +650,19 @@ class BatchedEngine(BaseEngine):
             from ..utils.model_loading import apply_post_load_transforms
 
             model = apply_post_load_transforms(model, self._overlay_scheduler_lsa())
+            if self._model_is_inkling2():
+                # Opt-in compiled decode (FUSION_INKLING2_COMPILE=1); no-op
+                # otherwise. Needs the loaded model object, so it cannot run
+                # in the pre-load patch dispatch.
+                try:
+                    from ..patches.inkling2 import install_compile_decode
+
+                    install_compile_decode(model)
+                except Exception:
+                    logger.error(
+                        "Inkling-2 compiled decode install failed; eager decode",
+                        exc_info=True,
+                    )
             elapsed = time.monotonic() - start
             self._model_load_duration = elapsed
             # Estimate model size from loaded weights
