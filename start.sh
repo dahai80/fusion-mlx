@@ -13,6 +13,16 @@ PORT=11434
 HOST="${FUSION_HOST:-127.0.0.1}"
 HF_MIRROR_DEFAULT="https://hf-mirror.com"
 
+# #1804: pin loopback out of any proxy. macOS SystemConfiguration proxies
+# (e.g. Clash on 127.0.0.1:7897) are honored by Python's urllib.getproxies()
+# and httpx trust_env even with no proxy env vars set — loopback traffic to
+# the server then routes through the proxy (intermittent 503/hang, health
+# probes ~1.3s vs 0.01s). curl is unaffected, which made it look flaky.
+# Exported at script scope so every child (serve, watchdog, tune, doctor)
+# inherits it; clients on other stacks need the same two lines.
+export no_proxy="127.0.0.1,localhost,::1"
+export NO_PROXY="127.0.0.1,localhost,::1"
+
 # OPS-P3-4 (#0907 audit): start.sh hardcoded --log-level INFO, so the
 # settings.json server.log_level field (written by `tune` and the admin
 # panel) was dead — an operator who set log_level=DEBUG in settings got

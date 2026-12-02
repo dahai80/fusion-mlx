@@ -3119,7 +3119,33 @@ class Server:
             )
             return served, model_path
         if canonical == model_path:
-            return served, model_path
+            # #1808: registry miss — try the settings-alias chain so a boot
+            # target spelled as a settings alias / model_dirs name still
+            # binds to the discovered registry entry. The canonical
+            # entry.model_path is what drafter discovery sees; a raw alias
+            # would fall through to spec-decode-off (AR-only).
+            alias_resolver = getattr(pool, "resolve_model_id", None)
+            settings_manager = getattr(pool, "_settings_manager", None)
+            if alias_resolver is not None and settings_manager is not None:
+                try:
+                    by_alias = alias_resolver(served, settings_manager)
+                except Exception:
+                    logger.debug(
+                        "canonical single-model alias resolve failed for %s",
+                        served,
+                        exc_info=True,
+                    )
+                    by_alias = served
+                if by_alias != served and by_alias in pool._entries:
+                    logger.info(
+                        "Single-model target %r resolved via settings alias to "
+                        "registry entry %r",
+                        served,
+                        by_alias,
+                    )
+                    canonical = by_alias
+            if canonical == model_path:
+                return served, model_path
         entry = pool._entries.get(canonical)
         if entry is None:
             return served, model_path
