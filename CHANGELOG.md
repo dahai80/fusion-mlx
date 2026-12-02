@@ -16,6 +16,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Fixed
+- **#1821**: GRPO/RFT rollout sampling now encodes prompts through the tokenizer's chat template (`use_chat_template`, default on, raw-encode fallback for template-less tokenizers) and supports a repetition penalty (`repetition_penalty`, default 1.1) in the rollout sampler. Raw `tokenizer.encode` + a bare temperature sampler made instruct models fall into repetition loops and thinking blocks, collapsing usable reward density to ~10-15% on live GRPO rounds (reported from fusion-trainer #148).
+
 ### Added
 - **opt-in MoE decode compile**: new model setting `moe_compile_enabled` (env fallback `FUSION_MLX_MOE_COMPILE=1`) wraps each MoE block's mlp with `mx.compile` at load time. Measured on Kimi-Linear-48B-A3B b1 decode (M5 Max): 8.46 → 7.37 ms/token (-13%). Default off; no effect on dense models.
 

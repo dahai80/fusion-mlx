@@ -37,6 +37,16 @@ class RFTConfig:
     temperature: float = 1.0
     seed: int = 0
     reward_timeout: float = 30.0
+    # #1821: sample from the assistant distribution. When True (default),
+    # prompts are encoded via the tokenizer's chat template with
+    # add_generation_prompt; raw-continuation sampling made instruct models
+    # fall into repetition sinks and thinking blocks. Tokenizers without a
+    # chat template fall back to raw encode with a warning.
+    use_chat_template: bool = True
+    # #1821: repetition penalty forwarded to the rollout sampler. 1.0
+    # restores the pre-#1821 behavior; the default 1.1 suppresses
+    # degenerate repetition loops that collapsed usable reward density.
+    repetition_penalty: float = 1.1
 
     def to_dict(self):
         return {k: getattr(self, k) for k in self.__dataclass_fields__}
@@ -88,8 +98,29 @@ class RFTTrainer:
         self.optimizer = optim.AdamW(learning_rate=config.learning_rate)
         self._reward_history = []
 
+    def _encode_prompt(self, prompt_text):
+        # #1821: encode through the chat template (assistant distribution)
+        # with a raw-encode fallback for template-less tokenizers. Returns
+        # a list of token ids either way.
+        if not self.config.use_chat_template:
+            return self.tokenizer.encode(prompt_text)
+        try:
+            ids = self.tokenizer.apply_chat_template(
+                [{"role": "user", "content": prompt_text}],
+                add_generation_prompt=True,
+                tokenize=True,
+            )
+            return list(ids)
+        except Exception as e:
+            logger.warning(
+                "RFT: chat template unavailable (%s), falling back to raw encode", e
+            )
+            return self.tokenizer.encode(prompt_text)
+
     def _sample_completions(self, prompt_ids, num_samples):
         # Temperature sampling via mlx_lm.generate_step. temperature<=0 = greedy.
+        # #1821: repetition-penalty logit processors gate degenerate
+        # repetition loops on the rollout path.
         from mlx_lm.generate import generate_step
 
         completions = []
@@ -97,10 +128,17 @@ class RFTTrainer:
             mx.array(prompt_ids) if not isinstance(prompt_ids, mx.array) else prompt_ids
         )
         sampler = None
+        logits_processors = []
         if self.config.temperature > 0:
             from mlx_lm.sample_utils import make_sampler
 
             sampler = make_sampler(self.config.temperature, 0.0)
+        if self.config.repetition_penalty != 1.0:
+            from mlx_lm.sample_utils import make_logits_processors
+
+            logits_processors = make_logits_processors(
+                repetition_penalty=self.config.repetition_penalty
+            )
         for g in range(num_samples):
             tokens = []
             for token_id, _ in generate_step(
@@ -108,6 +146,7 @@ class RFTTrainer:
                 self.model,
                 max_tokens=self.config.max_completion_len,
                 sampler=sampler,
+                logits_processors=logits_processors,
             ):
                 tid = int(token_id)
                 tokens.append(tid)
@@ -178,7 +217,7 @@ class RFTTrainer:
         all_rewards = []
         total_sampled = 0
         for prompt_text in prompts_batch:
-            prompt_ids = self.tokenizer.encode(prompt_text)
+            prompt_ids = self._encode_prompt(prompt_text)
             completions = self._sample_completions(prompt_ids, cfg.num_samples)
             completion_texts = [self.tokenizer.decode(c) for c in completions]
             rewards = self._compute_rewards(prompt_text, completion_texts)
