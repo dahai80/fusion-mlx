@@ -111,6 +111,7 @@ from .model_manager_route import router as model_manager_router
 from .models_route import router as models_router
 from .ms_download import router as ms_download_router
 from .oq import router as oq_router
+from .pool_route import router as pool_router
 from .preset import router as preset_router
 from .profile import router as profile_router
 from .settings import router as settings_router
@@ -126,6 +127,7 @@ router.include_router(subkey_router)
 router.include_router(grammar_router)
 router.include_router(models_router)
 router.include_router(model_manager_router)
+router.include_router(pool_router)
 router.include_router(profile_router)
 router.include_router(preset_router)
 router.include_router(settings_router)
