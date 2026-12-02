@@ -179,6 +179,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # drops below the reserve; which model loads or which parser fires
         # never changes.
         "FUSION_MLX_HOST_MIN_FREE_GB",
+        # Opt-in MoE decode compile (utils/model_loading.py). Load-time
+        # perf toggle: wraps MoE block mlps with mx.compile. Which model
+        # loads or which parser fires never changes.
+        "FUSION_MLX_MOE_COMPILE",
         # #1730: opt-out of default-on tool-call grammar forcing (api/openai/
         # tool_grammar.py). Decode-constraint knob, not routing: it disables
         # grammar masking on the tool-call emission path; which model loads,
