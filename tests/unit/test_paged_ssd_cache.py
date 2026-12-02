@@ -1547,6 +1547,80 @@ class TestPagedSSDCacheManagerCacheList:
         assert isinstance(loaded[1], tuple)
         assert loaded[1][0].shape == (1, 8, 32, 64)
 
+    def test_save_load_cache_list_nested_tensor_list(self, ssd_cache, mx):
+        """Mixed-shape window list inside a 3-tuple sub-state must round trip.
+
+        Inkling2 conv window states ride inside (keys, values, [w0..w3]) with
+        per-window widths that differ; mx.array on the ragged list raised
+        "Initialization encountered non-uniform length" and killed every async
+        store, disabling prefix reuse entirely.
+        """
+        block_hash = b"nested_list_test_hash"
+        keys = mx.zeros((1, 8, 32, 64))
+        values = mx.ones((1, 8, 32, 64))
+        win_a = mx.full((1, 3, 1024), 2.0)
+        win_b = mx.full((1, 3, 1024), 3.0)
+        win_c = mx.full((1, 3, 2304), 4.0)
+        win_d = mx.full((1, 3, 2304), 5.0)
+
+        cache_data = [
+            ("__cache_list__", [(keys, values, [win_a, win_b, win_c, win_d])]),
+        ]
+
+        result = ssd_cache.save_block(
+            block_hash,
+            cache_data,
+            token_count=32,
+            model_name="test",
+            layer_cache_types=["CacheList"],
+        )
+        assert result is True
+
+        loaded = ssd_cache.load_block(block_hash)
+        assert loaded is not None
+        sub = loaded[0][0]
+        # 3-element sub-state restores under the __nstate__ marker convention
+        assert sub[0] == "__nstate__"
+        items = sub[2]
+        assert items[0].shape == (1, 8, 32, 64)
+        assert items[1].shape == (1, 8, 32, 64)
+        assert isinstance(items[2], list)
+        assert [w.shape for w in items[2]] == [
+            (1, 3, 1024),
+            (1, 3, 1024),
+            (1, 3, 2304),
+            (1, 3, 2304),
+        ]
+        assert mx.array_equal(items[2][3], win_d)
+
+    def test_save_load_cache_list_none_slot(self, ssd_cache, mx):
+        """Optional unset state slots (None) must round trip as None."""
+        block_hash = b"none_slot_test_hash"
+        keys = mx.zeros((1, 8, 32, 64))
+        values = mx.ones((1, 8, 32, 64))
+
+        cache_data = [
+            ("__cache_list__", [(keys, values, None)]),
+        ]
+
+        result = ssd_cache.save_block(
+            block_hash,
+            cache_data,
+            token_count=32,
+            model_name="test",
+            layer_cache_types=["CacheList"],
+        )
+        assert result is True
+
+        loaded = ssd_cache.load_block(block_hash)
+        assert loaded is not None
+        sub = loaded[0][0]
+        assert sub[0] == "__nstate__"
+        items = sub[2]
+        assert items[0].shape == (1, 8, 32, 64)
+        assert items[1].shape == (1, 8, 32, 64)
+        assert items[2] is None
+
     def test_save_load_cache_list_placeholder(self, ssd_cache, mx):
         """Test saving and loading placeholder CacheList block."""
         block_hash = b"placeholder_cl_hash_"

@@ -177,6 +177,8 @@ def install_attention_unify() -> None:
     from mlx_lm.models.inkling2 import layers as ink_layers
     from mlx_lm.models.inkling2.kernels import relative_attention
 
+    from .inkling2 import verify_attention
+
     _use_kernels = ink_layers._use_kernels
 
     def _attention(self, query, key, value, position_bias, sinks, cache):
@@ -188,6 +190,29 @@ def install_attention_unify() -> None:
             return self._attention_reference_fallback(
                 query, key, value, position_bias, sinks, cache
             )
+        # oMLX 0.8.4 verify_attention port: the whole multi-row verify block
+        # in one launch, replicating MLX's sdpa_vector_2pass per-row
+        # arithmetic. Returns None for shapes outside its domain; those keep
+        # the relative_attention kernel (prefill batches, rotating rings).
+        import os
+
+        if (
+            os.environ.get("FUSION_INKLING2_VERIFY_ATTENTION", "1") == "1"
+            and B == 1
+            and 1 < L <= verify_attention.MAX_ROWS
+            and not isinstance(cache, RotatingKVCache)
+        ):
+            fused = verify_attention.rows_attention(
+                query,
+                key,
+                value,
+                position_bias,
+                sinks,
+                scale=self.scaling,
+                window=self.sliding_window or 0,
+            )
+            if fused is not None:
+                return fused.transpose(0, 2, 1, 3)
         key_start = mx.broadcast_to(S - end, (B,))
         # A single-row decode step on a rotating cache sees the raw ring
         # (newest slot at offset % S - 1), not the end-aligned layout the

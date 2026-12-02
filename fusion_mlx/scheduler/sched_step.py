@@ -1005,7 +1005,10 @@ def _decide_spec_method(self, request) -> str:
     from ..model_auto_config import _detect_family_from_path
     from ..speculative.auto_router import METHOD_MTP as _METHOD_MTP
     from ..speculative.mtp.generator import mtp_grammar_compose_enabled
-    from ..speculative.per_request_route import select_active_method
+    from ..speculative.per_request_route import (
+        prompt_repeat_ratio,
+        select_active_method,
+    )
 
     # #1441: grammar-constrained requests get no heuristic spec method. The
     # sentinel is truthy (sticky: no re-decide) but matches no dispatch
@@ -1076,6 +1079,9 @@ def _decide_spec_method(self, request) -> str:
         is_recurrent=is_recurrent,
         bucket_accept_rate=bucket_rate,
         output_bucket=bucket_idx,
+        prompt_repeat_ratio=prompt_repeat_ratio(
+            getattr(request, "prompt_token_ids", None)
+        ),
     )
     return method or ""
 

@@ -26,10 +26,12 @@ Engine-parity facts implemented here (issue #1782):
 from __future__ import annotations
 
 import logging
+import os
 import time
 
 import mlx.core as mx
 
+from .context_copy import ContextCopy
 from .dspark_drafter import Inkling2DSparkModel, mix_rmsnorm
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,7 @@ _CAP: dict = {
 
 _INSTALLED = False
 _MOE_ROWLOOP = False
+_VERIFY_EXPERTS = False
 
 # DSpark verify block = [anchor, 7 proposals] (drafter block=8, oMLX
 # contract). MoE row-loop applies only to these block-sized forwards.
@@ -90,6 +93,70 @@ def install_moe_rowloop() -> None:
         "Inkling2 MoE per-row loop installed (verify blocks L<=%d only)",
         VERIFY_BLOCK,
     )
+
+
+def install_verify_experts() -> bool:
+    # oMLX 0.8.4 verify_experts Metal kernel (Apache-2.0, ported under
+    # patches.inkling2.inkling2.verify_experts): routed-expert projection
+    # for short verify blocks, one threadgroup per (row, expert) pair with
+    # pairs grouped by expert for weight-cache reuse. Bit-exact vs the
+    # per-pair gather_qmm arithmetic the rowloop produces, so it replaces
+    # the per-row MoE loop (the grouped-GEMM bit-stability workaround) for
+    # verify-sized calls. Prefill (rows > MAX_ROWS) and single-row plain
+    # decode keep the stock paths, so the greedy-equivalence contract is
+    # kernel(8 rows) == gather_qmm(1 row), validated on the rig before
+    # this lands. Opt out via FUSION_INKLING2_VERIFY_EXPERTS=0, which
+    # restores install_moe_rowloop.
+    global _VERIFY_EXPERTS
+    if _VERIFY_EXPERTS:
+        return True
+    import os
+
+    if os.environ.get("FUSION_INKLING2_VERIFY_EXPERTS", "1") != "1":
+        return False
+    try:
+        from mlx_lm.models.inkling2 import layers as ink_layers
+
+        from fusion_mlx.patches.inkling2.inkling2 import (
+            verify_experts as ve,
+        )
+    except ImportError:
+        logger.warning("verify_experts port unavailable; keeping MoE rowloop")
+        return False
+
+    orig = ink_layers.Experts.__call__
+    fused_stats = {"kernel": 0, "orig": 0, "dtypes": set()}
+    ink_layers._fused_experts_stats = fused_stats
+
+    def fused_call(self, x, indices):
+        rows = int(indices.size // max(1, indices.shape[-1]))
+        if (
+            rows < 2
+            or rows > ve.MAX_ROWS
+            or x.dtype not in (mx.float16, mx.bfloat16)
+            or not ve.supported(self.gate_up_proj, x.dtype)
+            or not ve.supported(self.down_proj, x.dtype)
+        ):
+            fused_stats["orig"] += 1
+            fused_stats["dtypes"].add(str(x.dtype))
+            return orig(self, x, indices)
+        fused_stats["kernel"] += 1
+        top_k = indices.shape[-1]
+        pairs = indices.reshape(-1)
+        order = ve.pair_order(pairs) if rows > 1 else None
+        y = ve.gather(self.gate_up_proj, x.reshape(rows, -1), pairs, top_k, order)
+        act = self.act_fn(y[..., 0::2], y[..., 1::2])
+        z = ve.gather(self.down_proj, act, pairs, 1, order)
+        return z.reshape(*indices.shape, -1)
+
+    ink_layers.Experts.__call__ = fused_call
+    _VERIFY_EXPERTS = True
+    logger.info(
+        "Inkling2 verify-experts Metal kernel installed (verify blocks"
+        " 2<=rows<=%d, MoE rowloop retired)",
+        ve.MAX_ROWS,
+    )
+    return True
 
 
 def install_kernel_unify() -> None:
@@ -221,9 +288,39 @@ class Inkling2DSparkGenerator:
         # counts cannot recover the true propose-verify cycle count —
         # telemetry and the low-acceptance circuit breaker both read this.
         self.cycle_accepts: list[int] = []
+        # Adaptive verify width (k14x rig): the 8-row verify costs ~14ms
+        # per row while the marginal acceptance of the markov drafter on
+        # chat traffic collapses after depth 1 (~55% at depth 1, ~24%
+        # overall). The chain is sequential, so a shorter proposal both
+        # verifies fewer rows AND drafts fewer steps. Depth policy: pick
+        # k maximizing E[tokens]/cost from an online acceptance curve;
+        # p_hat(i) = P(m >= i) estimated with Laplace smoothing, which is
+        # optimistic early and self-corrects as attempts accumulate.
+        self.adaptive_depth = (
+            os.environ.get("FUSION_INKLING2_ADAPTIVE_DEPTH", "1") == "1"
+        )
+        # Priors lean optimistic toward deep proposals (3/4): raw-repetitive
+        # traffic — where the full chain wins big — converges from cycle 1,
+        # while diverse chat traffic pulls the deep tail down within ~16
+        # cycles (k14x/k14y rig; flat 0.5 prior converged too slowly and
+        # regressed raw spec from 61 to 38 tok/s).
+        self._depth_attempts = [0, 4, 4, 4, 4, 4, 4, 4]
+        self._depth_accepts = [0, 3, 3, 3, 3, 3, 3, 3]
+        self._depth_cycles = 0
+        # Anchors from k14y rig: 2-row verify ~50ms, 8-row ~110ms.
+        self._t2_ms = 50.0
+        self._t8_ms = 110.0
+        self._draft_ms = 12.0
+        self._t_forward_ms = 0.0
         install_capture_patches()
         install_kernel_unify()
-        install_moe_rowloop()
+        if not install_verify_experts():
+            install_moe_rowloop()
+        from fusion_mlx.patches.inkling2.compiled_verify import (
+            install_verify_compile,
+        )
+
+        install_verify_compile()
         logger.info(
             "Inkling2DSparkGenerator ready: softcap=%s visits=%d taps=%s",
             self.softcap,
@@ -343,7 +440,7 @@ class Inkling2DSparkGenerator:
             h = h + layer.mlp(layer.post_attention_layernorm(h).astype(mx.float16))
         return d.norm(h)[:, 1:].astype(mx.float16)
 
-    def _draft_tokens(self, anchor):
+    def _draft_tokens(self, anchor, depth=None):
         d = self.draft
         n = self._taps.shape[1]
         rope_off = self._pos0 + n
@@ -352,12 +449,57 @@ class Inkling2DSparkGenerator:
         mk = d.markov_head
         mk.prepare_block(dh, self._taps, [self._taps.shape[1]], [0])
         prev = anchor.reshape(1)
+        # The markov chain is sequential on the GPU; keep the argmax chain
+        # symbolic and materialize once. A per-step .item() here costs a
+        # full-stream sync each and broke the propose/verify pipeline
+        # (k14w rig: 7 syncs/cycle, ~10-20ms of pure drain).
+        steps = d.config.block_size - 1 if depth is None else int(depth)
         props = []
-        for _ in range(d.config.block_size - 1):
+        for _ in range(steps):
             step_logits = mk.apply_step_logits(logits[:, mk._step], prev)
             prev = mx.argmax(step_logits, axis=-1)
-            props.append(int(prev.item()))
-        return props
+            props.append(prev.reshape(1))
+        return mx.concatenate(props)
+
+    def _choose_depth(self):
+        # E[k] = 1 + sum_i P(m >= i); p_hat from Laplace-smoothed counts.
+        # Verify cost is two-parameter: fixed per-cycle dispatch overhead
+        # plus marginal per-row cost. A single amortized per-row figure is
+        # self-reinforcing: the policy picks k=1, the fixed overhead then
+        # inflates the per-row EMA, and k=1 looks even better (k14y rig).
+        # The two EMA anchors come from k=1 cycles and k=7 exploration
+        # cycles, so fixed/margin stay identified under any policy.
+        # Exploration: every 4th (early) / 8th cycle probes the full chain
+        # to refresh both the accept-curve tail and the t8 anchor.
+        self._depth_cycles += 1
+        interval = 8 if self._depth_cycles > 32 else 4
+        if self._depth_cycles % interval == 0:
+            return len(self._depth_attempts) - 1
+        margin = max((self._t8_ms - self._t2_ms) / 6.0, 2.0)
+        fixed = max(self._t2_ms - 2.0 * margin, 5.0)
+        e = 1.0
+        best_k, best_r = 1, 0.0
+        for i in range(1, len(self._depth_attempts)):
+            p = (self._depth_accepts[i] + 1) / (self._depth_attempts[i] + 2)
+            e += p
+            cost = fixed + i * (margin + self._draft_ms)
+            r = e / cost
+            if r > best_r:
+                best_r, best_k = r, i
+        return best_k
+
+    def _update_depth_stats(self, k, m, t_draft_ms, t_verify_ms):
+        for i in range(1, k + 1):
+            self._depth_attempts[i] += 1
+            if m >= i:
+                self._depth_accepts[i] += 1
+        if k > 0:
+            self._draft_ms = 0.9 * self._draft_ms + 0.1 * (t_draft_ms / k)
+        rows = k + 1
+        if rows == 2:
+            self._t2_ms = 0.9 * self._t2_ms + 0.1 * t_verify_ms
+        elif rows >= 8:
+            self._t8_ms = 0.9 * self._t8_ms + 0.1 * t_verify_ms
 
     # ---------- verify ----------
 
@@ -394,12 +536,28 @@ class Inkling2DSparkGenerator:
             mx.array([prompt_tokens]), self._caches
         )
         self._init_from_prefill(visit_taps, final)
+        if os.environ.get("FUSION_INKLING2_VERIFY_COMPILE") == "1":
+            from fusion_mlx.patches.inkling2.compiled_verify import (
+                seed_rotating_caches,
+            )
+
+            seed_rotating_caches(self)
         anchor = int(mx.argmax(self.model.lm_head(final[:, -1:]), axis=-1).item())
         tokens = [anchor]
         yield [anchor]
+        self._copier = ContextCopy()
+        self._copier.extend(tokens, [])
         accept_hist = []
         t_draft = 0.0
         t_verify = 0.0
+        # Per-phase wall split (FUSION_INKLING2_PHASE_TIMING=1): propose
+        # (depth pick + copier + draft chain), verify (target forward +
+        # accept), bookkeep (copier observe/extend + trim accounting).
+        # k14z rig: realized serve cycle exceeded the t2/t8 cost model by
+        # ~25ms; this split locates the unmodeled slice.
+        phase = os.environ.get("FUSION_INKLING2_PHASE_TIMING", "0") == "1"
+        t_propose = t_book = 0.0
+        t_mark = time.perf_counter()
         while len(tokens) < max_new_tokens:
             if not use_spec:
                 chunk = self._plain_step(tokens, temperature)
@@ -407,16 +565,43 @@ class Inkling2DSparkGenerator:
                 yield chunk
                 continue
             t0 = time.perf_counter()
-            props = self._draft_tokens(mx.array(anchor, dtype=mx.int32))
+            if phase:
+                t_book += t0 - t_mark
+            # Context-copy channel (oMLX parity): when the committed tail
+            # repeats the request's own context, the tokens that followed the
+            # earlier occurrence beat the markov drafter on noisy repetition
+            # (serve A/B 1201/1202: chat accept 2/7 markov-only vs oMLX 68%
+            # with copy). Verify is unchanged, so greedy output stays
+            # bit-identical either way.
+            if self.adaptive_depth:
+                k = self._choose_depth()
+            else:
+                k = self.draft.config.block_size - 1
+            copied_props = self._copier.propose(k)
+            copied = bool(copied_props)
+            if copied:
+                props_arr = mx.array(copied_props, dtype=mx.int32)
+            else:
+                props_arr = self._draft_tokens(
+                    mx.array(anchor, dtype=mx.int32), depth=k
+                )
             t1 = time.perf_counter()
-            out, m, bonus = self._verify_cycle(props, anchor)
+            out, m, bonus = self._verify_cycle(props_arr, anchor)
             t2 = time.perf_counter()
-            t_draft += t1 - t0
+            if phase:
+                t_propose += t1 - t0
+            if not copied:
+                t_draft += t1 - t0
+                self._update_depth_stats(k, m, (t1 - t0) * 1000, (t2 - t1) * 1000)
             t_verify += t2 - t1
+            self._copier.observe(m, int(props_arr.shape[0]))
             accept_hist.append(m)
+            history = tokens[:]
             tokens.extend(out)
+            self._copier.extend(history, out)
             anchor = bonus
             yield out
+            t_mark = time.perf_counter()
         logger.info(
             "inkling2 dspark: tokens=%d mean_accept=%.2f/%d t_draft=%.1fms"
             " t_verify=%.1fms",
@@ -426,19 +611,78 @@ class Inkling2DSparkGenerator:
             t_draft * 1000,
             t_verify * 1000,
         )
+        if self.adaptive_depth:
+            logger.info(
+                "inkling2 dspark depth stats: attempts=%s accepts=%s"
+                " t2_ms=%.1f t8_ms=%.1f draft_ms=%.1f",
+                self._depth_attempts[1:],
+                self._depth_accepts[1:],
+                self._t2_ms,
+                self._t8_ms,
+                self._draft_ms,
+            )
+        if phase:
+            logger.info(
+                "inkling2 dspark phase split: propose=%.1fms verify=%.1fms"
+                " (forward=%.1fms) bookkeep=%.1fms cycles=%d",
+                t_propose * 1000,
+                t_verify * 1000,
+                self._t_forward_ms,
+                t_book * 1000,
+                len(accept_hist),
+            )
+            self._t_forward_ms = 0.0
+        prof_stats = getattr(self, "_cycle_prof", None)
+        if prof_stats and prof_stats["n"]:
+            n = prof_stats["n"]
+            logger.info(
+                "inkling2 cycle prof: draft=%.1fms forward=%.1fms"
+                " book=%.1fms per-cycle over %d cycles",
+                prof_stats["draft"] / n,
+                prof_stats["forward"] / n,
+                prof_stats["book"] / n,
+                n,
+            )
+            self._cycle_prof = None
 
     def _verify_cycle(self, props, anchor):
         caches = self._caches
+        if not isinstance(props, mx.array):
+            props = mx.array(props, dtype=mx.int32)
+        else:
+            props = props.astype(mx.int32)
+        k = int(props.shape[0])
+        # Cycle GPU-cost bisect (FUSION_INKLING2_CYCLE_PROF=1): the phase
+        # split showed verify wall >> forward enqueue, so the drafter chain
+        # drains inside the verify sync. Sync at each boundary to price the
+        # queued slices: draft chain, verify forward, accept, rollback.
+        prof = os.environ.get("FUSION_INKLING2_CYCLE_PROF") == "1"
+        t0 = time.perf_counter()
+        if prof:
+            mx.eval(props)
+        t1 = time.perf_counter()
+        t_fw0 = time.perf_counter()
         v_visits, v_final, windows = self._target_forward(
-            mx.array([anchor] + props)[None], caches
+            mx.concatenate([mx.array([anchor], dtype=mx.int32), props])[None],
+            caches,
         )
+        self._t_forward_ms += (time.perf_counter() - t_fw0) * 1000
         v_logits = self._softmax_cap_logits(v_final)
-        m = 0
-        while m < len(props) and int(mx.argmax(v_logits[0, m]).item()) == props[m]:
-            m += 1
+        # Leading accepted-prefix length in one GPU pass. The old
+        # per-position .item() loop cost a full-stream sync per drafted
+        # token (k14w rig) and broke the propose/verify pipeline.
+        preds = mx.argmax(v_logits[0, :k], axis=-1)
+        matches = preds == props
+        m = int(mx.min(mx.where(matches, k, mx.arange(k))).item())
+        if prof:
+            mx.eval([v[:, : m + 1] for v in v_visits])
+        t2 = time.perf_counter()
         self.cycle_accepts.append(m)
+        if not hasattr(self, "cycle_depths"):
+            self.cycle_depths: list[int] = []
+        self.cycle_depths.append(k)
         bonus = int(mx.argmax(v_logits[0, m]).item())
-        trim = len(props) - m
+        trim = k - m
         if trim:
             for v, c in enumerate(caches):
                 c.trim(trim)
@@ -448,7 +692,22 @@ class Inkling2DSparkGenerator:
                     w = windows.pop(0)
                     c.conv.cache[off] = w[:, m + 1 : m + 4] * 1.0
         self._add_rows([v[:, : m + 1] for v in v_visits], v_final[:, : m + 1], m + 1)
-        return props[:m] + [bonus], m, bonus
+        if prof:
+            t3 = time.perf_counter()
+            stats = getattr(self, "_cycle_prof", None)
+            if stats is None:
+                stats = self._cycle_prof = {
+                    "draft": 0.0,
+                    "forward": 0.0,
+                    "accept": 0.0,
+                    "book": 0.0,
+                    "n": 0,
+                }
+            stats["draft"] += (t1 - t0) * 1000
+            stats["forward"] += (t2 - t1) * 1000
+            stats["book"] += (t3 - t2) * 1000
+            stats["n"] += 1
+        return props[:m].tolist() + [bonus], m, bonus
 
     def _plain_step(self, tokens, temperature):
         caches = self._caches
