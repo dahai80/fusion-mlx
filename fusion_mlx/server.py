@@ -139,6 +139,45 @@ def _resolve_lazy_route(name: str):
     return getattr(mod, spec[1])
 
 
+def _mount_distributed_profile_404(app, profile_name: str) -> None:
+    # #1827: answer /distributed/* with a specific 404 when the profile gate
+    # skipped the distributed router, so clients can distinguish
+    # "disabled by profile" from "unknown route" without parsing prose.
+    from fastapi import APIRouter, Request
+    from fastapi.responses import JSONResponse
+
+    router = APIRouter(prefix="/distributed")
+
+    @router.api_route(
+        "/{rest:path}",
+        methods=["GET", "POST", "DELETE", "PUT", "PATCH"],
+    )
+    async def _dist_disabled(request: Request, rest: str) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "error": {
+                    "message": (
+                        "/distributed/* routes are disabled by the active "
+                        f"server profile '{profile_name}' (modality "
+                        "'multitenant'). Restart with --profile full or "
+                        "remove 'multitenant' from disabled_modules to "
+                        "serve pipeline-parallel shard endpoints."
+                    ),
+                    "type": "api_error",
+                    "code": "route_disabled_by_profile",
+                    "profile": profile_name,
+                }
+            },
+        )
+
+    app.include_router(router)
+    logger.info(
+        "R-7: mounted profile-disabled 404 fallback for /distributed/* " "(profile=%s)",
+        profile_name,
+    )
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -1637,6 +1676,16 @@ class Server:
                     continue
             app.include_router(_router)
             _mounted.append(_name)
+        # #1827: profile-disabled route groups must not be indistinguishable
+        # from unknown routes. A generic Starlette 404 gives cluster
+        # schedulers no way to tell "multitenant disabled by profile" from a
+        # wrong URL. When the distributed router was skipped, mount a
+        # fallback under /distributed/* answering with a specific,
+        # actionable 404. Registered BEFORE mount_web_static so the SPA
+        # catch-all never shadows it.
+        _skipped_names = {s.split("(")[0] for s in _skipped}
+        if "distributed" in _skipped_names:
+            _mount_distributed_profile_404(app, _profile.name)
         logger.info(
             "R-7 profile '%s': mounted %d routes [%s], skipped %d [%s]",
             _profile.name,
