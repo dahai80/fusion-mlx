@@ -597,18 +597,30 @@ class BatchedEngine(BaseEngine):
             # weights in the oQ runtime layout; convert once to the vendored
             # mlx-lm layout and serve the cached conversion instead.
             if self._model_is_inkling2():
-                try:
-                    from ..speculative.inkling2.oq_target import resolve_oq_target
+                import os
 
-                    local = self._resolve_inkling2_local_path()
+                from ..patches.inkling2 import omlx_backend_active
+
+                local = self._resolve_inkling2_local_path()
+                if omlx_backend_active() and not os.environ.get(
+                    "FUSION_INKLING2_OQ_CONVERT", ""
+                ):
+                    # The oMLX backend reads the raw oQ layout natively; the
+                    # converted mlx-lm layout cannot be narrowed back to it.
                     if local:
-                        load_path = resolve_oq_target(local)
-                except Exception:
-                    logger.error(
-                        "Inkling-2 oQ layout conversion failed; loading original",
-                        exc_info=True,
-                    )
-                    load_path = self._model_name
+                        load_path = local
+                else:
+                    try:
+                        from ..speculative.inkling2.oq_target import resolve_oq_target
+
+                        if local:
+                            load_path = resolve_oq_target(local)
+                    except Exception:
+                        logger.error(
+                            "Inkling-2 oQ layout conversion failed; loading original",
+                            exc_info=True,
+                        )
+                        load_path = self._model_name
             logger.info(
                 "Loading model: %s (trust_remote_code=%s)",
                 load_path,
