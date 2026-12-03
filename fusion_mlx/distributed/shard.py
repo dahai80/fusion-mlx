@@ -15,6 +15,7 @@ included — numpy cannot host bf16, so a np.array detour would lose it).
 from __future__ import annotations
 
 import base64
+import glob
 import json
 import logging
 import os
@@ -167,14 +168,74 @@ class ShardError(Exception):
     """Shard lifecycle / forward error surfaced as HTTP 4xx/5xx."""
 
 
+def _settings_model_dirs() -> list[str]:
+    # #1838: model.model_dirs from ~/.fusion-mlx/settings.json — restart-stable
+    # resolution source (an exported FUSION_MLX_MODEL_DIR dies with the
+    # process, e.g. after crash auto-recovery). Mirrors
+    # config._model_dirs_from_settings; lazy import to avoid an import cycle.
+    try:
+        from ..config import _model_dirs_from_settings
+
+        return [
+            os.path.realpath(os.path.expanduser(d))
+            for d in _model_dirs_from_settings(str(Path.home() / ".fusion-mlx"))
+        ]
+    except Exception as exc:
+        logger.debug("distributed: settings model_dirs unavailable: %s", exc)
+        return []
+
+
+def _model_lookup_dirs() -> list[str]:
+    # Bare-name lookup order: env model dir, settings model_dirs, then the
+    # default ~/.fusion-mlx/models (deduped, realpath'd).
+    home = os.path.realpath(os.path.expanduser("~"))
+    ordered: list[str] = []
+    env_dir = os.environ.get("FUSION_MLX_MODEL_DIR", "").strip()
+    if env_dir:
+        ordered.append(os.path.realpath(os.path.expanduser(env_dir)))
+    ordered.extend(_settings_model_dirs())
+    ordered.append(os.path.join(home, ".fusion-mlx", "models"))
+    seen: set[str] = set()
+    out: list[str] = []
+    for d in ordered:
+        if d not in seen:
+            seen.add(d)
+            out.append(d)
+    return out
+
+
+def _hf_cache_snapshots(root: str, hf_id: str) -> list[str]:
+    # HF-hub cache layout: <root>/models--<org>--<name>/snapshots/<hash>/.
+    org, _, name = hf_id.partition("/")
+    pattern = os.path.join(root, f"models--{org}--{name}", "snapshots", "*")
+    return [p for p in glob.glob(pattern) if os.path.isdir(p)]
+
+
+def _local_candidate(mid: str, roots: list[str]) -> str | None:
+    # Resolve one candidate id against the lookup dirs, accepting either a
+    # plain subdirectory or an HF-cache snapshot dir; result must stay under
+    # an allowed root (same confinement as the rest of the server).
+    for d in _model_lookup_dirs():
+        for candidate in (os.path.join(d, mid),) + tuple(
+            _hf_cache_snapshots(d, mid) if "/" in mid else ()
+        ):
+            if os.path.exists(candidate):
+                resolved = os.path.realpath(candidate)
+                if any(Path(resolved).is_relative_to(Path(r)) for r in roots):
+                    return resolved
+    return None
+
+
 def _allowed_model_roots() -> list[str]:
     # Mirrors fusion_mlx.model_aliases._allowed_model_dirs so distributed
     # load_shard uses the same confinement as the rest of the server.
+    # #1838: settings-configured model_dirs are allowed roots too.
     home = os.path.realpath(os.path.expanduser("~"))
     roots = [
         os.path.join(home, ".fusion-mlx", "models"),
         os.path.join(home, ".cache", "huggingface"),
     ]
+    roots.extend(_settings_model_dirs())
     env_dir = os.environ.get("FUSION_MLX_MODEL_DIR", "").strip()
     if env_dir:
         roots.append(os.path.realpath(os.path.expanduser(env_dir)))
@@ -187,29 +248,53 @@ def _allowed_model_roots() -> list[str]:
 def _resolve_model_path(model_id: str) -> str:
     """Resolve a model_id to a filesystem path confined to an allowed root.
 
-    Bare repo ids (no '/', not absolute) resolve against the model dir.
-    Absolute or relative paths are realpath'd and rejected unless they sit
-    under one of the allowed roots — blocks path traversal (``..``) and
-    arbitrary-file loads. Returns the confined path (str)."""
+    Resolution order (#1838): FUSION_MLX_MODEL_DIR, settings model_dirs
+    (restart-stable), default ~/.fusion-mlx/models — each accepting a plain
+    subdirectory or an HF-cache snapshot dir. A bare alias name is first
+    mapped through the server-wide alias registry. Absolute or relative
+    paths are realpath'd and rejected unless they sit under one of the
+    allowed roots — blocks path traversal (``..``) and arbitrary-file
+    loads. Returns the confined path (str)."""
     if not model_id or not model_id.strip():
         raise ShardError("model_id is empty")
     mid = model_id.strip()
-    # Bare repo id (e.g. "mlx-community/Llama-3.2-1B-Instruct-4bit" HAS a '/',
-    # so only truly bare names with no separator qualify as model-dir lookup).
+    roots = _allowed_model_roots()
     if not os.path.isabs(mid) and "/" not in mid:
-        env_dir = os.environ.get("FUSION_MLX_MODEL_DIR", "").strip()
-        if env_dir:
-            candidate = os.path.join(os.path.expanduser(env_dir), mid)
-            if os.path.exists(candidate):
-                resolved = os.path.realpath(candidate)
-                if any(
-                    Path(resolved).is_relative_to(Path(r))
-                    for r in _allowed_model_roots()
-                ):
-                    return resolved
+        # Bare alias name: map through the alias registry first so
+        # load_shard accepts the same ids the rest of the server does.
+        try:
+            from ..model_aliases import resolve_model
+
+            mapped = resolve_model(mid)
+            if mapped and mapped != mid and "/" in mapped:
+                local = _local_candidate(mapped, roots)
+                if local:
+                    logger.info(
+                        "distributed: resolved alias '%s' -> %s", model_id, local
+                    )
+                    return local
+                mid = mapped  # fall through with the HF id
+        except ShardError:
+            raise
+        except Exception as exc:
+            logger.debug("distributed: alias resolution skipped for %s: %s", mid, exc)
+        local = _local_candidate(mid, roots)
+        if local:
+            return local
+        # #1838: a bare id that matches no configured model dir fails loudly
+        # here instead of silently resolving against the server CWD and
+        # 502ing later on a missing checkpoint.
+        raise ShardError(
+            f"model_id '{model_id}' not found in FUSION_MLX_MODEL_DIR, "
+            "settings model_dirs, or ~/.fusion-mlx/models"
+        )
+    else:
+        # HF repo id with '/' may already be in the local HF cache.
+        local = _local_candidate(mid, roots)
+        if local:
+            return local
     # Anything else (HF repo id with '/', or a path) -> resolve + confine.
     resolved = os.path.realpath(os.path.expanduser(mid))
-    roots = _allowed_model_roots()
     if not any(Path(resolved).is_relative_to(Path(r)) for r in roots):
         raise ShardError(
             f"model_id '{model_id}' resolves outside allowed model directories"

@@ -127,8 +127,13 @@ Request:
 }
 ```
 
-- `model_id` — HF repo id, or an absolute/local path. Bare repo ids resolve
-  against `FUSION_MLX_MODEL_DIR` (default `~/.fusion-mlx/models`).
+- `model_id` — HF repo id, or an absolute/local path. Bare ids resolve
+  against (in order) `FUSION_MLX_MODEL_DIR`, `model.model_dirs` from
+  `settings.json` (restart-stable — the env var dies with the process),
+  and `~/.fusion-mlx/models`; each accepts a plain subdirectory or an
+  HF-cache snapshot dir. A bare alias name maps through the server-wide
+  alias registry first. Unknown ids fail with a loud 400 instead of
+  resolving against the server CWD (#1838).
 - `shard_index` — informational shard ordinal (for scheduler bookkeeping).
 - `layer_range` — `[start, end)` half-open layer slice.
 - `dtype` — informational hint (first version does not cast).
