@@ -26,6 +26,39 @@ except ImportError:
     mx = None
 
 
+# Sub-cache class names whose state contract is the rotating 6-tuple
+# (keys, values, offset, keep, max_size, _idx).
+_ROTATING_CLASS_NAMES = frozenset({"RotatingKVCache", "BatchRotatingKVCache"})
+
+
+def _normalize_rotating_sub_state(sub_state: tuple) -> tuple:
+    """Fill None rotating-state fields with values derived from the buffer.
+
+    Issue #1825: inkling2_loop drives its short-conv/ring decode
+    functionally, so the live rotating sub-cache exposes
+    (keys, values, None, None, None, None) at extraction time. Persisted
+    verbatim, the restored RotatingKVCache ends with offset=None and
+    max_size=None, and the next mlx-lm batch merge raises
+    "'<' not supported between instances of 'NoneType' and 'NoneType'"
+    in RotatingKVCache.size(). Treat the stored buffer as holding exactly
+    the prefix tokens: offset == max_size == buffer length, keep == 0,
+    _idx == 0 (ring position after a full wrap).
+    """
+    keys = sub_state[0] if len(sub_state) > 0 else None
+    buffer_len = 0
+    if keys is not None and hasattr(keys, "shape") and len(keys.shape) >= 3:
+        buffer_len = int(keys.shape[2])
+    offset = (
+        sub_state[2] if len(sub_state) > 2 and sub_state[2] is not None else buffer_len
+    )
+    max_size = (
+        sub_state[4] if len(sub_state) > 4 and sub_state[4] is not None else buffer_len
+    )
+    keep = sub_state[3] if len(sub_state) > 3 and sub_state[3] is not None else 0
+    idx = sub_state[5] if len(sub_state) > 5 and sub_state[5] is not None else 0
+    return (sub_state[0], sub_state[1], offset, keep, max_size, idx)
+
+
 class CacheType(Enum):
     """Supported cache types from mlx-lm."""
 
@@ -1050,6 +1083,19 @@ class CacheListHandler(CacheTypeHandler):
                 # Padding/lengths were never persisted — None matches the
                 # freshly-constructed cache.
                 sub_state = (sub_state, None, None)
+            elif cls_name in _ROTATING_CLASS_NAMES and isinstance(sub_state, tuple):
+                # Issue #1825: some models (e.g. inkling2_loop, functional
+                # conv/ring decode) keep their rotating sub-cache buffer in
+                # keys/values but leave offset/keep/max_size/_idx as None in
+                # the extracted state. RotatingKVCache.from_state() unpacks
+                # the 6-tuple verbatim, so the restored cache ends with
+                # offset=None/max_size=None and the next batched merge dies
+                # with "'<' not supported between instances of 'NoneType'
+                # and 'NoneType'" in size(). Derive sane values from the
+                # physical buffer: the stored buffer holds exactly the
+                # prefix tokens, so offset == max_size == buffer length,
+                # keep == 0, _idx == 0 (ring position after a full wrap).
+                sub_state = _normalize_rotating_sub_state(sub_state)
             from_state_subs.append((sub_state, cls_name))
 
         try:
@@ -1101,6 +1147,12 @@ class CacheListHandler(CacheTypeHandler):
                     sub_cache = sub_handler.reconstruct_cache(
                         {"states": list(sub_state)}, sub_meta
                     )
+                elif cls_name in _ROTATING_CLASS_NAMES and isinstance(sub_state, tuple):
+                    # Issue #1825: same None-meta normalization as the
+                    # from_state path above — the manual fallback must not
+                    # rebuild a rotating sub-cache with offset=None either.
+                    sub_state = _normalize_rotating_sub_state(sub_state)
+                    sub_cache = sub_handler.deserialize_state(sub_state, sub_meta)
                 elif isinstance(sub_state, (list, tuple)):
                     # Generic N-tuple dispatch via the new deserialize_state
                     # interface. Handlers that have a 3-tuple state (e.g.
