@@ -343,6 +343,20 @@ class Inkling2OmlxGenerator:
             logger.info("inkling2 omlx dspark: row-exact verify warmed")
         except Exception as exc:
             logger.warning("inkling2 omlx dspark: verify warmup failed: %s", exc)
+        try:
+            # Prewarm the prompt-prefill shapes: a live request's first
+            # forward over the prompt pays the JIT trace for the prefill
+            # chunk sizes (measured ~0.9s on the first request), which
+            # lands entirely in TTFT.
+            for width in (8, 16, 48):
+                caches = self.model.make_cache()
+                _, _, logits = self._target_forward(
+                    mx.array([list(range(1, width + 1))]), caches
+                )
+                mx.eval(logits)
+            logger.info("inkling2 omlx dspark: prefill shapes warmed")
+        except Exception as exc:
+            logger.warning("inkling2 omlx dspark: prefill warmup failed: %s", exc)
 
     def _step_chain_fn(self, mk, depth):
         # mx.compile the markov chain for a fixed depth: the eager path
