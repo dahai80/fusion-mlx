@@ -69,6 +69,7 @@ class Inkling2OmlxGenerator:
         self._depth_cycles = 0
         self._t2_ms = 35.0
         self._t8_ms = 80.0
+        self._t1_warm_ms: float | None = None
         self._draft_ms = 4.0
         self.cycle_depths: list[int] = []
         self._copier: ContextCopy | None = None
@@ -484,6 +485,29 @@ class Inkling2OmlxGenerator:
             mx.array([prompt_tokens]), self._caches
         )
         self._init_from_prefill(visit_taps, final)
+        # Per-session plain-floor probe: one warm 1-row decode step on a
+        # throwaway cache right after prefill. The time breaker compares
+        # realized spec ms/tok against this floor; a load-time measurement
+        # is stale (cold-clock ~2x) and the 0.8*t2 heuristic reads high,
+        # so accept~1 sessions never trip to plain.
+        try:
+            probe_cache = self.model.make_cache()
+            self._target_forward(
+                mx.array([[1, 2, 3, 4, 5, 6, 7, 8]]), probe_cache
+            )
+            self._target_forward(mx.array([[9]]), probe_cache)
+            tp0 = time.perf_counter()
+            _, _, plogits = self._target_forward(mx.array([[10]]), probe_cache)
+            mx.eval(plogits)
+            self._t1_warm_ms = (time.perf_counter() - tp0) * 1000.0
+            logger.info(
+                "inkling2 omlx dspark: plain floor %.1fms",
+                self._t1_warm_ms,
+            )
+        except Exception as exc:
+            logger.warning(
+                "inkling2 omlx dspark: plain-floor probe failed: %s", exc
+            )
         anchor = int(mx.argmax(logits[0, -1]).item())
         tokens = [anchor]
         yield [anchor]
@@ -576,7 +600,9 @@ class Inkling2OmlxGenerator:
 
     @property
     def plain_ms_per_tok_est(self):
-        """Plain single-token step estimate from the verify EMA."""
+        """Plain single-token step estimate."""
+        if self._t1_warm_ms is not None:
+            return self._t1_warm_ms
         return 0.8 * self._t2_ms
 
     def _plain_step(self, tokens, temperature):
