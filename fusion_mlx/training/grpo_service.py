@@ -71,6 +71,12 @@ class GRPOJob:
             "finished_at": self.finished_at,
             "error": self.error,
             "progress": self.progress,
+            # trainer#151 contract: the trainer's _JobEventCursor reads the
+            # polled `events` array to stream grpo_step rewards into its
+            # reward_trajectory. Omitting it here made the trajectory
+            # permanently empty (the engine recorded grpo_step events but
+            # never returned them over the polling API).
+            "events": list(self.events),
         }
 
 
