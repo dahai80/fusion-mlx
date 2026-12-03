@@ -26,3 +26,22 @@ def test_to_dict_events_is_snapshot_copy():
     d = job.to_dict()
     job.events.append({"type": "done"})
     assert d["events"] == []
+
+
+def test_events_survive_persist_reload_roundtrip(tmp_path, monkeypatch):
+    # #1833: events were persisted (to_dict carried them) but _load_jobs
+    # never restored them — a restart silently dropped the grpo_step
+    # history and polling returned an empty events array.
+    import fusion_mlx.training.grpo_service as gs
+
+    monkeypatch.setattr(gs, "ADAPTER_BASE_DIR", tmp_path)
+    svc = gs.GRPOService()
+    job = gs.GRPOJob(job_id="jr1", model_id="m", status=gs.JobStatus.COMPLETED)
+    job.events.append({"type": "grpo_step", "iter": 0, "mean_reward": 0.5})
+    job.terminal = True
+    svc._jobs[job.job_id] = job
+    svc._persist_jobs()
+
+    svc2 = gs.GRPOService()
+    restored = svc2._jobs["jr1"]
+    assert restored.events == [{"type": "grpo_step", "iter": 0, "mean_reward": 0.5}]
