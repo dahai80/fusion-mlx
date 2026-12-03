@@ -706,6 +706,28 @@ def _step_pure_decode(self, output: SchedulerOutput) -> SchedulerOutput:
         # scheduler KV only holds the prompt, so regenerated tokens may
         # duplicate already-emitted session tokens - loud warning, not a
         # silent fallback.
+        if getattr(request, "_spec_prefill_deferred", False):
+            # Admission skipped the scheduler prefill for this request, so
+            # there is no scheduler KV to fall back onto - a plain-decode
+            # continuation would emit garbage. Fail the request loudly
+            # instead (session death on the dspark path is an exception,
+            # not a steady state).
+            logger.error(
+                "step(%d): selfcontained spec session dead for %s with "
+                "deferred prefill - failing the request (no scheduler KV)",
+                self._step_counter,
+                request.request_id[:8],
+            )
+            output.outputs.append(
+                RequestOutput(
+                    request_id=request.request_id,
+                    finished=True,
+                    finish_reason="error",
+                    error="dspark session failed (prefill was deferred)",
+                )
+            )
+            output.finished_request_ids.add(request.request_id)
+            return output
         logger.warning(
             "step(%d): selfcontained spec session empty for %s - "
             "falling back to normal decode (output may duplicate)",

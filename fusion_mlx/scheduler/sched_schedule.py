@@ -403,6 +403,41 @@ def _schedule_waiting(
 
         request = self.waiting.popleft()
 
+        # DSpark prefill deferral: a dspark-routed request is self-contained
+        # - the spec generator re-prefills the prompt into its own caches,
+        # so the scheduler-side prefill (~0.3s at short prompts) is pure
+        # duplicate work. The method decision needs no prefill state, so
+        # make it here and send dspark requests straight to running with
+        # no scheduler KV. A dead-session fallback re-enters the normal
+        # prefill path via the deferred flag (see _step_pure_decode).
+        if (
+            getattr(request, "_spec_prefill_deferred", None) is None
+            and request.num_prompt_tokens <= 4096
+            and request.vlm_inputs_embeds is None
+        ):
+            from ..speculative.auto_router import METHOD_DSPARK
+
+            method = self._decide_spec_method(request)
+            request._active_spec_method = method or None
+            request._spec_prefill_deferred = False
+            if method == METHOD_DSPARK:
+                request._spec_prefill_deferred = True
+                logger.info(
+                    "admission: dspark prefill deferred for %s (prompt=%d)",
+                    request.request_id[:8],
+                    request.num_prompt_tokens,
+                )
+        if getattr(request, "_spec_prefill_deferred", False):
+            self._ensure_batch_generator(request.sampling_params)
+            now = time.monotonic()
+            request.status = RequestStatus.RUNNING
+            request.generation_started_at = now
+            request.last_activity_at = now
+            self.total_prompt_tokens += request.num_prompt_tokens
+            self.running[request.request_id] = request
+            scheduled.append(request)
+            continue
+
         # #1606: prefix-cache metastability guard. While the hit-rate EMA is
         # below floor and the queue is deep, shed cold-prefix admissions by
         # rotating them to the back (bounded per-pass scan budget) so warm
