@@ -472,6 +472,7 @@ def test_run_all_returns_all_sections():
         "Shell Integration",
         "Optional Tools",
         "Integrity",
+        "Native Kernels",
     ]
     assert (
         titles == expected

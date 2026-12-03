@@ -308,7 +308,7 @@ All subcommands support `--help` for full flag documentation. Shell tab completi
 | `fusion-mlx info <model>` | Show per-model profile (parsers, capability gates) |
 | `fusion-mlx bench <model>` | Run benchmark |
 | `fusion-mlx convert <model>` | Convert HuggingFace model to MLX format |
-| `fusion-mlx doctor` | Check environment health (Python, packages, HF cache, network) |
+| `fusion-mlx doctor` | Check environment health (Python, packages, HF cache, network, native kernels) |
 
 ### Model Management
 

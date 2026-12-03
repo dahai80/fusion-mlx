@@ -16,6 +16,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Added
+- **doctor native-kernel visibility + one-command router build**: `fusion-mlx doctor` (and `start.sh doctor`) gained a "Native Kernels" section reporting whether the fused MoE router extension is built and whether it is enabled/auto-enabled/force-disabled (OK when active; WARN "not built" with the build hint when missing; WARN when built but forced off). New `scripts/build_moe_router.sh [python]` builds and installs the extension into `fusion_mlx/custom_kernels/moe_router/` in one command (cmake + nanobind, smoke-tested).
+
 ## [0.10.83] - 2026-12-03 — fused MoE router auto-enable + inkling2 compiled verify + PP capability landing
 
 ### Behavior changes this release
