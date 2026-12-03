@@ -136,6 +136,7 @@ _RELATIVE_ATTENTION_SOURCE = """
     const int kv_head = head / (HQ / HKV);
     const int q0 = threadgroup_position_in_grid.x * BQ;
     const int start = key_start[batch];
+    const int rot = key_aux[batch];
     const float qscale = scale * LOG2E;
 
     // The lane holds row fm and columns fn, fn + 1 of each 8x8 fragment.
@@ -170,9 +171,16 @@ _RELATIVE_ATTENTION_SOURCE = """
     const device T* bias = rel + (size_t(bias_row) * HQ + head) * R;
 
     const int first_diag = S - L + q0;
-    const int last_diag = S - L + min(q0 + BQ, L) - 1;
+    int last_diag = S - L + min(q0 + BQ, L) - 1;
+    if (LAYOUT == 2) {
+        // Contiguous prefix: padding beyond key_start must not be iterated
+        // (it would waste bandwidth on zero slots).
+        last_diag = min(last_diag, start - 1);
+    }
     int first_key = WINDOW > 0 ? max(0, first_diag - WINDOW + 1) : 0;
-    first_key = max(first_key, start);
+    if (LAYOUT != 2) {
+        first_key = max(first_key, start);
+    }
     const device T* k_head = k + batch * k_strides[0] + kv_head * k_strides[1];
     const device T* v_head = v + batch * v_strides[0] + kv_head * v_strides[1];
 
@@ -216,8 +224,26 @@ _RELATIVE_ATTENTION_SOURCE = """
         for (int kb = 0; kb < BK / 8; ++kb) {
             for (int e = 0; e < 2; ++e) {
                 const int key = k0 + kb * 8 + fn + e;
-                const int d = diag - key;
-                const bool visible = row_ok && d >= 0 && key >= start
+                int d;
+                if (LAYOUT == 1) {
+                    // Wrapped ring layout (RotatingKVCache after the ring
+                    // is full): slot `key` holds the token at chronological
+                    // distance S - 1 - ((key - rot) mod S), where rot is
+                    // the next write slot (offset % S). C % keeps the sign
+                    // of the dividend, so shift before the modulo.
+                    const int ks = ((key - rot) % S + S) % S;
+                    d = diag - ks;
+                } else if (LAYOUT == 2) {
+                    // Contiguous prefix: valid slots [0, key_start), the
+                    // array is padded beyond that (compiled decode ring).
+                    // Distance for row: key_start - L + row - key.
+                    d = start - L + row - key;
+                } else {
+                    // End-aligned layout: newest key in the last slot.
+                    d = diag - key;
+                }
+                const bool visible = row_ok && d >= 0
+                    && (LAYOUT == 2 || key >= start)
                     && (WINDOW == 0 || d < WINDOW);
                 float s = -INFINITY;
                 if (visible) {
@@ -270,7 +296,17 @@ _RELATIVE_ATTENTION_SOURCE = """
 
 _relative_attention_kernel = mx.fast.metal_kernel(
     name="relative_attention",
-    input_names=["q", "k", "v", "rel", "sinks", "key_start", "sizes", "scale"],
+    input_names=[
+        "q",
+        "k",
+        "v",
+        "rel",
+        "sinks",
+        "key_start",
+        "key_aux",
+        "sizes",
+        "scale",
+    ],
     output_names=["out"],
     source=_RELATIVE_ATTENTION_SOURCE,
     ensure_row_contiguous=False,
@@ -287,13 +323,35 @@ def relative_attention(
     scale: float,
     window: int,
     key_start: mx.array,
+    key_rot: mx.array | None = None,
+    prefix_end: mx.array | None = None,
 ) -> mx.array:
     """q: (B, Hq, L, D), k and v: (B, Hkv, S, D), all bfloat16, with the queries
     at the last L keys. rel: (B, L, Hq, R), the bias at distances below R.
     sinks: (B, L, Hq). key_start: (B,), the first key of each row. Returns
-    (B, L, Hq, D)."""
+    (B, L, Hq, D).
+
+    Key layout, selected by the LAYOUT template (compiled out otherwise, so
+    LAYOUT=0 keeps the end-aligned arithmetic bit-identical to the original
+    kernel):
+      0 (default)  end-aligned: newest key in the last slot, key_start is
+                   the first visible slot.
+      1 key_rot    wrapped RotatingKVCache ring: pass offset % S (the next
+                   write slot); slot -> chronological distance is
+                   (key - key_rot) mod S.
+      2 prefix_end contiguous prefix: valid keys are slots [0, prefix_end),
+                   distance = prefix_end - 1 - key; used by the compiled
+                   decode path whose KVCache ring pads the array beyond the
+                   valid prefix. WINDOW must be 0 in this mode (iteration
+                   starts at slot 0)."""
     B, Hq, L, D = q.shape
     Hkv, S = k.shape[1], k.shape[2]
+    if prefix_end is not None:
+        layout, aux = 2, mx.contiguous(prefix_end.astype(mx.int32))
+    elif key_rot is not None:
+        layout, aux = 1, mx.contiguous(key_rot.astype(mx.int32))
+    else:
+        layout, aux = 0, mx.zeros((1,), mx.int32)
     return _relative_attention_kernel(
         inputs=[
             q,
@@ -302,6 +360,7 @@ def relative_attention(
             mx.contiguous(rel),
             mx.contiguous(sinks.astype(mx.float32)),
             mx.contiguous(key_start.astype(mx.int32)),
+            aux,
             mx.array([L, S], dtype=mx.int32),
             scalar(scale),
         ],
@@ -312,6 +371,7 @@ def relative_attention(
             ("HKV", Hkv),
             ("R", rel.shape[-1]),
             ("WINDOW", window),
+            ("LAYOUT", layout),
             ("BQ", _BQ),
             ("TG", _TG),
         ],
