@@ -286,8 +286,17 @@ class ShardManager:
                 hidden.shape,
             )
 
+        # #1826: multi-token hidden states need a causal mask. Layer
+        # __call__ defaults mask=None, which mlx_lm attention treats as
+        # bidirectional on prefill — pipeline outputs diverged from the full
+        # model (e.g. "The capital of France is" → "The" instead of " Paris").
+        # create_attention_mask(h, None) returns "causal" for seq>1 and None
+        # for a single token, mirroring LlamaModel.__call__'s cacheless path.
+        from mlx_lm.models.base import create_attention_mask
+
+        mask = create_attention_mask(hidden, None)
         for i in range(start, end):
-            hidden = layers[i](hidden)
+            hidden = layers[i](hidden, mask)
 
         # Force eval so the returned buffer is materialized before the next
         # shard (cross-node) consumes it — lazy graphs don't serialize.

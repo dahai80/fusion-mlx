@@ -106,22 +106,23 @@ def test_pipeline_split_matches_unsplit_forward():
     input_ids = [1, 2, 3, 4, 5, 6, 7]
     ids = mx.array(input_ids, dtype=mx.int32)
 
-    # Reference: un-split forward over ALL layers.
+    # Reference: un-split forward over ALL layers, causal-masked like the
+    # real model path (multi-token prefill must NOT be bidirectional).
     ref = inner.embed_tokens(ids[None, :])
     for i in range(total):
-        ref = inner.layers[i](ref)
+        ref = inner.layers[i](ref, "causal")
     mx.eval(ref)
 
     # Split: shard A = layers [0, split), shard B = layers [split, total),
     # with a serialize→deserialize hop (simulating the cross-node transfer).
     h_a = inner.embed_tokens(ids[None, :])
     for i in range(0, split):
-        h_a = inner.layers[i](h_a)
+        h_a = inner.layers[i](h_a, "causal")
     mx.eval(h_a)
     transferred = deserialize_activation(serialize_activation(h_a))
     h_b = transferred
     for i in range(split, total):
-        h_b = inner.layers[i](h_b)
+        h_b = inner.layers[i](h_b, "causal")
     mx.eval(h_b)
 
     assert list(h_b.shape) == list(
@@ -132,6 +133,55 @@ def test_pipeline_split_matches_unsplit_forward():
     # un-split forward bit-exactly (same op graph, just split at a boundary
     # where the intermediate is fully materialized).
     assert mx.array_equal(h_b, ref), "split forward diverged from un-split reference"
+
+
+@skip_no_model
+def test_pipeline_step_causal_mask_multi_token_1826():
+    """#1826 regression: pipeline_step over multi-token input must apply a
+    causal mask. Two assertions: (1) matches a masked un-split forward,
+    (2) actually differs from an unmasked forward — proving the mask is
+    wired (the pre-fix code ran bidirectional attention on prefill)."""
+    import mlx.core as mx
+    import mlx_lm
+
+    from fusion_mlx.distributed.shard import (
+        ShardManager,
+        deserialize_activation,
+    )
+
+    mgr = ShardManager()
+    model_id = _LM_PATH
+    model, _tok = mlx_lm.load(model_id)
+    total = len(model.model.layers)
+    split = total // 2
+
+    info_a = mgr.load_shard(model_id, shard_index=0, layer_range=[0, split])
+    info_b = mgr.load_shard(model_id, shard_index=1, layer_range=[split, total])
+
+    input_ids = [1, 350, 603, 75, 631]  # arbitrary multi-token prefill
+    out_a = mgr.pipeline_step(info_a["shard_id"], None, input_ids, None)
+    out_b = mgr.pipeline_step(info_b["shard_id"], out_a["hidden_states"], None, None)
+    final = deserialize_activation(out_b["hidden_states"])
+
+    ids = mx.array(input_ids, dtype=mx.int32)
+    # Masked reference (what the fixed pipeline_step must reproduce).
+    ref_masked = model.model.embed_tokens(ids[None, :])
+    for i in range(total):
+        ref_masked = model.model.layers[i](ref_masked, "causal")
+    mx.eval(ref_masked)
+    assert mx.array_equal(
+        final, ref_masked
+    ), "pipeline_step multi-token output diverged from causal-masked forward"
+
+    # Unmasked reference — must DIFFER, otherwise the mask is a no-op and
+    # the regression proves nothing.
+    ref_unmasked = model.model.embed_tokens(ids[None, :])
+    for i in range(total):
+        ref_unmasked = model.model.layers[i](ref_unmasked)
+    mx.eval(ref_unmasked)
+    assert not mx.array_equal(
+        final, ref_unmasked
+    ), "pipeline_step output equals unmasked forward — causal mask not applied"
 
 
 @skip_no_model
@@ -172,11 +222,11 @@ def test_shard_manager_load_step_round_trip():
     out_b = mgr.pipeline_step(info_b["shard_id"], out_a["hidden_states"], None, None)
     assert len(out_b["shape"]) == 3
 
-    # Reference full forward.
+    # Reference full forward, causal-masked (mirrors the real model path).
     ids = mx.array(input_ids, dtype=mx.int32)
     ref = model.model.embed_tokens(ids[None, :])
     for i in range(total):
-        ref = model.model.layers[i](ref)
+        ref = model.model.layers[i](ref, "causal")
     mx.eval(ref)
 
     final = deserialize_activation(out_b["hidden_states"])
@@ -334,11 +384,12 @@ def test_decode_matches_unsplit_lm_head_forward():
     assert dec["shape"][1] == len(input_ids)  # seq
     assert len(dec["token_ids"]) == len(input_ids)
 
-    # Reference: un-split full forward through norm + (tied) lm_head + argmax.
+    # Reference: un-split full forward through norm + (tied) lm_head + argmax,
+    # causal-masked like the real model path (multi-token prefill).
     ids = mx.array(input_ids, dtype=mx.int32)
     h = inner.embed_tokens(ids[None, :])
     for i in range(total):
-        h = inner.layers[i](h)
+        h = inner.layers[i](h, "causal")
     h = inner.norm(h)
     if bool(getattr(model.args, "tie_word_embeddings", False)):
         logits = inner.embed_tokens.as_linear(h)
