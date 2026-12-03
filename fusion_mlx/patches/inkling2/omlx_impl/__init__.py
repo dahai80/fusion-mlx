@@ -25,6 +25,15 @@ def apply_inkling2_patch() -> bool:
     importlib.import_module("mlx_lm.models").inkling2 = model
     remapping = importlib.import_module("mlx_lm.utils").MODEL_REMAPPING
     remapping["inkling2_loop"] = "inkling2"
+    # Verify-shaped quantized matmuls: inert unless the generator arms
+    # row-exact mode around an 8-row verify forward; strictly shape-gated
+    # at call time.
+    try:
+        from .qwen35_verify_qmm import apply_verify_qmm_patch
+
+        apply_verify_qmm_patch()
+    except Exception:
+        logger.warning("verify qmm patch not applied", exc_info=True)
     return True
 
 

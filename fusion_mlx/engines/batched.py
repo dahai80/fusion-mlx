@@ -550,13 +550,26 @@ class BatchedEngine(BaseEngine):
     def _load_inkling2_dspark(self, mtp_path):
         from pathlib import Path
 
+        from ..patches.inkling2 import omlx_backend_active
         from ..speculative.inkling2.dspark_drafter import load_inkling2_dspark_model
-        from ..speculative.inkling2.generator import Inkling2DSparkGenerator
 
         drafter_dir = mtp_path.parent
         target_dir = (
             self._model_name if Path(self._model_name).is_dir() else str(drafter_dir)
         )
+        if omlx_backend_active():
+            # The oMLX backend has its own drafter model and a generator
+            # that rides the model's native capture and rollback paths.
+            from ..patches.inkling2.omlx_impl.dspark import (
+                load_inkling2_dspark_model as _load_omlx_dspark,
+            )
+            from ..speculative.inkling2.omlx_generator import Inkling2OmlxGenerator
+
+            draft = _load_omlx_dspark(drafter_dir)
+            draft.bind(self._model)
+            return Inkling2OmlxGenerator(self._model, self._tokenizer, draft)
+        from ..speculative.inkling2.generator import Inkling2DSparkGenerator
+
         draft = load_inkling2_dspark_model(
             drafter_dir, config_path=drafter_dir, target_config_path=target_dir
         )
