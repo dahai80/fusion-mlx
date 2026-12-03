@@ -587,6 +587,12 @@ class GRPOService:
                     finished_at=item.get("finished_at", 0.0),
                     error=item.get("error", ""),
                     progress=item.get("progress", {}),
+                    # #1833: events were persisted (via to_dict) but never
+                    # restored, so a restart silently dropped the grpo_step
+                    # history and polling after a restart returned an empty
+                    # events array — the trainer's reward ingestion lost
+                    # everything before the restart.
+                    events=item.get("events", []),
                 )
                 job.terminal = status in (
                     JobStatus.COMPLETED,
