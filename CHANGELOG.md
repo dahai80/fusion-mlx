@@ -16,8 +16,19 @@ source_of_truth:
 
 ## [Unreleased]
 
+## [0.10.84] - 2026-12-04 — doctor native-kernel visibility + restart-stable distributed model resolution
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Unknown bare model ids on `/distributed/load_shard` now fail with a loud 400 instead of resolving against the server CWD (#1839) | on | pass an absolute path or a configured alias |
+
 ### Added
-- **doctor native-kernel visibility + one-command router build**: `fusion-mlx doctor` (and `start.sh doctor`) gained a "Native Kernels" section reporting whether the fused MoE router extension is built and whether it is enabled/auto-enabled/force-disabled (OK when active; WARN "not built" with the build hint when missing; WARN when built but forced off). New `scripts/build_moe_router.sh [python]` builds and installs the extension into `fusion_mlx/custom_kernels/moe_router/` in one command (cmake + nanobind, smoke-tested).
+- **doctor native-kernel visibility + one-command router build** (#1835): `fusion-mlx doctor` (and `start.sh doctor`) gained a "Native Kernels" section reporting whether the fused MoE router extension is built and whether it is enabled/auto-enabled/force-disabled (OK when active; WARN "not built" with the build hint when missing; WARN when built but forced off). New `scripts/build_moe_router.sh [python]` builds and installs the extension into `fusion_mlx/custom_kernels/moe_router/` in one command (cmake + nanobind, smoke-tested).
+
+### Fixed
+- **restart-stable distributed model resolution** (#1838, #1839): bare model ids on `/distributed/*` resolve against (in order) `FUSION_MLX_MODEL_DIR`, `model.model_dirs` from `settings.json` (restart-stable — the env var dies with the process, e.g. after crash auto-recovery), and `~/.fusion-mlx/models`; each accepts a plain subdirectory or an HF-cache snapshot dir. Bare alias names map through the server-wide alias registry first. Unknown ids fail with a loud 400 naming the searched roots instead of silently resolving against the server CWD and 502ing on a missing checkpoint.
 
 ## [0.10.83] - 2026-12-03 — fused MoE router auto-enable + inkling2 compiled verify + PP capability landing
 
