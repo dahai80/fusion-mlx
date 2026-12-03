@@ -398,7 +398,22 @@ def _extract_tensor_bytes(arr) -> tuple[bytes, str, list[int]]:
             f"_extract_tensor_bytes expects mx.array, got {type(arr).__name__}; "
             "marker/non-tensor element reached generic tensor path"
         )
-    arr = mx.array(arr)
+    try:
+        arr = mx.array(arr)
+    except (ValueError, TypeError) as e:
+        # Ragged nested lists (variable-shape spec-cache states) cannot form
+        # an mx.array; log the element shapes so the owning layer type can be
+        # identified and either flattened or skipped upstream.
+        summary = []
+        try:
+            for sub in list(arr):
+                summary.append(
+                    f"{type(sub).__name__}"
+                    f"{getattr(sub, 'shape', len(sub) if hasattr(sub, '__len__') else '?')}"
+                )
+        except Exception:
+            summary = [f"{type(arr).__name__}(unreadable)"]
+        raise ValueError(f"non-uniform tensor state: {summary[:8]} ({e})") from e
     mx.eval(arr)
     dtype_str = _dtype_to_st_str(arr.dtype)
     shape = list(arr.shape)
@@ -1114,6 +1129,34 @@ class PagedSSDCacheManager:
                             elements = [sub_state]
                             sub_class = None
                         for k, item in enumerate(elements):
+                            if item is None:
+                                # Optional state slot (e.g. unset message
+                                # gate state): persist a flag, not a tensor.
+                                file_metadata[f"layer_{i}_sub_{j}_state_{k}_none"] = "1"
+                                continue
+                            if (
+                                isinstance(item, (list, tuple))
+                                and item
+                                and all(
+                                    hasattr(t, "shape") and hasattr(t, "dtype")
+                                    for t in item
+                                )
+                            ):
+                                # Nested tensor list (e.g. inkling2 conv window
+                                # state riding inside a 3-tuple sub-state):
+                                # mixed shapes make mx.array(item) raise
+                                # "non-uniform length" and killed every async
+                                # store, so prefix reuse never engaged (k14z2
+                                # rig). Persist elements under explicit
+                                # elem_* keys; loader rebuilds the list.
+                                file_metadata[
+                                    f"layer_{i}_sub_{j}_state_{k}_elem_count"
+                                ] = str(len(item))
+                                for e, sub_item in enumerate(item):
+                                    tensors_raw[
+                                        f"layer_{i}_sub_{j}_state_{k}_elem_{e}"
+                                    ] = _extract_tensor_bytes(sub_item)
+                                continue
                             tensors_raw[f"layer_{i}_sub_{j}_state_{k}"] = (
                                 _extract_tensor_bytes(item)
                             )
@@ -1499,6 +1542,29 @@ class PagedSSDCacheManager:
                         sub_class = file_metadata.get(f"layer_{i}_sub_{j}_class")
                         items = []
                         for k in range(sub_state_count):
+                            if file_metadata.get(f"layer_{i}_sub_{j}_state_{k}_none"):
+                                items.append(None)
+                                continue
+                            elem_count = file_metadata.get(
+                                f"layer_{i}_sub_{j}_state_{k}_elem_count"
+                            )
+                            if elem_count is not None:
+                                # Nested tensor list saved under elem_* keys
+                                # (paged_ssd_cache save-side nesting for
+                                # mixed-shape window states).
+                                nested = []
+                                for e in range(int(elem_count)):
+                                    nraw = tensors_raw.get(
+                                        f"layer_{i}_sub_{j}_state_{k}_elem_{e}"
+                                    )
+                                    if not nraw:
+                                        return None
+                                    narr = _restore_tensor_from_bytes(*nraw)
+                                    if narr is None:
+                                        return None
+                                    nested.append(narr)
+                                items.append(nested)
+                                continue
                             raw = tensors_raw.get(f"layer_{i}_sub_{j}_state_{k}")
                             if raw:
                                 arr = _restore_tensor_from_bytes(*raw)

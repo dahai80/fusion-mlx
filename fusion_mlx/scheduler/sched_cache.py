@@ -187,7 +187,9 @@ def _async_store_cache_worker(
             # cross-request prefix caching.
             self.block_aware_cache.clear_request_entry_no_free(request_id)
     except Exception as e:
-        logger.warning("Async store_cache failed for %s: %s", request_id, e)
+        logger.warning(
+            "Async store_cache failed for %s: %s", request_id, e, exc_info=True
+        )
 
 
 def _drain_pending_async_removes(self) -> bool:

@@ -550,3 +550,78 @@ class TestPromptShapeHashes:
         prefix = prompt_shape_hashes(list(range(256)))
         assert a["prompt_head_hash"] == prefix["prompt_head_hash"]
         assert a["prompt_hash"] != prefix["prompt_hash"]
+
+
+# --- deterministic prompt-repetition signal (1201 serve A/B follow-up) ---
+
+
+class TestPromptRepeatRatio:
+    def test_repeated_prompt_high_ratio(self):
+        from fusion_mlx.speculative.per_request_route import prompt_repeat_ratio
+
+        base = list(range(100, 140))
+        tokens = base * 16
+        ratio = prompt_repeat_ratio(tokens)
+        assert ratio is not None
+        assert ratio >= 0.9
+
+    def test_diverse_prompt_low_ratio(self):
+        from fusion_mlx.speculative.per_request_route import prompt_repeat_ratio
+
+        tokens = list(range(2000))
+        ratio = prompt_repeat_ratio(tokens)
+        assert ratio is not None
+        assert ratio < 0.05
+
+    def test_short_prompt_none(self):
+        from fusion_mlx.speculative.per_request_route import prompt_repeat_ratio
+
+        assert prompt_repeat_ratio(list(range(10))) is None
+        assert prompt_repeat_ratio(None) is None
+        assert prompt_repeat_ratio([]) is None
+
+    def test_noisy_repetition_still_high(self):
+        # Noisy repetition: each repeat block drifts slightly (suffix exact
+        # match dies on this; the markov drafter still monetizes it).
+        from fusion_mlx.speculative.per_request_route import prompt_repeat_ratio
+
+        base = list(range(100, 140))
+        tokens = []
+        for i in range(16):
+            block = list(base)
+            block[i % len(block)] += 1
+            tokens.extend(block)
+        ratio = prompt_repeat_ratio(tokens)
+        assert ratio is not None
+        assert ratio >= 0.5
+
+
+class TestRepeatOverridesInkling2Gates:
+    # Suffix acceptance 10.4% on the 1201 bench while the same traffic gave
+    # the markov drafter 1.8x e2e: low suffix acceptance is NOT proof of
+    # diverse context when the prompt itself repeats (noisy repetition
+    # defeats exact-match suffix). The two inkling2 gates must yield to a
+    # high deterministic prompt-repeat ratio.
+
+    def test_escalation_gate_blocks_without_ratio(self):
+        loaded = loaded_methods(suffix=True, dspark=True)
+        result = select_active_method(
+            300,
+            loaded,
+            model_family="inkling2_loop",
+            current_method=METHOD_NGRAM,
+            recent_accept_rate=0.10,
+        )
+        assert result is None
+
+    def test_escalation_gate_yields_to_repeat_ratio(self):
+        loaded = loaded_methods(suffix=True, dspark=True)
+        result = select_active_method(
+            300,
+            loaded,
+            model_family="inkling2_loop",
+            current_method=METHOD_NGRAM,
+            recent_accept_rate=0.10,
+            prompt_repeat_ratio=0.95,
+        )
+        assert result == METHOD_DSPARK

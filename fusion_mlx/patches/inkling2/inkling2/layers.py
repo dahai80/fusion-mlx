@@ -315,17 +315,6 @@ class Attention(nn.Module):
         B, _, L, _ = query.shape
         S = key.shape[2]
         end = cache.offset if cache is not None else L
-        # Sliding-window layers keep the full KV history in the cache, so
-        # every decode step attends S=full-context keys while the window
-        # mask discards all but the last `window`. Keys older than
-        # window+L-1 are never visible (distance >= window), and positions
-        # derive from (end - S + k), so slicing the tail preserves every
-        # visible distance bit-exactly while cutting per-step work from
-        # O(context) back to O(window).
-        if self.sliding_window and S > self.sliding_window + L - 1:
-            S = self.sliding_window + L - 1
-            key = key[..., -S:, :]
-            value = value[..., -S:, :]
         bf16 = query.dtype == key.dtype == value.dtype == mx.bfloat16
         if L > 1 and _use_kernels() and bf16:
             key_start = mx.broadcast_to(S - end, (B,))

@@ -1350,7 +1350,14 @@ def inkling2_spec_step(
         block = generator.draft.config.block_size - 1
         accepts = generator.cycle_accepts[cursor:]
         cycles = len(accepts)
-        dspark_state.record_result(request_id, sum(accepts), cycles * block)
+        # Adaptive verify width resizes proposals per cycle; sum the real
+        # chosen depths so proposed counts stay a true denominator.
+        depths = getattr(generator, "cycle_depths", None)
+        if depths is not None and len(depths) >= cursor + cycles:
+            proposed = sum(depths[cursor : cursor + cycles])
+        else:
+            proposed = cycles * block
+        dspark_state.record_result(request_id, sum(accepts), proposed)
 
         # Prime-phase circuit breaker (#1792): the DSpark drafter's
         # acceptance tracks context repetition. On diverse single-pass
@@ -1371,18 +1378,31 @@ def inkling2_spec_step(
         stats["cycle_cursor"] = cursor + cycles
         if not emitted_any:
             warmup = 16
-            floor = 3.0
+            # Floor tracks the verify-cycle break-even against plain decode.
+            # With the verify-experts Metal kernel (M-K5) a cycle costs
+            # ~100ms against a ~47ms plain step, so break-even sits near
+            # m=1.15/7; the old 3.0 floor (measured against the 170ms
+            # per-row MoE loop) false-tripped on chat traffic whose true
+            # accept (~1.4-2.4/7) still wins under the fused kernel.
+            floor = 1.2
             mean_accept = sum(hist) / len(hist) if hist else 0.0
+            # Adaptive verify width (k14x rig) resizes the proposal to the
+            # measured acceptance curve, so a low mean m no longer means a
+            # losing spec path: at depth 1 a cycle costs ~2 rows (~30ms)
+            # against a ~47ms plain step and still emits the bonus token.
+            # The prime breaker assumes the fixed 8-row cycle cost and
+            # would false-trip on m<=1 depth-1 cycles.
+            if getattr(generator, "adaptive_depth", False):
+                floor = 0.0
             if len(hist) >= warmup and mean_accept < floor:
                 logger.info(
                     "inkling2_spec: circuit breaker tripped for request=%s "
                     "(mean accept %.2f/%d over first %d cycles) - falling "
-                    "back to plain decode before any emission; accepts=%s",
+                    "back to plain decode before any emission",
                     request_id[:8],
                     mean_accept,
                     block,
                     len(hist),
-                    hist,
                 )
                 dspark_state.remove_session(request_id)
                 return []

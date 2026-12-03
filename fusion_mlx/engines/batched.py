@@ -563,12 +563,9 @@ class BatchedEngine(BaseEngine):
         from ..speculative.inkling2.generator import Inkling2DSparkGenerator
 
         drafter_dir = mtp_path.parent
-        # The served model may be a repo id, not a local dir; resolve its
-        # snapshot so the Markov head masks the SERVED target's vocabulary.
-        # Falling back to the drafter config applies the drafter checkpoint's
-        # unpadded-vocab mask to a differently-padded target (cross-attach).
-        local_target = self._resolve_inkling2_local_path() or self._model_name
-        target_dir = local_target if Path(local_target).is_dir() else str(drafter_dir)
+        target_dir = (
+            self._model_name if Path(self._model_name).is_dir() else str(drafter_dir)
+        )
         draft = load_inkling2_dspark_model(
             drafter_dir, config_path=drafter_dir, target_config_path=target_dir
         )
@@ -650,19 +647,6 @@ class BatchedEngine(BaseEngine):
             from ..utils.model_loading import apply_post_load_transforms
 
             model = apply_post_load_transforms(model, self._overlay_scheduler_lsa())
-            if self._model_is_inkling2():
-                # Opt-in compiled decode (FUSION_INKLING2_COMPILE=1); no-op
-                # otherwise. Needs the loaded model object, so it cannot run
-                # in the pre-load patch dispatch.
-                try:
-                    from ..patches.inkling2 import install_compile_decode
-
-                    install_compile_decode(model)
-                except Exception:
-                    logger.error(
-                        "Inkling-2 compiled decode install failed; eager decode",
-                        exc_info=True,
-                    )
             elapsed = time.monotonic() - start
             self._model_load_duration = elapsed
             # Estimate model size from loaded weights

@@ -22,7 +22,6 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import logging
-import os
 import sys
 import types
 from pathlib import Path
@@ -178,21 +177,12 @@ def install_attention_unify() -> None:
     from mlx_lm.models.inkling2 import layers as ink_layers
     from mlx_lm.models.inkling2.kernels import relative_attention
 
-    _use_kernels = ink_layers._use_kernels
+    from .inkling2 import verify_attention
 
-    # Opt-in fast decode: the vendored pre-unify L==1/B==1 sdpa branch.
-    # Changes T=0 greedy bits vs the unified kernel path (decode/verify
-    # reduction orders differ), so it must stay off whenever spec decoding
-    # is active.
-    _sdpa_decode = os.environ.get("FUSION_INKLING2_SDPA_DECODE") == "1"
-    _decode_attention_orig = ink_layers.Attention._attention
+    _use_kernels = ink_layers._use_kernels
 
     def _attention(self, query, key, value, position_bias, sinks, cache):
         B, _, L, _ = query.shape
-        if _sdpa_decode and L == 1 and B == 1:
-            return _decode_attention_orig(
-                self, query, key, value, position_bias, sinks, cache
-            )
         S = key.shape[2]
         end = cache.offset if cache is not None else L
         bf16 = query.dtype == key.dtype == value.dtype == mx.bfloat16
@@ -200,6 +190,29 @@ def install_attention_unify() -> None:
             return self._attention_reference_fallback(
                 query, key, value, position_bias, sinks, cache
             )
+        # oMLX 0.8.4 verify_attention port: the whole multi-row verify block
+        # in one launch, replicating MLX's sdpa_vector_2pass per-row
+        # arithmetic. Returns None for shapes outside its domain; those keep
+        # the relative_attention kernel (prefill batches, rotating rings).
+        import os
+
+        if (
+            os.environ.get("FUSION_INKLING2_VERIFY_ATTENTION", "1") == "1"
+            and B == 1
+            and 1 < L <= verify_attention.MAX_ROWS
+            and not isinstance(cache, RotatingKVCache)
+        ):
+            fused = verify_attention.rows_attention(
+                query,
+                key,
+                value,
+                position_bias,
+                sinks,
+                scale=self.scaling,
+                window=self.sliding_window or 0,
+            )
+            if fused is not None:
+                return fused.transpose(0, 2, 1, 3)
         key_start = mx.broadcast_to(S - end, (B,))
         # A single-row decode step on a rotating cache sees the raw ring
         # (newest slot at offset % S - 1), not the end-aligned layout the
