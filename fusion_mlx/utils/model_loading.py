@@ -389,6 +389,12 @@ def maybe_apply_pre_load_patches(
         if apply_inkling2_patch():
             logger.info("Inkling-2 pre-load patch applied for %s", model_name)
 
+    if model_type == "kimi_linear":
+        from ..patches.moe_fused_router import apply_moe_fused_router_patch
+
+        if apply_moe_fused_router_patch():
+            logger.info("Fused MoE router pre-load patch applied for %s", model_name)
+
     if model_type == "qwen3_5":
         # LSA arms only when the model settings carry lsa_enabled; the map is
         # validated here so a bad --lsa-map fails the boot, not the first decode
