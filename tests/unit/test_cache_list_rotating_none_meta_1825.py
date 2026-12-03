@@ -59,9 +59,7 @@ class TestCacheListRotatingNoneMetaRestore:
         sub_state = (_keys(2048), _keys(2048), None, None, None, None)
         meta_state = (["RotatingKVCache"], [()])
 
-        cache = handler.reconstruct_cache(
-            {"sub_states": [sub_state]}, meta_state
-        )
+        cache = handler.reconstruct_cache({"sub_states": [sub_state]}, meta_state)
         assert cache is not None
         rotating = cache.caches[0]
         assert rotating.offset == 2048

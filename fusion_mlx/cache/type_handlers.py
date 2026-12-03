@@ -48,7 +48,9 @@ def _normalize_rotating_sub_state(sub_state: tuple) -> tuple:
     buffer_len = 0
     if keys is not None and hasattr(keys, "shape") and len(keys.shape) >= 3:
         buffer_len = int(keys.shape[2])
-    offset = sub_state[2] if len(sub_state) > 2 and sub_state[2] is not None else buffer_len
+    offset = (
+        sub_state[2] if len(sub_state) > 2 and sub_state[2] is not None else buffer_len
+    )
     max_size = (
         sub_state[4] if len(sub_state) > 4 and sub_state[4] is not None else buffer_len
     )
@@ -1081,9 +1083,7 @@ class CacheListHandler(CacheTypeHandler):
                 # Padding/lengths were never persisted — None matches the
                 # freshly-constructed cache.
                 sub_state = (sub_state, None, None)
-            elif cls_name in _ROTATING_CLASS_NAMES and isinstance(
-                sub_state, tuple
-            ):
+            elif cls_name in _ROTATING_CLASS_NAMES and isinstance(sub_state, tuple):
                 # Issue #1825: some models (e.g. inkling2_loop, functional
                 # conv/ring decode) keep their rotating sub-cache buffer in
                 # keys/values but leave offset/keep/max_size/_idx as None in
@@ -1147,16 +1147,12 @@ class CacheListHandler(CacheTypeHandler):
                     sub_cache = sub_handler.reconstruct_cache(
                         {"states": list(sub_state)}, sub_meta
                     )
-                elif cls_name in _ROTATING_CLASS_NAMES and isinstance(
-                    sub_state, tuple
-                ):
+                elif cls_name in _ROTATING_CLASS_NAMES and isinstance(sub_state, tuple):
                     # Issue #1825: same None-meta normalization as the
                     # from_state path above — the manual fallback must not
                     # rebuild a rotating sub-cache with offset=None either.
                     sub_state = _normalize_rotating_sub_state(sub_state)
-                    sub_cache = sub_handler.deserialize_state(
-                        sub_state, sub_meta
-                    )
+                    sub_cache = sub_handler.deserialize_state(sub_state, sub_meta)
                 elif isinstance(sub_state, (list, tuple)):
                     # Generic N-tuple dispatch via the new deserialize_state
                     # interface. Handlers that have a 3-tuple state (e.g.
