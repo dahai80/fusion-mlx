@@ -59,10 +59,29 @@ Rules:
   calls reuse the in-memory model (weights already on GPU) and return the same
   `shard_id`.
 
-The forward over a shard is a plain loop: `for i in range(start, end): hidden =
-layers[i](hidden)`. No KV cache, no mask — first version is a pure
-feed-forward step (one position batch). KV-cache and attention-mask threading
-arrive with the streaming scheduler.
+The forward over a shard is a masked layer loop (#1826): the mask is built
+with `create_attention_mask(hidden, None)` — `"causal"` for multi-token
+prefill (a bidirectional prefill attention was a real correctness bug in the
+first version), `None` for a single token. `pipeline_step` remains stateless
+(no KV cache); cache-aware stepping lives in `decode_step` (#630).
+
+### Partial shard loading (#621)
+
+`load_shard` loads **only the shard's layers into memory** — a PP node does
+not pay full-model RAM for a layer slice:
+
+- Weight files are scanned via their safetensors headers. Files holding no
+  tensors for the shard's layers are never read; intersecting files keep only
+  the shard's layer tensors plus all small non-layer tensors (embeddings,
+  final norm, `lm_head` — MB-scale, keeps the loader checkpoint-agnostic).
+- The model is constructed lazy; off-shard layer modules are released
+  (replaced by placeholders that raise `ShardError` if invoked) before any
+  evaluation materializes their zero-init parameters.
+- Peak RAM ≈ intersecting weight files + the slice, not the full checkpoint.
+  Granularity is per-file (`mx.load` is eager per file).
+- If a checkpoint defeats partial loading (legacy quantization formats,
+  exotic layouts), the endpoint logs a loud warning and falls back to a full
+  model load — the call still succeeds.
 
 ## Activation tensor format
 
@@ -113,6 +132,18 @@ Request:
 - `shard_index` — informational shard ordinal (for scheduler bookkeeping).
 - `layer_range` — `[start, end)` half-open layer slice.
 - `dtype` — informational hint (first version does not cast).
+
+Partial loading (#621): only the `[start, end)` layer tensors (plus small
+non-layer tensors) are read from disk and constructed; see
+[Partial shard loading](#partial-shard-loading-621) above. `load_shard`
+idempotence is keyed on `(model_id, layer_range)` — a partial-load shard and
+a full-load shard of the same model are distinct cache entries.
+
+Profile availability: `/distributed/*` routes mount under the `standard` and
+`full` profiles (modality `distributed`). Under `lite` the routes are not
+mounted; a fallback answers every `/distributed/*` path with HTTP 404
+`route_disabled_by_profile` naming the modality and the flag to re-enable
+(`--profile standard|full`) — distinguishable from a wrong URL.
 
 Response:
 ```json

@@ -110,7 +110,10 @@ _LAZY_ROUTES: dict[str, tuple[str, str, str | None]] = {
     "convert": (".api.convert_routes", "router", "tools"),
     "watermark": (".api.watermark_routes", "router", "tools"),
     "layered_quantize": (".api.layered_quantize_routes", "router", "llm"),
-    "distributed": (".api.distributed_routes", "router", "multitenant"),
+    # #621: PP shard endpoints ride their own "distributed" modality so
+    # standard-profile deployments can serve a pipeline shard; only lite
+    # (minimal surface) excludes them.
+    "distributed": (".api.distributed_routes", "router", "distributed"),
     "bench": (".api.bench_routes", "router", "bench"),
     "harness": (".api.harness_routes", "router", "llm"),
     "spec": (".api.spec_routes", "router", "llm"),
@@ -160,9 +163,9 @@ def _mount_distributed_profile_404(app, profile_name: str) -> None:
                     "message": (
                         "/distributed/* routes are disabled by the active "
                         f"server profile '{profile_name}' (modality "
-                        "'multitenant'). Restart with --profile full or "
-                        "remove 'multitenant' from disabled_modules to "
-                        "serve pipeline-parallel shard endpoints."
+                        "'distributed'). Restart with --profile standard or "
+                        "full, or remove 'distributed' from disabled_modules, "
+                        "to serve pipeline-parallel shard endpoints."
                     ),
                     "type": "api_error",
                     "code": "route_disabled_by_profile",
@@ -1631,7 +1634,7 @@ class Server:
             ("convert", None, "tools"),
             ("watermark", None, "tools"),
             ("layered_quantize", None, "llm"),
-            ("distributed", None, "multitenant"),
+            ("distributed", None, "distributed"),
             ("recommend", recommend_router, "llm"),
             ("bench", None, "bench"),
             ("harness", None, "llm"),
@@ -1678,7 +1681,7 @@ class Server:
             _mounted.append(_name)
         # #1827: profile-disabled route groups must not be indistinguishable
         # from unknown routes. A generic Starlette 404 gives cluster
-        # schedulers no way to tell "multitenant disabled by profile" from a
+        # schedulers no way to tell "distributed disabled by profile" from a
         # wrong URL. When the distributed router was skipped, mount a
         # fallback under /distributed/* answering with a specific,
         # actionable 404. Registered BEFORE mount_web_static so the SPA

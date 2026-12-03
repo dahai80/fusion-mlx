@@ -38,8 +38,9 @@ def test_profile_disabled_distributed_returns_specific_404():
         err = body["error"]
         assert err["code"] == "route_disabled_by_profile"
         assert err["profile"] == "standard"
-        assert "multitenant" in err["message"]
-        assert "--profile full" in err["message"]
+        # #621: distributed rides its own modality name now.
+        assert "distributed" in err["message"]
+        assert "--profile standard" in err["message"]
 
 
 def test_distributed_router_mounted_has_no_fallback_shadow():
