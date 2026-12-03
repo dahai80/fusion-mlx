@@ -49,6 +49,7 @@ def ensure_all_registered() -> None:
         "qwen3_6_nested_visual",
         "minimax_m3_sparse_attention",
         "qwen35_lsa",
+        "moe_fused_router",
     ):
         try:
             importlib.import_module(f"fusion_mlx.patches.{name}")
