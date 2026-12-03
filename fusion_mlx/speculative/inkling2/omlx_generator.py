@@ -89,7 +89,14 @@ class Inkling2OmlxGenerator:
         # Verify rows must equal serial decode rows: the multi-row forward
         # runs one-row decode arithmetic per row only while row-exact is
         # armed; the plain prefill and single-token forwards stay unarmed.
+        import os as _os
+        _dbg = _os.environ.get("FUSION_INKLING2_DEBUG") == "1"
+        import time as _t
+        if _dbg:
+            _f0 = _t.perf_counter()
         set_verify_qmm_armed(row_exact, row_exact=row_exact)
+        if _dbg:
+            _f1 = _t.perf_counter()
         try:
             out = self.model.forward(
                 tokens,
@@ -97,8 +104,20 @@ class Inkling2OmlxGenerator:
                 capture_layer_ids=list(self._capture_ids),
                 return_hidden=True,
             )
+            if _dbg:
+                _f2 = _t.perf_counter()
         finally:
             set_verify_qmm_armed(False)
+        if _dbg:
+            _f3 = _t.perf_counter()
+        if _dbg:
+            logger.info(
+                "inkling2 fwd dbg: arm=%.1f fwd=%.1f disarm=%.1f rows=%d",
+                (_f1 - _f0) * 1000,
+                (_f2 - _f1) * 1000,
+                (_f3 - _f2) * 1000,
+                tokens.shape[1],
+            )
         hidden = out.hidden_states
         return hidden[:-1], hidden[-1], out.logits
 
@@ -197,9 +216,40 @@ class Inkling2OmlxGenerator:
         # curve; two-EMA verify cost model (fixed + marginal) identified
         # from k=1 and k=7 exploration cycles.
         self._depth_cycles += 1
+        # Fast per-cycle reaction: the EMA cost model lags bursty acceptance
+        # (observed m runs like 0,0,1,3,3,3). A fully-rejected cycle drops to
+        # a 1-proposal probe immediately; two consecutive full-accept cycles
+        # escalate depth (direct evidence beats the smoothed curve); a
+        # near-empty cycle stays shallow.
+        if self.cycle_accepts:
+            last_k = self.cycle_depths[-1]
+            last_m = self.cycle_accepts[-1]
+            if last_m == 0:
+                return 1
+            if len(self.cycle_accepts) >= 2:
+                pk = self.cycle_depths[-2]
+                pm = self.cycle_accepts[-2]
+                if pm >= pk and last_m >= last_k:
+                    return min(last_k + 2, len(self._depth_attempts) - 1)
+            if last_m <= 1:
+                return 2
+        # Shallow ceiling until the acceptance curve justifies depth: deep
+        # verify on a cold EMA (or after a slow first verify) locks the
+        # policy into 8-row cycles that waste whole rows on rejects.
+        mean_accept = (
+            sum(self.cycle_accepts[-16:]) / max(1, len(self.cycle_accepts[-16:]))
+            if self.cycle_accepts
+            else 0.0
+        )
+        # Cycle cost is ~flat across depth (build-bound), so deeper cycles
+        # amortize the fixed build cost over more accepted tokens. Cap at 3
+        # on weak acceptance to bound reject waste; full depth when the
+        # recent acceptance evidence is strong (oMLX: d1 dominant but d2+
+        # lifts avg tok/cycle above the d1-only rate).
+        cap = len(self._depth_attempts) - 1 if mean_accept >= 3.0 else 3
         interval = 8 if self._depth_cycles > 32 else 4
         if self._depth_cycles % interval == 0:
-            return len(self._depth_attempts) - 1
+            return cap
         margin = max((self._t8_ms - self._t2_ms) / 6.0, 2.0)
         fixed = max(self._t2_ms - 2.0 * margin, 5.0)
         e = 1.0
@@ -209,9 +259,13 @@ class Inkling2OmlxGenerator:
             e += p
             cost = fixed + i * (margin + self._draft_ms)
             r = e / cost
-            if r > best_r:
+            # Shallow bias: deeper verify pays the full queue latency and
+            # wastes whole rows on a reject; only pick depth i over a
+            # shallower k when it is clearly better (oMLX telemetry: d1/d2
+            # dominate, d7 probes are exploration only).
+            if r > best_r * 1.05:
                 best_r, best_k = r, i
-        return best_k
+        return min(best_k, cap)
 
     def _update_depth_stats(self, k, m, t_draft_ms, t_verify_ms):
         for i in range(1, k + 1):
@@ -246,13 +300,14 @@ class Inkling2OmlxGenerator:
         # trace stalled a live request for 5.4s).
         full = d.config.block_size - 1
         fn = self._step_chain_fn(mk, full)
-        # One host sync for the whole block: the compiled chain stays lazy.
+        # The compiled chain stays lazy: no eval here. The verify cycle
+        # consumes the array directly and syncs once for the whole cycle,
+        # so the GPU pipeline from the previous verify is never drained
+        # just to read draft tokens.
         _, props_full = fn(mk._state, mx.array([anchor]), dh, mk._rows_f, logits)
-        mx.eval(props_full)
-        toks = [int(t) for t in props_full.tolist()]
         if depth is None:
-            return toks
-        return toks[: int(depth)]
+            return props_full
+        return props_full[: int(depth)]
 
     def warmup_compile(self):
         # Trace + compile the markov chain once at load time so no request
@@ -276,6 +331,18 @@ class Inkling2OmlxGenerator:
             logger.info("inkling2 omlx dspark: markov chain compiled and warmed")
         except Exception as exc:
             logger.warning("inkling2 omlx dspark: chain warmup failed: %s", exc)
+        try:
+            # Prewarm the row-exact verify path (compiled per-layer stages +
+            # row-exact qmm dispatch): the first live verify must not pay
+            # the JIT trace, or the depth-policy EMAs lock in slow values.
+            caches = self.model.make_cache()
+            _, _, logits = self._target_forward(
+                mx.array([[1, 2, 3]]), caches, row_exact=True
+            )
+            mx.eval(logits)
+            logger.info("inkling2 omlx dspark: row-exact verify warmed")
+        except Exception as exc:
+            logger.warning("inkling2 omlx dspark: verify warmup failed: %s", exc)
 
     def _step_chain_fn(self, mk, depth):
         # mx.compile the markov chain for a fixed depth: the eager path
@@ -337,25 +404,51 @@ class Inkling2OmlxGenerator:
         return self._verify_cycle(props, anchor)
 
     def _verify_cycle(self, props, anchor):
+        import os as _os
+        _dbg = _os.environ.get("FUSION_INKLING2_DEBUG") == "1"
+        if _dbg:
+            import time as _t
+            _c0 = _t.perf_counter()
         caches = self._caches
+        if isinstance(props, mx.array):
+            props_arr = props
+        else:
+            props_arr = mx.array(props, dtype=mx.int32)
+        k = int(props_arr.shape[0])
+        anchor_arr = mx.array([anchor], dtype=mx.int32)
         v_visits, v_final, v_logits = self._target_forward(
-            mx.array([anchor] + props)[None], caches, row_exact=True
+            mx.concatenate([anchor_arr, props_arr])[None], caches, row_exact=True
         )
-        # One host sync for the whole accept chain.
+        # One host sync for the whole cycle: accept count computed on
+        # device as the prefix-match length, so the draft chain never
+        # forces its own drain.
         am = mx.argmax(v_logits[0], axis=-1)
-        mx.eval(am)
+        eq = am[:k] == props_arr
+        m_dev = mx.sum(mx.cumprod(eq.astype(mx.int32)))
+        mx.eval(am, m_dev)
+        if _dbg:
+            _c1 = _t.perf_counter()
         picks = am.tolist()
-        m = 0
-        while m < len(props) and picks[m] == props[m]:
-            m += 1
+        props = props_arr.tolist()
+        m = int(m_dev.item()) if m_dev.size else 0
         self.cycle_accepts.append(m)
-        self.cycle_depths.append(len(props))
+        self.cycle_depths.append(k)
         bonus = picks[m]
-        trim = len(props) - m
+        trim = k - m
+        _c2 = _t.perf_counter() if _dbg else 0.0
         if trim:
             if not self.model.mtp_partial_rollback(caches, [m], len(props)):
                 raise RuntimeError("inkling2 omlx verify rollback failed")
         self._add_rows([v[:, : m + 1] for v in v_visits], v_final[:, : m + 1], m + 1)
+        if _dbg:
+            logger.info(
+                "inkling2 dbg: k=%d m=%d fwd+eval=%.1fms roll+add=%.1fms post=%.1fms",
+                k,
+                m,
+                (_c1 - _c0) * 1000,
+                (_t.perf_counter() - _c2) * 1000,
+                (_t.perf_counter() - _c1) * 1000,
+            )
         return props[:m] + [bonus], m, bonus
 
     # ---------- public API ----------
@@ -426,16 +519,31 @@ class Inkling2OmlxGenerator:
             self._copier.observe(m, int(len(props)))
             accept_hist.append(m)
             history = tokens[:]
+            # A deep-accept final cycle can accept past the request budget;
+            # emission must respect max_new_tokens even though the internal
+            # cache advanced through the full verify (the extra rows are
+            # greedy-valid, only the yield is clipped).
+            if len(tokens) + len(out) > max_new_tokens:
+                out = out[: max_new_tokens - len(tokens)]
             tokens.extend(out)
             self._copier.extend(history, out)
             anchor = bonus
             yield out
+        depth_hist = {}
+        for k_, m_ in zip(self.cycle_depths, self.cycle_accepts):
+            e_ = depth_hist.setdefault(k_, [0, 0])
+            e_[0] += 1
+            e_[1] += m_
+        hist = " ".join(
+            "d%d=%d/%d" % (k_, v[1], v[0]) for k_, v in sorted(depth_hist.items())
+        )
         logger.info(
-            "inkling2 omlx dspark: tokens=%d mean_accept=%.2f/%d t_draft=%.1fms"
-            " t_verify=%.1fms",
+            "inkling2 omlx dspark: tokens=%d mean_accept=%.2f/%d %s "
+            "t_draft=%.1fms t_verify=%.1fms",
             len(tokens),
             sum(accept_hist) / max(1, len(accept_hist)),
             self.draft.config.block_size - 1,
+            hist,
             t_draft * 1000,
             t_verify * 1000,
         )

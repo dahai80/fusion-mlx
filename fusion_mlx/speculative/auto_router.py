@@ -506,14 +506,14 @@ class SpecAutoRouter:
                 and METHOD_DSPARK in candidates
             ):
                 self._record(
-                    METHOD_NGRAM,
-                    "inkling2 fresh: suffix probes repetition (free) before dspark",
+                    METHOD_DSPARK,
+                    "inkling2 fresh: dspark direct (suffix acceptance misreads reasoning prose)",
                     signals,
                     candidates,
                     rate,
                     rate_source,
                 )
-                return METHOD_NGRAM
+                return METHOD_DSPARK
             result = self._table_route(signals, candidates)
             if result is not None:
                 self._record(
