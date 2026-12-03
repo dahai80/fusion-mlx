@@ -240,16 +240,95 @@ class Inkling2OmlxGenerator:
         logits = d._logits(dh)
         mk = d.markov_head
         mk.prepare_block(dh, self._taps, [self._taps.shape[1]], [0])
-        prev = mx.array([anchor])
-        steps = []
-        for _ in range(d.config.block_size - 1 if depth is None else int(depth)):
-            step_logits = mk.apply_step_logits(logits[:, mk._step], prev)
-            prev = mx.argmax(step_logits, axis=-1)
-            steps.append(prev)
-        # One host sync for the whole block: the markov chain stays lazy.
-        props = mx.concatenate(steps)
-        mx.eval(props)
-        return [int(t) for t in props.tolist()]
+        # Always run the full-width compiled chain: the chain prefix is
+        # deterministic, so slicing to depth is output-identical, and one
+        # single compiled graph avoids per-depth JIT traces (a first-use
+        # trace stalled a live request for 5.4s).
+        full = d.config.block_size - 1
+        fn = self._step_chain_fn(mk, full)
+        # One host sync for the whole block: the compiled chain stays lazy.
+        _, props_full = fn(mk._state, mx.array([anchor]), dh, mk._rows_f, logits)
+        mx.eval(props_full)
+        toks = [int(t) for t in props_full.tolist()]
+        if depth is None:
+            return toks
+        return toks[: int(depth)]
+
+    def warmup_compile(self):
+        # Trace + compile the markov chain once at load time so no request
+        # ever pays the JIT cost mid-stream.
+        d = self.draft
+        mk = d.markov_head
+        if mk._fold_weight is None:
+            logger.warning("inkling2 omlx dspark: fold weights missing, skip chain warmup")
+            return
+        try:
+            fn = self._step_chain_fn(mk, d.config.block_size - 1)
+            h = d.config.hidden_size
+            vocab = int(mk.markov_w1.weight.shape[0])
+            dh0 = mx.zeros((1, d.config.block_size - 1, h), dtype=mx.float16)
+            lg0 = mx.zeros((1, d.config.block_size - 1, vocab), dtype=mx.float32)
+            rf0 = mx.zeros((1, h), dtype=mx.float16)
+            st0 = mx.zeros((1, mk.rank), dtype=mx.float16)
+            pv0 = mx.zeros((1,), dtype=mx.int32)
+            _, p = fn(st0, pv0, dh0, rf0, lg0)
+            mx.eval(p)
+            logger.info("inkling2 omlx dspark: markov chain compiled and warmed")
+        except Exception as exc:
+            logger.warning("inkling2 omlx dspark: chain warmup failed: %s", exc)
+
+    def _step_chain_fn(self, mk, depth):
+        # mx.compile the markov chain for a fixed depth: the eager path
+        # builds ~15 small ops per step on the host (~5-6ms/step), the
+        # compiled chain is one dispatch per step. State is chain-local —
+        # prepare_block resets it every block, so bypassing mk._state is
+        # safe. Compile preserves op order, so proposals stay bit-exact.
+        cache = getattr(self, "_step_fns", None)
+        if cache is None:
+            cache = {}
+            self._step_fns = cache
+        fn = cache.get(depth)
+        if fn is not None:
+            return fn
+        r = mk.rank
+        softcap = mk._softcap
+        vb = mk._vocab_bias
+
+        def step(state, prev, hcol, base, rows_f):
+            inputs = mx.concatenate(
+                [
+                    state,
+                    mk.markov_w1(prev.reshape(-1)).astype(state.dtype),
+                    hcol.astype(state.dtype),
+                    rows_f.astype(state.dtype),
+                ],
+                axis=-1,
+            )
+            proj = mk.rnn_proj(inputs).astype(mx.float32)
+            gate = mx.sigmoid(proj[:, :r]).astype(state.dtype)
+            kept = (gate * state).astype(state.dtype)
+            blend = ((1.0 - gate) * mx.tanh(proj[:, r : 2 * r]).astype(state.dtype)).astype(state.dtype)
+            state = kept + blend
+            latent = mx.tanh(proj[:, 2 * r :]).astype(state.dtype)
+            bias = latent @ mk._fold_weight.T + mk._fold_bias
+            logits = base.astype(mx.float32) + bias.astype(mx.float32)
+            if softcap:
+                logits = mx.tanh(logits / softcap) * softcap
+            if vb is not None:
+                logits = logits + vb
+            return state, mx.argmax(logits, axis=-1)
+
+        def chain(state, prev, dh, rows_f, logits):
+            toks = []
+            for i in range(depth):
+                state, tok = step(state, prev, dh[:, i], logits[:, i], rows_f)
+                toks.append(tok)
+                prev = tok
+            return state, mx.concatenate(toks, axis=-1)
+
+        fn = mx.compile(chain)
+        cache[depth] = fn
+        return fn
 
     # ---------- verify ----------
 

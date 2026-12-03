@@ -567,7 +567,9 @@ class BatchedEngine(BaseEngine):
 
             draft = _load_omlx_dspark(drafter_dir)
             draft.bind(self._model)
-            return Inkling2OmlxGenerator(self._model, self._tokenizer, draft)
+            gen = Inkling2OmlxGenerator(self._model, self._tokenizer, draft)
+            gen.warmup_compile()
+            return gen
         from ..speculative.inkling2.generator import Inkling2DSparkGenerator
 
         draft = load_inkling2_dspark_model(

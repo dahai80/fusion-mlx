@@ -1295,7 +1295,10 @@ def inkling2_spec_step(
             # of losing), so no trip can happen and holding 16 cycles
             # is pure TTFT tax — sample a few cycles at most.
             if getattr(generator, "adaptive_depth", False):
-                warmup_cycles = 4
+                # Trips switch to plain in place now (#1792 double-emit is
+                # gone), so holding cycles only taxes TTFT. Keep the
+                # minimum sample the floor check needs.
+                warmup_cycles = 1
             else:
                 warmup_cycles = 16
             while len(generator.cycle_accepts) - cursor < warmup_cycles:
@@ -1319,6 +1322,11 @@ def inkling2_spec_step(
                     realized is not None
                     and plain_est
                     and getattr(generator, "_n_spec_tokens", 0) >= 16
+                    # Grace window: the context-copy channel needs runway
+                    # (acceptance ramps after ~15 cycles); the time breaker
+                    # must not judge during the ramp. The static accept
+                    # floor still guards genuinely bad sessions.
+                    and len(getattr(generator, "cycle_depths", [])) >= 16
                     and realized > 1.15 * plain_est
                 ):
                     logger.info(
@@ -1415,6 +1423,8 @@ def inkling2_spec_step(
                 realized is not None
                 and plain_est
                 and min_tokens >= 8
+                # Same copier-ramp grace as the mid-request re-check.
+                and len(getattr(generator, "cycle_depths", [])) >= 16
                 and realized > 1.15 * plain_est
             ):
                 logger.info(
