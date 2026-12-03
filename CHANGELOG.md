@@ -16,16 +16,43 @@ source_of_truth:
 
 ## [Unreleased]
 
-### Fixed
-- **#1821**: GRPO/RFT rollout sampling now encodes prompts through the tokenizer's chat template (`use_chat_template`, default on, raw-encode fallback for template-less tokenizers) and supports a repetition penalty (`repetition_penalty`, default 1.1) in the rollout sampler. Raw `tokenizer.encode` + a bare temperature sampler made instruct models fall into repetition loops and thinking blocks, collapsing usable reward density to ~10-15% on live GRPO rounds (reported from fusion-trainer #148).
+## [0.10.83] - 2026-12-03 — fused MoE router auto-enable + inkling2 compiled verify + PP capability landing
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Native fused MoE router auto-enables when the Metal extension is built (#1828) | on | `FUSION_MOE_FUSED_ROUTER=0` |
+| `/distributed/*` routes mount under profile `standard` (modality `distributed`) and `load_shard` loads only the shard's layers (#1830, #1836) | on | `--profile lite`, or `disabled_modules: [distributed]` |
+| `pipeline_step` applies a causal mask on multi-token prefill (#1829) | on | none (previous bidirectional prefill was a correctness bug) |
+| GRPO/RFT rollouts encode through the chat template by default (#1822) | on | `use_chat_template: false` |
 
 ### Added
-- **auto-enabled native fused MoE router**: Kimi-style MoE layers (256 experts, top-8, sigmoid scoring) now route through a native Metal kernel (`custom_kernels/moe_router`, #1823) that fuses bias-add + exact top-K + renormalize + scale into one dispatch — automatically, when the extension is built, with no configuration. Measured on Kimi-Linear-48B-A3B decode (dedicated M2 Max, 8/8 paired rounds, n=256): 16.66 → 15.65 ms/token (~6%). Installs without the built extension keep the original chain (debug log); `FUSION_MOE_FUSED_ROUTER=0` forces the original chain (rollback), `=1` force-enables with a visible load-time failure when the extension is missing; out-of-domain configs fall back with a one-time notice; a first-call native error reverts the class to the original chain for the process instead of crashing serving; composes with `moe_compile_enabled` (verified).
-- **opt-in MoE decode compile**: new model setting `moe_compile_enabled` (env fallback `FUSION_MLX_MOE_COMPILE=1`) wraps each MoE block's mlp with `mx.compile` at load time. Measured on Kimi-Linear-48B-A3B b1 decode (M5 Max): 8.46 → 7.37 ms/token (-13%). Default off; no effect on dense models.
+- **auto-enabled native fused MoE router**: Kimi-style MoE layers (256 experts, top-8, sigmoid scoring) now route through a native Metal kernel (`custom_kernels/moe_router`, #1823) that fuses bias-add + exact top-K + renormalize + scale into one dispatch — automatically, when the extension is built, with no configuration (#1828). Measured on Kimi-Linear-48B-A3B decode (dedicated M2 Max, 8/8 paired rounds, n=256): 16.66 → 15.65 ms/token (~6%). Installs without the built extension keep the original chain (debug log); `FUSION_MOE_FUSED_ROUTER=0` forces the original chain (rollback), `=1` force-enables with a visible load-time failure when the extension is missing; out-of-domain configs fall back with a one-time notice; a first-call native error reverts the class to the original chain for the process instead of crashing serving; composes with `moe_compile_enabled` (verified).
+- **opt-in MoE decode compile**: new model setting `moe_compile_enabled` (env fallback `FUSION_MLX_MOE_COMPILE=1`) wraps each MoE block's mlp with `mx.compile` at load time. Measured on Kimi-Linear-48B-A3B b1 decode (M5 Max): 8.46 → 7.37 ms/token (-13%). Default off; no effect on dense models (#1820).
+- **inkling2 compiled verify path** (#1824): DSpark speculative verify runs through compiled R-row verify units with fused same-input projections (verify_attention, verify_experts, gather kernel) — the verify pass is the repetition-domain bottleneck at high draft widths.
+- **inkling2 compiled decode** (#1807, #1813): opt-in compiled decode visits wired into the serve load path, plus a gated SDPA decode path and breaker accept telemetry.
+- **out-of-box bench ergonomics** (#1801, #1806): `fusion-mlx bench` resolves short model aliases against the local model dir and reports paired-round comparisons by default on Apple Silicon.
+- **generic model pin/unpin routes** (#1802, #1803): pin/unpin works for any resident-capable model, not just LLM engines.
+- **partial shard loading for pipeline parallelism** (#621, #1836): `POST /distributed/load_shard` now reads only the `[start, end)` layer tensors from disk (safetensors header scan + filtered loader + lazy construction; off-shard layers released before eval) — a PP node no longer pays full-model RAM for a layer slice. Unsupported checkpoints fall back to a full load with a loud warning. `/distributed/*` mounts under profile `standard`/`full`; `lite` answers with a specific 404 naming the flag to re-enable (#1827, #1830).
 
-### Changed
-- **#1796**: system-prompt billing header strip now covers the renamed `x-fusion-billing-header:` (fusion-code#426) alongside `x-anthropic-billing-header:`, in both the Anthropic adapter regex and the system-block prefix filter. The old name is kept for one release so in-flight sessions written by older fusion-code builds are still stripped. Both must not reach model context (per-request hash breaks prefix cache).
-- **#1799**: `start.sh status` now reports physical footprint (via `footprint(1)`, includes Metal wired IOAccelerator buffers holding MLX weights/KV) alongside RSS — `Memory: 23.1 GB (RSS) / 26 GB (incl. Metal wired)`. RSS alone is not a capacity indicator for loaded models on Apple Silicon. When `footprint` is unavailable, the status line carries an explicit warning instead of the bare RSS number.
+### Fixed
+- **pipeline_step causal mask** (#1826, #1829): multi-token prefill over a shard used bidirectional attention — a real correctness bug. The mask is now `create_attention_mask(hidden, None)` (causal for seq>1, none for a single token).
+- **rotating sub-cache round-trip** (#1825, #1831): inkling2 functional ring decode exposes a rotating sub-cache as a 6-tuple with `None` meta; the state handler persisted it verbatim and `RotatingKVCache.from_state()` crashed on cache-hit requests. Meta is now derived from the live buffer when the state carries `None`.
+- **spec-verify bonus token sampling** (#1817, #1819): the bonus token after a fully-accepted draft block was taken greedily even at temp > 0 — sampled now, matching the non-spec decode distribution.
+- **TTL sweep + admin pool unload** (#1815, #1818): the pool TTL sweep honors `default_ttl` (previously only per-model TTLs fired), and an admin endpoint can unload a specific resident model.
+- **GRPO/RFT rollout sampling** (#1821, #1822): rollouts encode prompts through the tokenizer's chat template (`use_chat_template`, default on) and support a repetition penalty (default 1.1). Raw encode + a bare temperature sampler drove instruct models into repetition loops, collapsing usable reward density to ~10-15% on live GRPO rounds (reported from fusion-trainer #148).
+- **GRPO job events durability** (#1832, #1833, #1834): the jobs polling payload exposes the `events` array and persisted events survive a service restart/reload.
+- **loopback proxy hijack** (#1804, #1809): `no_proxy` is pinned at boot so a macOS system proxy cannot intercept 127.0.0.1 traffic.
+- **single-model boot target via settings aliases** (#1808, #1810): single-model serve now resolves bare names through the alias registry/settings instead of failing.
+- **Metal wired footprint in status** (#1799, #1800): `start.sh status` reports the physical footprint (includes Metal wired buffers holding weights/KV) alongside RSS; warns when `footprint(1)` is unavailable.
+- **billing header strip** (#1796, #1798): the renamed `x-fusion-billing-header:` is stripped from system prompts alongside the old name (kept one release for in-flight sessions) in both the Anthropic adapter regex and the system-block prefix filter.
+- **inkling2 serve-path spec fixes** (#1792, #1795) and sliding-window KV sliced to the visible range + cross-attach vocab config (#1805); wrapped-ring decode bias fix (#1807).
+- **w4a8 fused matmul fallback** (#1816): corrected fallback argument order in the Phase-C kernel path.
+- **lint scope** (#1814): `fusion_mlx/patches/` excluded from black to match ruff.
+
+### Internal
+- Vendor checksum refresh for inkling2 patch changes (#1811); inkling2 G5 vendor checksums (#1811).
 
 ## [0.10.82] - 2026-11-30 — Inkling-2 DSpark serving + distributed FT drill + per-sample loss weighting
 
