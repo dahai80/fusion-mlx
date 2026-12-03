@@ -1290,8 +1290,14 @@ def inkling2_spec_step(
             # breaker has a warmup sample of true cycle acceptances.
             # Tripping here emits NOTHING, so the caller's plain-decode
             # fallback regenerates from the prompt without duplicating
-            # already-streamed tokens.
-            warmup_cycles = 16
+            # already-streamed tokens. Adaptive-width generators set the
+            # floor to 0.0 (low-accept cycles shrink to depth 1 instead
+            # of losing), so no trip can happen and holding 16 cycles
+            # is pure TTFT tax — sample a few cycles at most.
+            if getattr(generator, "adaptive_depth", False):
+                warmup_cycles = 4
+            else:
+                warmup_cycles = 16
             while len(generator.cycle_accepts) - cursor < warmup_cycles:
                 chunk = next(session, None)
                 if chunk is None:
@@ -1302,6 +1308,28 @@ def inkling2_spec_step(
                 accepted_tokens.extend(int(t) for t in chunk)
                 if len(accepted_tokens) >= 8:
                     break
+            # Mid-request time-breaker re-check: the prime-phase check runs
+            # once under warmup-time load; contention can degrade the spec
+            # cycle afterwards. Switching to plain in place is safe — the
+            # session and its KV cache continue, nothing is re-emitted.
+            if getattr(generator, "use_spec", True):
+                realized = getattr(generator, "realized_ms_per_tok", None)
+                plain_est = getattr(generator, "plain_ms_per_tok_est", None)
+                if (
+                    realized is not None
+                    and plain_est
+                    and getattr(generator, "_n_spec_tokens", 0) >= 16
+                    and realized > 1.15 * plain_est
+                ):
+                    logger.info(
+                        "inkling2_spec: mid-request time breaker tripped for "
+                        "request=%s (realized %.1fms/tok vs plain est %.1f) - "
+                        "switching to plain decode in place",
+                        request_id[:8],
+                        realized,
+                        plain_est,
+                    )
+                    generator.disable_spec()
 
         if not accepted_tokens and len(generator.cycle_accepts) == cursor:
             dspark_state.remove_session(request_id)
@@ -1315,7 +1343,14 @@ def inkling2_spec_step(
         block = generator.draft.config.block_size - 1
         accepts = generator.cycle_accepts[cursor:]
         cycles = len(accepts)
-        dspark_state.record_result(request_id, sum(accepts), cycles * block)
+        # Adaptive verify width resizes proposals per cycle; sum the real
+        # chosen depths so proposed counts stay a true denominator.
+        depths = getattr(generator, "cycle_depths", None)
+        if depths is not None and len(depths) >= cursor + cycles:
+            proposed = sum(depths[cursor : cursor + cycles])
+        else:
+            proposed = cycles * block
+        dspark_state.record_result(request_id, sum(accepts), proposed)
 
         # Prime-phase circuit breaker (#1792): the DSpark drafter's
         # acceptance tracks context repetition. On diverse single-pass
@@ -1336,20 +1371,63 @@ def inkling2_spec_step(
         stats["cycle_cursor"] = cursor + cycles
         if not emitted_any:
             warmup = 16
-            floor = 3.0
+            # Floor tracks the verify-cycle break-even against plain decode.
+            # With the verify-experts Metal kernel (M-K5) a cycle costs
+            # ~100ms against a ~47ms plain step, so break-even sits near
+            # m=1.15/7; the old 3.0 floor (measured against the 170ms
+            # per-row MoE loop) false-tripped on chat traffic whose true
+            # accept (~1.4-2.4/7) still wins under the fused kernel.
+            floor = 1.2
             mean_accept = sum(hist) / len(hist) if hist else 0.0
+            # Adaptive verify width (k14x rig) resizes the proposal to the
+            # measured acceptance curve, so a low mean m no longer means a
+            # losing spec path: at depth 1 a cycle costs ~2 rows (~30ms)
+            # against a ~47ms plain step and still emits the bonus token.
+            # On the omlx backend the economics differ: a depth-1 cycle
+            # pays the full draft-block forward (~20ms) plus a 2-row
+            # verify (~30ms) against a ~23ms plain step, so depth-1 only
+            # breaks even at m>=1.0. Trip when the warmup mean sits
+            # clearly below that (diverse chat, m~0.2-0.5).
+            if getattr(generator, "adaptive_depth", False):
+                floor = 0.8
             if len(hist) >= warmup and mean_accept < floor:
                 logger.info(
                     "inkling2_spec: circuit breaker tripped for request=%s "
-                    "(mean accept %.2f/%d over first %d cycles) - falling "
-                    "back to plain decode before any emission",
+                    "(mean accept %.2f/%d over first %d cycles) - switching "
+                    "the session to plain decode in place",
                     request_id[:8],
                     mean_accept,
                     block,
                     len(hist),
                 )
-                dspark_state.remove_session(request_id)
-                return []
+                generator.disable_spec()
+                stats["emitted_any"] = True
+                return _emit_spec_tokens(scheduler, request_id, accepted_tokens)
+            # Time-aware trip: realized spec ms/token against the plain-step
+            # estimate from the generator's own verify EMA. Load- and
+            # backend-adaptive — under contention the dispatch-heavy spec
+            # cycle inflates faster than a plain step, which static accept
+            # floors cannot see.
+            realized = getattr(generator, "realized_ms_per_tok", None)
+            plain_est = getattr(generator, "plain_ms_per_tok_est", None)
+            min_tokens = getattr(generator, "_n_spec_tokens", 0)
+            if (
+                realized is not None
+                and plain_est
+                and min_tokens >= 8
+                and realized > 1.15 * plain_est
+            ):
+                logger.info(
+                    "inkling2_spec: time-based breaker tripped for "
+                    "request=%s (realized %.1fms/tok vs plain est %.1f) - "
+                    "switching the session to plain decode in place",
+                    request_id[:8],
+                    realized,
+                    plain_est,
+                )
+                generator.disable_spec()
+                stats["emitted_any"] = True
+                return _emit_spec_tokens(scheduler, request_id, accepted_tokens)
 
         if not accepted_tokens:
             # Session exhausted during the prime phase without tripping

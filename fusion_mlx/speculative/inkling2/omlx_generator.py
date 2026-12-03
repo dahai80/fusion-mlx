@@ -19,12 +19,14 @@ generator:
 from __future__ import annotations
 
 import logging
+import os
 import time
 
 import mlx.core as mx
 
 from ...patches.inkling2.omlx_impl.dspark import mix_rmsnorm
 from ...patches.inkling2.omlx_impl.qwen35_verify_qmm import set_verify_qmm_armed
+from .context_copy import ContextCopy
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,25 @@ class Inkling2OmlxGenerator:
         self._ctx_v = None
         self._pos0 = 0
         self.cycle_accepts: list[int] = []
+        # Adaptive verify width (same policy as the vendored generator): the
+        # chain is sequential, so a shorter proposal both verifies fewer rows
+        # and drafts fewer steps. Anchors are rough scale for the omlx
+        # backend; the EMAs self-correct online.
+        self.adaptive_depth = (
+            os.environ.get("FUSION_INKLING2_ADAPTIVE_DEPTH", "1") == "1"
+        )
+        self._depth_attempts = [0, 4, 4, 4, 4, 4, 4, 4]
+        self._depth_accepts = [0, 3, 3, 3, 3, 3, 3, 3]
+        self._depth_cycles = 0
+        self._t2_ms = 35.0
+        self._t8_ms = 80.0
+        self._draft_ms = 4.0
+        self.cycle_depths: list[int] = []
+        self._copier: ContextCopy | None = None
+        # Realized spec economics: accumulated cycle wall time and emitted
+        # tokens (first two cycles discarded — lazy compile inflation).
+        self._t_spec_s = 0.0
+        self._n_spec_tokens = 0
         logger.info(
             "Inkling2OmlxGenerator ready: softcap=%s captures=%s block=%d",
             self.softcap,
@@ -170,7 +191,42 @@ class Inkling2OmlxGenerator:
             h = h + layer.mlp(layer.post_attention_layernorm(h).astype(mx.float16))
         return d.norm(h)[:, 1:].astype(mx.float16)
 
-    def _draft_tokens(self, anchor):
+    def _choose_depth(self):
+        # Same policy as the vendored generator (k14x/k14y rig): pick k
+        # maximizing E[tokens]/cost from a Laplace-smoothed acceptance
+        # curve; two-EMA verify cost model (fixed + marginal) identified
+        # from k=1 and k=7 exploration cycles.
+        self._depth_cycles += 1
+        interval = 8 if self._depth_cycles > 32 else 4
+        if self._depth_cycles % interval == 0:
+            return len(self._depth_attempts) - 1
+        margin = max((self._t8_ms - self._t2_ms) / 6.0, 2.0)
+        fixed = max(self._t2_ms - 2.0 * margin, 5.0)
+        e = 1.0
+        best_k, best_r = 1, 0.0
+        for i in range(1, len(self._depth_attempts)):
+            p = (self._depth_accepts[i] + 1) / (self._depth_attempts[i] + 2)
+            e += p
+            cost = fixed + i * (margin + self._draft_ms)
+            r = e / cost
+            if r > best_r:
+                best_r, best_k = r, i
+        return best_k
+
+    def _update_depth_stats(self, k, m, t_draft_ms, t_verify_ms):
+        for i in range(1, k + 1):
+            self._depth_attempts[i] += 1
+            if m >= i:
+                self._depth_accepts[i] += 1
+        if k > 0:
+            self._draft_ms = 0.9 * self._draft_ms + 0.1 * (t_draft_ms / k)
+        rows = k + 1
+        if rows == 2:
+            self._t2_ms = 0.9 * self._t2_ms + 0.1 * t_verify_ms
+        elif rows >= 8:
+            self._t8_ms = 0.9 * self._t8_ms + 0.1 * t_verify_ms
+
+    def _draft_tokens(self, anchor, depth=None):
         d = self.draft
         n = self._taps.shape[1]
         rope_off = self._pos0 + n
@@ -186,7 +242,7 @@ class Inkling2OmlxGenerator:
         mk.prepare_block(dh, self._taps, [self._taps.shape[1]], [0])
         prev = mx.array([anchor])
         steps = []
-        for _ in range(d.config.block_size - 1):
+        for _ in range(d.config.block_size - 1 if depth is None else int(depth)):
             step_logits = mk.apply_step_logits(logits[:, mk._step], prev)
             prev = mx.argmax(step_logits, axis=-1)
             steps.append(prev)
@@ -214,6 +270,7 @@ class Inkling2OmlxGenerator:
         while m < len(props) and picks[m] == props[m]:
             m += 1
         self.cycle_accepts.append(m)
+        self.cycle_depths.append(len(props))
         bonus = picks[m]
         trim = len(props) - m
         if trim:
@@ -234,6 +291,7 @@ class Inkling2OmlxGenerator:
     ):
         """Greedy (temperature==0) speculative decode; yields token lists."""
         use_spec = (temperature == 0.0) if spec is None else spec
+        self.use_spec = use_spec
         prompt_tokens = list(prompt_tokens)
         self._caches = self.model.make_cache()
         visit_taps, final, logits = self._target_forward(
@@ -243,24 +301,54 @@ class Inkling2OmlxGenerator:
         anchor = int(mx.argmax(logits[0, -1]).item())
         tokens = [anchor]
         yield [anchor]
+        self._copier = ContextCopy()
+        self._copier.extend(tokens, [])
         accept_hist = []
         t_draft = 0.0
         t_verify = 0.0
         while len(tokens) < max_new_tokens:
-            if not use_spec:
+            if not self.use_spec:
                 chunk = self._plain_step(tokens, temperature)
                 tokens.extend(chunk)
                 yield chunk
                 continue
             t0 = time.perf_counter()
-            props = self._draft_tokens(mx.array(anchor, dtype=mx.int32))
+            # Context-copy channel (oMLX parity): when the committed tail
+            # repeats the request's own context, the tokens that followed
+            # the earlier occurrence beat the markov drafter on noisy
+            # repetition. Verify is unchanged, so greedy output stays
+            # bit-identical either way.
+            k = self._choose_depth() if self.adaptive_depth else (
+                self.draft.config.block_size - 1
+            )
+            # The copier gates its own quality through observe(); the depth
+            # policy must not starve it — propose(limit<k MIN) would return
+            # nothing on every depth-1 cycle. Verify rows stay within the
+            # compiled window because the copier caps at MAX_COPY.
+            copied_props = self._copier.propose(
+                self.draft.config.block_size - 1,
+                wide_limit=self.draft.config.block_size - 1,
+            )
+            copied = bool(copied_props)
+            if copied:
+                props = copied_props
+            else:
+                props = self._draft_tokens(mx.array(anchor, dtype=mx.int32), depth=k)
             t1 = time.perf_counter()
             out, m, bonus = self._verify_cycle(props, anchor)
             t2 = time.perf_counter()
-            t_draft += t1 - t0
+            if not copied:
+                t_draft += t1 - t0
+                self._update_depth_stats(k, m, (t1 - t0) * 1000, (t2 - t1) * 1000)
             t_verify += t2 - t1
+            if self._depth_cycles > 2:
+                self._t_spec_s += t2 - t0
+                self._n_spec_tokens += len(out)
+            self._copier.observe(m, int(len(props)))
             accept_hist.append(m)
+            history = tokens[:]
             tokens.extend(out)
+            self._copier.extend(history, out)
             anchor = bonus
             yield out
         logger.info(
@@ -272,6 +360,23 @@ class Inkling2OmlxGenerator:
             t_draft * 1000,
             t_verify * 1000,
         )
+
+    def disable_spec(self):
+        # In-place breaker landing: keep the session and its KV cache, emit
+        # the held greedy tokens, and finish the request with plain steps.
+        self.use_spec = False
+
+    @property
+    def realized_ms_per_tok(self):
+        """Wall ms per emitted token over measured spec cycles."""
+        if self._n_spec_tokens <= 0:
+            return None
+        return self._t_spec_s * 1000.0 / self._n_spec_tokens
+
+    @property
+    def plain_ms_per_tok_est(self):
+        """Plain single-token step estimate from the verify EMA."""
+        return 0.8 * self._t2_ms
 
     def _plain_step(self, tokens, temperature):
         _, final, logits = self._target_forward(
