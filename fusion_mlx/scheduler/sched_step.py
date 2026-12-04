@@ -151,7 +151,24 @@ def _step_impl(self) -> SchedulerOutput:
                 self._step_counter,
                 self._pure_decode_count,
             )
-        return self._step_pure_decode(output)
+        import time as _time
+
+        _sc_t0 = _time.perf_counter()
+        _sc_out = self._step_pure_decode(output)
+        _sp = getattr(self, "_selfcont_prof", None)
+        if _sp is not None and _sp["n"] > 0:
+            _sp["step"] += _time.perf_counter() - _sc_t0
+            if _sp["n"] >= 64 and not _sp.get("dumped", False):
+                _sp["dumped"] = True
+                logger.info(
+                    "selfcont profile: n=%d pure_decode_step=%.2fms "
+                    "dspark_fn=%.2fms overhead=%.2fms/step",
+                    _sp["n"],
+                    _sp["step"] / _sp["n"] * 1000,
+                    _sp["spec"] / _sp["n"] * 1000,
+                    (_sp["step"] - _sp["spec"]) / _sp["n"] * 1000,
+                )
+        return _sc_out
 
     # --- Full step path ---
     logger.debug(
@@ -699,13 +716,47 @@ def _step_pure_decode(self, output: SchedulerOutput) -> SchedulerOutput:
         # the forward entirely and pull this step's tokens from the session.
         # DFlash2 is now in-target (runs propose->verify via the normal
         # forward + _try_spec_decode path, same as DFlash-v1/ngram).
+        import time as _time
+
+        _sc0 = _time.perf_counter()
+        self._selfcont_prof = getattr(self, "_selfcont_prof", None) or {
+            "n": 0,
+            "step": 0.0,
+            "spec": 0.0,
+        }
         spec_outputs = self._selfcontained_spec_step(output, request)
+        _sc1 = _time.perf_counter()
+        _sp = self._selfcont_prof
+        _sp["n"] += 1
+        _sp["spec"] += _sc1 - _sc0
         if spec_outputs:
             return output
         # Session dead: normal decode for the rest of this request. The
         # scheduler KV only holds the prompt, so regenerated tokens may
         # duplicate already-emitted session tokens - loud warning, not a
         # silent fallback.
+        if getattr(request, "_spec_prefill_deferred", False):
+            # Admission skipped the scheduler prefill for this request, so
+            # there is no scheduler KV to fall back onto - a plain-decode
+            # continuation would emit garbage. Fail the request loudly
+            # instead (session death on the dspark path is an exception,
+            # not a steady state).
+            logger.error(
+                "step(%d): selfcontained spec session dead for %s with "
+                "deferred prefill - failing the request (no scheduler KV)",
+                self._step_counter,
+                request.request_id[:8],
+            )
+            output.outputs.append(
+                RequestOutput(
+                    request_id=request.request_id,
+                    finished=True,
+                    finish_reason="error",
+                    error="dspark session failed (prefill was deferred)",
+                )
+            )
+            output.finished_request_ids.add(request.request_id)
+            return output
         logger.warning(
             "step(%d): selfcontained spec session empty for %s - "
             "falling back to normal decode (output may duplicate)",
@@ -892,6 +943,19 @@ def _close_spec_session(scheduler, request_id: str):
         dspark_state.remove_session(request_id)
     inkling2_state = getattr(scheduler, "_inkling2_dspark_state", None)
     if inkling2_state is not None:
+        # The oMLX-backend inkling2 generator is self-contained: the
+        # scheduler never runs its verify cycles, so per-session stats
+        # would log cycles=0/accepted=0 while the request actually ran
+        # ~100 cycles. Harvest the per-cycle accept/depth history the
+        # generator accumulated (reset at each stream start) before the
+        # session is removed.
+        runtime = getattr(scheduler, "_inkling2_dspark_runtime", None)
+        gen = getattr(runtime, "generator", None) if runtime is not None else None
+        accepts = getattr(gen, "cycle_accepts", None)
+        depths = getattr(gen, "cycle_depths", None)
+        if accepts and depths:
+            for accepted, proposed in zip(accepts, depths):
+                inkling2_state.record_result(request_id, accepted, proposed)
         inkling2_state.remove_session(request_id)
 
 

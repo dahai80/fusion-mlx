@@ -387,6 +387,8 @@ def _create_batch_generator(self, sampling_params: SamplingParams) -> BatchGener
         stop_tokens_seq,
     )
 
+    import time as _time
+    _bg_t0 = _time.perf_counter()
     bg = BatchGenerator(
         model=self.model,
         max_tokens=sampling_params.max_tokens,
@@ -421,6 +423,11 @@ def _create_batch_generator(self, sampling_params: SamplingParams) -> BatchGener
             top_k=sampling_params.top_k,
             min_p=sampling_params.min_p,
         )
+    logger.info(
+        "sched_token: BatchGenerator built in %.1fms (fused=%s)",
+        (_time.perf_counter() - _bg_t0) * 1000,
+        fused is not None,
+    )
     if fused is not None:
         self.model._fused_sampler = fused
         logger.debug(

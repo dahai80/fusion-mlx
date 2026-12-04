@@ -102,6 +102,8 @@ def _build_layer_fn(layer, S, R, has_messages):
 
     from mlx_lm.models.inkling2.kernels import relative_attention
 
+    from fusion_mlx.patches.inkling2 import verify_mma_qmm
+
     attn = layer.self_attn
     eps = attn.eps
     scale = attn.scaling
@@ -142,22 +144,26 @@ def _build_layer_fn(layer, S, R, has_messages):
             out = (out.astype(_f32) + residual) / math.sqrt(K + 1)
             return out.astype(dtype), window
 
-        kh, w_k = sconv(attn.k_sconv, attn.k_proj(k_s), c0)
-        vh, w_v = sconv(attn.v_sconv, attn.v_proj(v_s), c1)
+        kh, w_k = sconv(attn.k_sconv, verify_mma_qmm.qmm_linear(k_s, attn.k_proj), c0)
+        vh, w_v = sconv(attn.v_sconv, verify_mma_qmm.qmm_linear(v_s, attn.v_proj), c1)
 
         if qgsr is not None:
             fw, fs, fb, cuts, fgs, fbits = qgsr
-            qgsr_out = mx.quantized_matmul(
-                q_s, fw, fs, fb, transpose=True, group_size=fgs, bits=fbits
-            )
+            if verify_mma_qmm.eligible(R, fw.shape[1], fw.shape[0], fbits, fgs, q_s.dtype, "affine"):
+                qgsr_out = verify_mma_qmm.mma_qmm(q_s.reshape(R, fw.shape[1]), fw, fs, fb)
+                qgsr_out = qgsr_out.reshape(1, R, fw.shape[0])
+            else:
+                qgsr_out = mx.quantized_matmul(
+                    q_s, fw, fs, fb, transpose=True, group_size=fgs, bits=fbits
+                )
             q_raw, gate, sinks, rel_raw = mx.split(qgsr_out, cuts, axis=-1)
             qh = attn.q_l2_clip(q_raw.reshape(1, R, Hq, hd))
             rel = attn.rel_l2_clip(rel_raw.reshape(1, R, Hq, -1))
         else:
-            gate = attn.gate_proj(q_s)
-            sinks = attn.sink_proj(q_s)
-            qh = attn.q_l2_clip(attn.q_proj(q_s).reshape(1, R, Hq, hd))
-            rel = attn.rel_l2_clip(attn.r_proj(q_s).reshape(1, R, Hq, -1))
+            gate = verify_mma_qmm.qmm_linear(q_s, attn.gate_proj)
+            sinks = verify_mma_qmm.qmm_linear(q_s, attn.sink_proj)
+            qh = attn.q_l2_clip(verify_mma_qmm.qmm_linear(q_s, attn.q_proj).reshape(1, R, Hq, hd))
+            rel = attn.rel_l2_clip(verify_mma_qmm.qmm_linear(q_s, attn.r_proj).reshape(1, R, Hq, -1))
         position_bias = attn.rel_logits_proj(rel)
         kh4 = attn.k_l2_clip(kh.reshape(1, R, Hkv, hd))
         vh4 = vh.reshape(1, R, Hkv, hd)
@@ -190,7 +196,7 @@ def _build_layer_fn(layer, S, R, has_messages):
         )
         attn_out = out.reshape(1, R, Hq * hd).astype(_f32)
         attn_out = attn_out * mx.sigmoid(gate.astype(_f32))
-        hidden = attn.o_proj(attn_out.astype(dtype))
+        hidden = verify_mma_qmm.qmm_linear(attn_out.astype(dtype), attn.o_proj)
 
         hidden, w_c2 = sconv(layer.post_attention_convolution, hidden, c2)
 

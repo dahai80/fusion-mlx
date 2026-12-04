@@ -559,13 +559,28 @@ class BatchedEngine(BaseEngine):
     def _load_inkling2_dspark(self, mtp_path):
         from pathlib import Path
 
+        from ..patches.inkling2 import omlx_backend_active
         from ..speculative.inkling2.dspark_drafter import load_inkling2_dspark_model
-        from ..speculative.inkling2.generator import Inkling2DSparkGenerator
 
         drafter_dir = mtp_path.parent
         target_dir = (
             self._model_name if Path(self._model_name).is_dir() else str(drafter_dir)
         )
+        if omlx_backend_active():
+            # The oMLX backend has its own drafter model and a generator
+            # that rides the model's native capture and rollback paths.
+            from ..patches.inkling2.omlx_impl.dspark import (
+                load_inkling2_dspark_model as _load_omlx_dspark,
+            )
+            from ..speculative.inkling2.omlx_generator import Inkling2OmlxGenerator
+
+            draft = _load_omlx_dspark(drafter_dir)
+            draft.bind(self._model)
+            gen = Inkling2OmlxGenerator(self._model, self._tokenizer, draft)
+            gen.warmup_compile()
+            return gen
+        from ..speculative.inkling2.generator import Inkling2DSparkGenerator
+
         draft = load_inkling2_dspark_model(
             drafter_dir, config_path=drafter_dir, target_config_path=target_dir
         )
@@ -606,18 +621,30 @@ class BatchedEngine(BaseEngine):
             # weights in the oQ runtime layout; convert once to the vendored
             # mlx-lm layout and serve the cached conversion instead.
             if self._model_is_inkling2():
-                try:
-                    from ..speculative.inkling2.oq_target import resolve_oq_target
+                import os
 
-                    local = self._resolve_inkling2_local_path()
+                from ..patches.inkling2 import omlx_backend_active
+
+                local = self._resolve_inkling2_local_path()
+                if omlx_backend_active() and not os.environ.get(
+                    "FUSION_INKLING2_OQ_CONVERT", ""
+                ):
+                    # The oMLX backend reads the raw oQ layout natively; the
+                    # converted mlx-lm layout cannot be narrowed back to it.
                     if local:
-                        load_path = resolve_oq_target(local)
-                except Exception:
-                    logger.error(
-                        "Inkling-2 oQ layout conversion failed; loading original",
-                        exc_info=True,
-                    )
-                    load_path = self._model_name
+                        load_path = local
+                else:
+                    try:
+                        from ..speculative.inkling2.oq_target import resolve_oq_target
+
+                        if local:
+                            load_path = resolve_oq_target(local)
+                    except Exception:
+                        logger.error(
+                            "Inkling-2 oQ layout conversion failed; loading original",
+                            exc_info=True,
+                        )
+                        load_path = self._model_name
             logger.info(
                 "Loading model: %s (trust_remote_code=%s)",
                 load_path,

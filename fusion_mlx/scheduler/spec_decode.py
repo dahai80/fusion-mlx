@@ -1325,8 +1325,17 @@ def inkling2_spec_step(
             # breaker has a warmup sample of true cycle acceptances.
             # Tripping here emits NOTHING, so the caller's plain-decode
             # fallback regenerates from the prompt without duplicating
-            # already-streamed tokens.
-            warmup_cycles = 16
+            # already-streamed tokens. Adaptive-width generators set the
+            # floor to 0.0 (low-accept cycles shrink to depth 1 instead
+            # of losing), so no trip can happen and holding 16 cycles
+            # is pure TTFT tax — sample a few cycles at most.
+            if getattr(generator, "adaptive_depth", False):
+                # Trips switch to plain in place now (#1792 double-emit is
+                # gone), so holding cycles only taxes TTFT. Keep the
+                # minimum sample the floor check needs.
+                warmup_cycles = 1
+            else:
+                warmup_cycles = 16
             while len(generator.cycle_accepts) - cursor < warmup_cycles:
                 chunk = next(session, None)
                 if chunk is None:
@@ -1337,6 +1346,33 @@ def inkling2_spec_step(
                 accepted_tokens.extend(int(t) for t in chunk)
                 if len(accepted_tokens) >= 8:
                     break
+            # Mid-request time-breaker re-check: the prime-phase check runs
+            # once under warmup-time load; contention can degrade the spec
+            # cycle afterwards. Switching to plain in place is safe — the
+            # session and its KV cache continue, nothing is re-emitted.
+            if getattr(generator, "use_spec", True):
+                realized = getattr(generator, "realized_ms_per_tok", None)
+                plain_est = getattr(generator, "plain_ms_per_tok_est", None)
+                if (
+                    realized is not None
+                    and plain_est
+                    and getattr(generator, "_n_spec_tokens", 0) >= 16
+                    # Grace window: the context-copy channel needs runway
+                    # (acceptance ramps after ~15 cycles); the time breaker
+                    # must not judge during the ramp. The static accept
+                    # floor still guards genuinely bad sessions.
+                    and len(getattr(generator, "cycle_depths", [])) >= 16
+                    and realized > 1.15 * plain_est
+                ):
+                    logger.info(
+                        "inkling2_spec: mid-request time breaker tripped for "
+                        "request=%s (realized %.1fms/tok vs plain est %.1f) - "
+                        "switching to plain decode in place",
+                        request_id[:8],
+                        realized,
+                        plain_est,
+                    )
+                    generator.disable_spec()
 
         if not accepted_tokens and len(generator.cycle_accepts) == cursor:
             dspark_state.remove_session(request_id)
@@ -1390,22 +1426,57 @@ def inkling2_spec_step(
             # measured acceptance curve, so a low mean m no longer means a
             # losing spec path: at depth 1 a cycle costs ~2 rows (~30ms)
             # against a ~47ms plain step and still emits the bonus token.
-            # The prime breaker assumes the fixed 8-row cycle cost and
-            # would false-trip on m<=1 depth-1 cycles.
+            # Backend-dependent breaker floor: the prime breaker assumes
+            # the fixed 8-row cycle cost and would false-trip on m<=1
+            # depth-1 cycles (floor 0.0 on the vendored backend). On the
+            # omlx backend the economics differ: a depth-1 cycle pays the
+            # full draft-block forward (~20ms) plus a 2-row verify (~30ms)
+            # against a ~23ms plain step, so depth-1 only breaks even at
+            # m>=1.0 — trip when the warmup mean sits clearly below that.
+            from ..patches.inkling2 import omlx_backend_active
+
             if getattr(generator, "adaptive_depth", False):
-                floor = 0.0
+                floor = 0.8 if omlx_backend_active() else 0.0
             if len(hist) >= warmup and mean_accept < floor:
                 logger.info(
                     "inkling2_spec: circuit breaker tripped for request=%s "
-                    "(mean accept %.2f/%d over first %d cycles) - falling "
-                    "back to plain decode before any emission",
+                    "(mean accept %.2f/%d over first %d cycles) - switching "
+                    "the session to plain decode in place",
                     request_id[:8],
                     mean_accept,
                     block,
                     len(hist),
                 )
-                dspark_state.remove_session(request_id)
-                return []
+                generator.disable_spec()
+                stats["emitted_any"] = True
+                return _emit_spec_tokens(scheduler, request_id, accepted_tokens)
+            # Time-aware trip: realized spec ms/token against the plain-step
+            # estimate from the generator's own verify EMA. Load- and
+            # backend-adaptive — under contention the dispatch-heavy spec
+            # cycle inflates faster than a plain step, which static accept
+            # floors cannot see.
+            realized = getattr(generator, "realized_ms_per_tok", None)
+            plain_est = getattr(generator, "plain_ms_per_tok_est", None)
+            min_tokens = getattr(generator, "_n_spec_tokens", 0)
+            if (
+                realized is not None
+                and plain_est
+                and min_tokens >= 8
+                # Same copier-ramp grace as the mid-request re-check.
+                and len(getattr(generator, "cycle_depths", [])) >= 16
+                and realized > 1.15 * plain_est
+            ):
+                logger.info(
+                    "inkling2_spec: time-based breaker tripped for "
+                    "request=%s (realized %.1fms/tok vs plain est %.1f) - "
+                    "switching the session to plain decode in place",
+                    request_id[:8],
+                    realized,
+                    plain_est,
+                )
+                generator.disable_spec()
+                stats["emitted_any"] = True
+                return _emit_spec_tokens(scheduler, request_id, accepted_tokens)
 
         if not accepted_tokens:
             # Session exhausted during the prime phase without tripping

@@ -25,6 +25,22 @@ pytestmark = pytest.mark.skipif(
     reason="needs real mlx (vendored nn.Module subclasses fail on mock)",
 )
 
+
+def _omlx_backend():
+    """True when the default oMLX backend is registered in this process."""
+    import sys
+
+    mod = sys.modules.get("mlx_lm.models.inkling2")
+    return mod is not None and "omlx_impl" in getattr(mod, "__name__", "")
+
+
+def _skip_if_omlx_backend():
+    if _omlx_backend():
+        import pytest
+
+        pytest.skip("vendored PR-2086 backend internals; oMLX backend active")
+
+
 _SHIM_QUALNAMES = (
     "mlx_lm.layers.common",
     "mlx_lm.layers.distributed",
@@ -66,9 +82,15 @@ def test_model_type_remap_and_alias():
 
 
 def test_shims_registered():
-    from fusion_mlx.patches.inkling2 import apply_inkling2_patch
+    from fusion_mlx.patches.inkling2 import apply_inkling2_patch, omlx_backend_active
 
     apply_inkling2_patch()
+    if omlx_backend_active():
+        # The oMLX backend model needs none of the PR-2086 shim modules; the
+        # shim assertions below only hold for the vendored PR-2086 backend.
+        import pytest
+
+        pytest.skip("omlx backend active: shims not registered")
     from mlx_lm.kernels.common import row_threads, scalar
     from mlx_lm.layers.common import splice
     from mlx_lm.layers.distributed import PipelineMixin, gather_last_axis
@@ -109,6 +131,7 @@ def test_dispatch_applies_patch_for_inkling2_loop(tmp_path):
 
 
 def test_config_parse_matches_checkpoint_shape():
+    _skip_if_omlx_backend()
     from mlx_lm.models.inkling2.config import ModelArgs
 
     config = {
@@ -153,6 +176,7 @@ def test_config_parse_matches_checkpoint_shape():
 
 
 def test_switch_linear_forward_and_quantize():
+    _skip_if_omlx_backend()
     import mlx.core as mx
 
     from fusion_mlx.patches.inkling2 import apply_inkling2_patch
@@ -175,6 +199,7 @@ def test_switch_linear_forward_and_quantize():
 
 
 def test_make_cache_layout():
+    _skip_if_omlx_backend()
     from mlx_lm.models.cache import ArraysCache, CacheList
     from mlx_lm.models.inkling2.config import ModelArgs
 

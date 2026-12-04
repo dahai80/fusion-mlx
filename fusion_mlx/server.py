@@ -2330,6 +2330,60 @@ class Server:
         except Exception:
             logger.debug("telemetry consent check failed (non-fatal)", exc_info=True)
 
+        # Optional wired-memory floor: keep resident model weights immune
+        # to the macOS compressor during idle windows. Without this, a
+        # serve that idles long enough gets its weight pages reclaimed and
+        # the first request pays a full page-in (measured 17-37s on a
+        # pressured 96GB host). Opt-in via FUSION_MLX_WIRED_LIMIT_MB.
+        import os
+
+        wired_mb = os.environ.get("FUSION_MLX_WIRED_LIMIT_MB", "")
+        if wired_mb:
+            try:
+                mx.set_wired_limit(int(wired_mb) * 1024 * 1024)
+                logger.info("MLX wired limit set to %d MB", int(wired_mb))
+            except Exception:
+                logger.warning("failed to set wired limit %s", wired_mb, exc_info=True)
+
+        # Optional GPU heartbeat: a tiny periodic submit keeps this
+        # process's Metal resources and shader pipelines resident while
+        # another GPU process (e.g. a rival runtime) squeezes memory
+        # between our requests. Without it the first submit after an
+        # interleaved foreign request pays a 0.5-0.7s re-materialization
+        # stall (measured on a shared 96GB host). Opt-in via
+        # FUSION_MLX_GPU_HEARTBEAT_S (seconds between submits).
+        hb_s = os.environ.get("FUSION_MLX_GPU_HEARTBEAT_S", "")
+        if hb_s:
+            try:
+                import threading
+
+                interval = float(hb_s)
+
+                def _heartbeat():
+                    while True:
+                        time.sleep(interval)
+                        try:
+                            # Touch a mid-size buffer too: keeps the Metal
+                            # allocator cache warm, not just the pipelines.
+                            touch = mx.zeros((4 * 1024 * 1024,), mx.float32) + 1.0
+                            mx.eval(touch)
+                            mx.eval(mx.zeros((16,), mx.float32) + 1.0)
+                            try:
+                                logger.debug(
+                                    "heartbeat cache_mem=%d active=%d",
+                                    mx.metal.get_cache_memory(),
+                                    mx.metal.get_active_memory(),
+                                )
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+
+                threading.Thread(target=_heartbeat, daemon=True, name="gpu-heartbeat").start()
+                logger.info("GPU heartbeat enabled (every %ss)", interval)
+            except Exception:
+                logger.warning("failed to start GPU heartbeat", exc_info=True)
+
         # Set memory limit
         mem_cfg = self.config.memory
         if mem_cfg.ssd_cache_enabled:

@@ -143,6 +143,11 @@ def install_compile_decode(model) -> bool:
 
     if os.environ.get("FUSION_INKLING2_COMPILE") != "1":
         return False
+    if omlx_backend_active() or "omlx_impl" in type(model).__module__:
+        logger.info(
+            "Inkling-2 compiled decode skipped (oMLX backend has own fast paths)"
+        )
+        return False
     from .compiled_decode import patch_model
 
     n = patch_model(model)
@@ -285,6 +290,37 @@ def apply_inkling2_patch() -> bool:
         logger.debug("mlx_lm not importable — inkling2 patch skipped")
         return False
 
+    import os
+
+    backend = os.environ.get("FUSION_INKLING2_BACKEND", "omlx")
+    if backend == "omlx":
+        try:
+            # Vendored package first: its modules use absolute
+            # self-imports (mlx_lm.models.inkling2.config, ...) and need
+            # the PR-2086 shim modules (mlx_lm.layers.*, kernels.*) to
+            # exist. Register shims + vendored package so everything is
+            # importable, then swap only the top-level entry to the
+            # oMLX model below. Vendored submodules stay reachable via
+            # the sys.modules cache (kernel unit tests import them).
+            _register_shims()
+            _register_vendored_model()
+            from .omlx_impl import apply_inkling2_patch as _apply_omlx
+
+            if _apply_omlx():
+                _register_model_type_aliases()
+                _APPLIED = True
+                logger.info("Inkling-2 patch applied (oMLX backend)")
+                return True
+        except Exception:
+            logger.warning(
+                "oMLX inkling2 backend failed to register; falling back to PR 2086 vendored backend",
+                exc_info=True,
+            )
+    else:
+        logger.info(
+            "Inkling-2 backend forced to PR 2086 vendored via FUSION_INKLING2_BACKEND"
+        )
+
     _register_shims()
     _register_vendored_model()
     _register_model_type_aliases()
@@ -297,6 +333,20 @@ def apply_inkling2_patch() -> bool:
 
 def is_applied() -> bool:
     return _APPLIED
+
+
+def omlx_backend_active() -> bool:
+    """True when the registered inkling2 model is the oMLX backend."""
+    import os
+
+    if not _APPLIED:
+        return False
+    if os.environ.get("FUSION_INKLING2_BACKEND", "omlx") != "omlx":
+        return False
+    import sys
+
+    mod = sys.modules.get("mlx_lm.models.inkling2")
+    return mod is not None and "omlx_impl" in getattr(mod, "__name__", "")
 
 
 from ..registry import register as _reg
@@ -317,6 +367,7 @@ __all__ = [
     "install_attention_unify",
     "install_compile_decode",
     "is_applied",
+    "omlx_backend_active",
     "PR_HEAD_SHA",
     "PR_URL",
 ]

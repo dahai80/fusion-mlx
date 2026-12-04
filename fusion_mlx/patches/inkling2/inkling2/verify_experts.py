@@ -7,9 +7,14 @@
 
 from __future__ import annotations
 
+import os
 from functools import cache
 
 import mlx.core as mx
+
+# Kill switch: FUSION_INKLING2_VERIFY_EXPERTS=0 restores the stock
+# gather_qmm path for routed experts.
+ENABLED = os.environ.get("FUSION_INKLING2_VERIFY_EXPERTS", "1") != "0"
 
 # Lightning MTP verifies up to 16 rows.
 MAX_ROWS = 16
@@ -181,7 +186,7 @@ def _kernel(global_scale: bool, direct: bool):
         .replace("__TG_TABLE__", str(int(tg)))
     )
     return mx.fast.metal_kernel(
-        name=f"omlx_inkling2_verify_experts_{int(global_scale)}{int(direct)}{int(tg)}",
+        name=f"fusion_inkling2_verify_experts_{int(global_scale)}{int(direct)}{int(tg)}",
         input_names=["x", "w", "scales", "gscale", "rhs", "order"],
         output_names=["y"],
         header=header,
