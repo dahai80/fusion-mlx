@@ -495,6 +495,15 @@ class Inkling2OmlxGenerator:
         use_spec = (temperature == 0.0) if spec is None else spec
         self.use_spec = use_spec
         self._stream_t0 = time.perf_counter()
+        # Per-stream state reset: the generator instance persists across
+        # requests, so accept/depth history and breaker counters must not
+        # leak from previous requests into this stream's depth policy and
+        # time breaker. The plain-floor probe is intentionally kept.
+        self.cycle_accepts = []
+        self.cycle_depths = []
+        self._depth_cycles = 0
+        self._t_spec_s = 0.0
+        self._n_spec_tokens = 0
         prompt_tokens = list(prompt_tokens)
         self._caches = self.model.make_cache()
         visit_taps, final, logits = self._target_forward(

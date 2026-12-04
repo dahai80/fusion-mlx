@@ -2256,6 +2256,21 @@ class Server:
         except Exception:
             logger.debug("telemetry consent check failed (non-fatal)", exc_info=True)
 
+        # Optional wired-memory floor: keep resident model weights immune
+        # to the macOS compressor during idle windows. Without this, a
+        # serve that idles long enough gets its weight pages reclaimed and
+        # the first request pays a full page-in (measured 17-37s on a
+        # pressured 96GB host). Opt-in via FUSION_MLX_WIRED_LIMIT_MB.
+        import os
+
+        wired_mb = os.environ.get("FUSION_MLX_WIRED_LIMIT_MB", "")
+        if wired_mb:
+            try:
+                mx.set_wired_limit(int(wired_mb) * 1024 * 1024)
+                logger.info("MLX wired limit set to %d MB", int(wired_mb))
+            except Exception:
+                logger.warning("failed to set wired limit %s", wired_mb, exc_info=True)
+
         # Set memory limit
         mem_cfg = self.config.memory
         if mem_cfg.ssd_cache_enabled:

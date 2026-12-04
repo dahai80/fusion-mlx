@@ -103,11 +103,14 @@ def select_active_method(
         )
         return None
     logger.info(
-        "spec-route: prompt_tokens=%d loaded=%s recent_accept=%s current=%s -> %s",
+        "spec-route: prompt_tokens=%d loaded=%s recent_accept=%s current=%s "
+        "family=%s max_tokens=%s -> %s",
         prompt_token_count,
         sorted(available),
         f"{recent_accept_rate:.2f}" if recent_accept_rate is not None else "None",
         current_method,
+        signals.model_family,
+        signals.max_tokens,
         method,
     )
     return method
