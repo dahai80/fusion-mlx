@@ -469,7 +469,10 @@ class Experts(nn.Module):
         self.act_fn = SoftcappedSwiGLU(args)
 
     def __call__(self, x: mx.array, indices: mx.array) -> mx.array:
-        from fusion_mlx.patches.inkling2.inkling2 import verify_experts, verify_moe_gather
+        from fusion_mlx.patches.inkling2.inkling2 import (
+            verify_experts,
+            verify_moe_gather,
+        )
 
         if verify_experts.ENABLED:
             batch, length, width = x.shape
@@ -488,7 +491,9 @@ class Experts(nn.Module):
                     gate_up, x.reshape(rows, width), pairs, top_k, order
                 )
                 gate, up = mx.split(gu_out, 2, axis=-1)
-                out = verify_experts.gather(down, self.act_fn(gate, up), pairs, 1, order)
+                out = verify_experts.gather(
+                    down, self.act_fn(gate, up), pairs, 1, order
+                )
                 return out.reshape(batch, length, top_k, -1)
         if verify_moe_gather.ENABLED:
             fused = verify_moe_gather.fused_switch(self, x, indices)
