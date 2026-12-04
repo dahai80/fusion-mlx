@@ -347,6 +347,11 @@ def _serve_from_model_dir(args):
     _webhook_timeout = getattr(args, "webhook_timeout", None)
     if _webhook_timeout is not None:
         config.webhook_timeout_s = float(_webhook_timeout)
+    # Tensor-parallel size (plan v4 §六). >1 requires mlx.launch ring.
+    _tp_size = getattr(args, "tp_size", None)
+    if _tp_size is not None and int(_tp_size) > 1:
+        config.scheduler.tp_size = int(_tp_size)
+        logger.info("tp_size=%d from --tp-size flag", config.scheduler.tp_size)
     # R-7: profile gate — --profile flag > settings.json profile field > hardware auto-detect.
     # _serve_from_model_dir bypasses _stage_server_config, so replicate the
     # settings.json fallback here too — otherwise start.sh (which runs
