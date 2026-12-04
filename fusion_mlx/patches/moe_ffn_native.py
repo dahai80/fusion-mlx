@@ -9,18 +9,22 @@ group_size=64, Kimi shapes k_in=2304 / inter=1024), small routed batches are
 dispatched to the native kernels. Measured on a dedicated M2 Max device with
 real Kimi-Linear-48B-A3B-4bit weights (f64 oracle-exact, n=1..8):
 
-  rows (=tokens*topk)   stock compiled   native
-  8   (n=1)             0.392 ms         0.314 ms  (-20%)
-  16  (n=2)             0.395 ms         0.391 ms  (parity)
-  32  (n=4)             0.569 ms         0.528 ms  (-7%, 2-col variant)
-  64  (n=8)             0.899 ms         0.920 ms  (+2%)
+  rows (=tokens*topk)   stock compiled   native        verdict (3 paired rounds)
+  8   (n=1)             0.284-0.299      0.325-0.328   slower (e2e single-stream -3%, 3/3)
+  16  (n=2)             ~0.385           ~0.389        parity
+  32  (n=4)             0.567-0.569      0.531-0.536   -6% (3/3 reproducible)
+  64  (n=8)             ~0.880           ~0.889        parity
 
-So the dispatch heuristic routes rows <= 16 (decode, the latency-critical
-regime) to the native kernels and keeps the stock gather_qmm path for larger
-batches (prefill). Within the native path the primitive itself picks one of
-two gate_up variants by row count: 1 column/thread wins at small rows
-(occupancy), 2 columns/thread (ILP + half the x-staging traffic) wins for
-larger batches (n=4: -7% vs stock).
+So the dispatch heuristic routes only the reproducible-win regime
+(16 < rows <= 64, small-batch decode) to the native kernels and keeps the
+stock gather_qmm path for tiny routed batches (where the two extra kernel
+launches cost more than the fused math saves) and for large batches
+(prefill, where stock's tiled kernel amortizes). Within the native path the
+primitive itself picks one of two gate_up variants by row count: 1
+column/thread at rows<=16 (occupancy), 2 columns/thread (ILP + half the
+x-staging traffic) above. Measured falsifications recorded in the dispatch
+comments: 2-col down kernel (+10% at rows=32), 4-col uint4 gate_up (+4% at
+rows=32).
 
 Weights are repacked once per layer at the first native call (transposed
 layout so adjacent output columns read adjacent addresses). Escape hatches:
@@ -49,7 +53,8 @@ _ENV_FLAG = "FUSION_MOE_FFN_NATIVE"
 
 # Rows = tokens * topk dispatched to the native kernels. Above this the stock
 # gather_qmm path measured faster (see module docstring).
-_NATIVE_MAX_ROWS = 16
+_NATIVE_MIN_ROWS = 17
+_NATIVE_MAX_ROWS = 64
 
 _K_IN = 2304
 _INTER = 1024
@@ -144,7 +149,7 @@ def apply_moe_ffn_native_patch() -> bool:
                 )
             return original_call(self, x, indices)
         rows = indices.size
-        if mode != "force_on" and rows > _NATIVE_MAX_ROWS:
+        if mode != "force_on" and (rows < _NATIVE_MIN_ROWS or rows > _NATIVE_MAX_ROWS):
             return original_call(self, x, indices)
         try:
             packed = getattr(self, "_fusion_ffn_packed", None)
@@ -153,10 +158,11 @@ def apply_moe_ffn_native_patch() -> bool:
                 mx.eval(packed["gate_w"])
                 self._fusion_ffn_packed = packed
                 logger.info(
-                    "native MoE FFN repacked %s (%d experts, rows<=%d "
+                    "native MoE FFN repacked %s (%d experts, %d<rows<=%d "
                     "dispatched natively; set %s=0 to force the original path)",
                     type(self).__name__,
                     packed["gate_w"].shape[0],
+                    _NATIVE_MIN_ROWS,
                     _NATIVE_MAX_ROWS,
                     _ENV_FLAG,
                 )
@@ -178,8 +184,9 @@ def apply_moe_ffn_native_patch() -> bool:
     SwitchGLU._fusion_ffn_native_original = original_call
     logger.info(
         "Native MoE FFN patch applied to SwitchGLU (fused gate/up + silu + "
-        "down Metal kernels, rows<=%d; auto-enabled by capability detection; "
-        "set %s=0 to force the original path)",
+        "down Metal kernels, %d<rows<=%d; auto-enabled by capability "
+        "detection; set %s=0 to force the original path)",
+        _NATIVE_MIN_ROWS,
         _NATIVE_MAX_ROWS,
         _ENV_FLAG,
     )

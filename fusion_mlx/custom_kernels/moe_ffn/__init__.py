@@ -71,17 +71,22 @@ def moe_ffn_repack(switch_mlp):
 
 def moe_ffn_affine(x, packed, inds, stream=None):
     """Full routed FFN over the repacked switch weights: silu(x@Wg^T)*(x@Wu^T)
-    then @Wd^T for each (token, expert) pair in inds [M, topk]. `packed` is
-    the dict returned by moe_ffn_repack. Returns fp32 [M, topk, hidden];
-    caller reduces with router weights."""
+    then @Wd^T for each (token, expert) pair in inds [..., topk]. `packed` is
+    the dict returned by moe_ffn_repack. x may be (tokens, k_in) or
+    (..., 1, k_in) as the model passes it; the output matches the stock
+    SwitchGLU contract: shape = inds.shape + (k_out,), dtype = x.dtype."""
     if _ext is None:
         raise ImportError(f"native MoE FFN kernels unavailable: {_IMPORT_ERROR}")
-    m = x.shape[0]
+    k_in = packed["gate_w"].shape[1] * 8
+    m = x.size // x.shape[-1]
     topk = inds.shape[-1]
     flat_inds = mx.reshape(inds.astype(mx.int32), (m * topk,))
     inter = packed["gate_w"].shape[2]
-    k_in = packed["gate_w"].shape[1] * 8
     k_out = packed["down_w"].shape[2]
+    if x.ndim != 2:
+        # The kernels index a row-contiguous (tokens, k_in) buffer; a
+        # row-contiguous (..., 1, k_in) array has exactly that layout.
+        x = mx.reshape(x, (m, x.shape[-1]))
     hidden = _ext.moe_ffn_gate_up(
         x,
         packed["gate_w"],
@@ -107,11 +112,12 @@ def moe_ffn_affine(x, packed, inds, stream=None):
         _scalar(k_out),
         stream,
     )
-    # Match the stock SwitchGLU contract: output dtype == input dtype. The
-    # kernels accumulate in fp32; returning fp32 would silently upcast the
-    # residual stream and break downstream dtype-sensitive kernels (e.g. the
-    # fused MoE router expects scores/bias in the same dtype).
-    return mx.reshape(out[0], (m, topk, k_out)).astype(x.dtype)
+    # Match the stock SwitchGLU contract: output shape = inds.shape + (k_out,)
+    # (the model reduces the topk axis with router weights) and output dtype
+    # == input dtype. The kernels accumulate in fp32; returning fp32 would
+    # silently upcast the residual stream and break downstream dtype-sensitive
+    # kernels (e.g. the fused MoE router expects scores/bias in one dtype).
+    return mx.reshape(out[0], (*inds.shape, k_out)).astype(x.dtype)
 
 
 __all__ = [

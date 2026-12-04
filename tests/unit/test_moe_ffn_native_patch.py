@@ -62,6 +62,45 @@ def _fake_mlp(quantized=True, k_in=2304, inter=1024, k_out=2304):
     return type("MLP", (), {"gate_proj": gate, "up_proj": up, "down_proj": down})
 
 
+def test_dispatch_window(monkeypatch):
+    monkeypatch.delenv(_ENV_FLAG, raising=False)
+    from fusion_mlx.custom_kernels import moe_ffn
+
+    if not moe_ffn.is_native_available():
+        pytest.skip("native ext not built")
+    assert apply_moe_ffn_native_patch() is True
+
+    calls = []
+    monkeypatch.setattr(
+        moe_ffn, "moe_ffn_affine", lambda x, p, i: calls.append("native") or "native"
+    )
+
+    from mlx_lm.models.switch_layers import QuantizedSwitchLinear
+
+    inst = SwitchGLU.__new__(SwitchGLU)
+    inst.gate_proj = QuantizedSwitchLinear(2304, 1024, 8, bias=False)
+    inst.up_proj = QuantizedSwitchLinear(2304, 1024, 8, bias=False)
+    inst.down_proj = QuantizedSwitchLinear(1024, 2304, 8, bias=False)
+    import mlx.nn as nn
+
+    inst.activation = lambda up, gate: nn.activations.silu(gate) * up
+    inst._fusion_ffn_packed = {"pre": True}
+
+    def _call(n_tokens):
+        return SwitchGLU.__call__(
+            inst, mx.zeros((n_tokens, 2304)), mx.zeros((n_tokens, 8), dtype=mx.int32)
+        )
+
+    # rows=8 and rows=72 sit outside the native window (17..64): the stock
+    # gather_qmm path must run and the native affine must not be touched.
+    assert _call(1).shape == (1, 8, 2304)
+    assert _call(9).shape == (9, 8, 2304)
+    assert calls == []
+    # rows=32 sits inside the window: the native affine is called.
+    assert _call(4) == "native"
+    assert calls == ["native"]
+
+
 def test_in_domain_checks():
     assert _in_domain(_fake_mlp()) is True
     assert _in_domain(_fake_mlp(quantized=False)) is False
@@ -101,6 +140,10 @@ def test_native_failure_reverts_class(monkeypatch):
 
     inst = _fake_mlp()()
     inst._fusion_ffn_packed = None
-    out = SwitchGLU.__call__(inst, mx.zeros((1, 2304)), mx.zeros((1, 8), dtype=mx.int32))
+    # rows=32 sits inside the native window (17..64); the fake mlp lacks
+    # quantized weights so repack raises and the class must revert.
+    out = SwitchGLU.__call__(
+        inst, mx.zeros((4, 2304)), mx.zeros((4, 8), dtype=mx.int32)
+    )
     assert out == "fallback"
     assert SwitchGLU._fusion_ffn_native_active is False
