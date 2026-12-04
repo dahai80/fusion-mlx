@@ -360,6 +360,26 @@ def maybe_apply_pre_load_patches(
     ensure_all_registered()
 
     config_path = Path(model_name) / "config.json"
+    if not config_path.exists() and "/" in model_name and not Path(model_name).is_dir():
+        # HF repo id (e.g. "mlx-community/Kimi-Linear-..."): the serve path
+        # passes the repo id, not a local directory, and every pre-load
+        # patch dispatch below would be silently skipped. Resolve the
+        # already-cached snapshot (no network) before giving up.
+        try:
+            from huggingface_hub import snapshot_download
+
+            local = snapshot_download(model_name, local_files_only=True)
+            # keep the original config_path on any garbage return (tests
+            # stub snapshot_download); only a real file counts
+            candidate = Path(local) / "config.json"
+            if candidate.is_file():
+                config_path = candidate
+        except Exception as e:
+            logger.debug(
+                "No local config.json for pre-load patch dispatch (%s): %s",
+                model_name,
+                e,
+            )
     if not config_path.exists():
         return
     try:

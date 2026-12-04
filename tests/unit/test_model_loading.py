@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for fusion_mlx.utils.model_loading.maybe_load_custom_quantization."""
 
+import json
 import sys
 import types
 from unittest.mock import MagicMock
@@ -590,3 +591,60 @@ class TestApplyMoeCompile:
         model = _FakeModel([_FakeLayer(moe)])
         out = model_loading.apply_post_load_transforms(model, None)
         assert out.model.layers[0].mlp is not moe
+
+
+class TestPreLoadPatchesResolveHfRepoId:
+    """Serving by HF repo id must still dispatch pre-load patches — the
+    serve path passes the repo id, not a local directory (#pre-load)."""
+
+    @pytest.fixture(autouse=True)
+    def _restore_kimi_class(self):
+        try:
+            from mlx_lm.models.kimi_linear import KimiSparseMoE
+        except Exception:
+            pytest.skip("mlx_lm kimi_linear unavailable")
+        original = getattr(KimiSparseMoE, "_fusion_fused_router_original", None)
+        yield
+        original = getattr(KimiSparseMoE, "_fusion_fused_router_original", None)
+        if original is not None:
+            KimiSparseMoE.__call__ = original
+            KimiSparseMoE._fusion_fused_router_active = False
+            del KimiSparseMoE._fusion_fused_router_original
+
+    def _write_kimi_config(self, tmp_path):
+        config = {
+            "model_type": "kimi_linear",
+            "num_experts": 256,
+            "num_experts_per_token": 8,
+            "moe_router_activation_func": "sigmoid",
+            "moe_renormalize": True,
+        }
+        (tmp_path / "config.json").write_text(json.dumps(config))
+
+    def test_repo_id_resolves_cached_snapshot(self, tmp_path, monkeypatch):
+        self._write_kimi_config(tmp_path)
+        import huggingface_hub
+
+        monkeypatch.setattr(
+            huggingface_hub,
+            "snapshot_download",
+            lambda repo_id, local_files_only: str(tmp_path),
+        )
+        maybe_apply_pre_load_patches("mlx-community/kimi-fake")
+        try:
+            from mlx_lm.models.kimi_linear import KimiSparseMoE
+
+            assert KimiSparseMoE._fusion_fused_router_active is True
+        except AssertionError:
+            raise
+        except Exception:
+            pytest.skip("mlx_lm kimi_linear unavailable")
+
+    def test_repo_id_without_cache_is_silent_noop(self, tmp_path, monkeypatch):
+        import huggingface_hub
+
+        def _boom(repo_id, local_files_only):
+            raise FileNotFoundError("not cached")
+
+        monkeypatch.setattr(huggingface_hub, "snapshot_download", _boom)
+        maybe_apply_pre_load_patches("mlx-community/kimi-uncached")
