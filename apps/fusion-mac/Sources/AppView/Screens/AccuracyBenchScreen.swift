@@ -46,12 +46,15 @@ struct AccuracyBenchScreen: View {
             ScreenHeader(
                 eyebrow: String(localized: "bench.accuracy.header.eyebrow",
                                 defaultValue: "Accuracy Benchmark",
+                                bundle: .l10n,
                                 comment: "Eyebrow label above the Accuracy Bench screen header"),
                 title: String(localized: "bench.accuracy.header.title",
                               defaultValue: "Measure model accuracy",
+                              bundle: .l10n,
                               comment: "Accuracy Bench screen primary header"),
                 subtitle: String(localized: "bench.accuracy.header.subtitle",
                                  defaultValue: "Queue benchmarks across models. Results accumulate until you reset them. Resume across app launches via the server-side queue.",
+                                 bundle: .l10n,
                                  comment: "Accuracy Bench screen subtitle explaining queueing behavior")
             )
 
@@ -104,18 +107,23 @@ struct BenchmarkCatalogEntry: Hashable, Identifiable {
 private let benchmarkCatalog: [BenchmarkCatalogEntry] = {
     let knowledge = String(localized: "bench.accuracy.category.knowledge",
                            defaultValue: "Knowledge",
+                           bundle: .l10n,
                            comment: "Accuracy bench catalog category: knowledge benchmarks")
     let reasoning = String(localized: "bench.accuracy.category.reasoning",
                            defaultValue: "Reasoning",
+                           bundle: .l10n,
                            comment: "Accuracy bench catalog category: reasoning benchmarks")
     let math = String(localized: "bench.accuracy.category.math",
                       defaultValue: "Math",
+                      bundle: .l10n,
                       comment: "Accuracy bench catalog category: math benchmarks")
     let code = String(localized: "bench.accuracy.category.code",
                       defaultValue: "Code",
+                      bundle: .l10n,
                       comment: "Accuracy bench catalog category: code benchmarks")
     let safety = String(localized: "bench.accuracy.category.safety",
                         defaultValue: "Safety",
+                        bundle: .l10n,
                         comment: "Accuracy bench catalog category: safety benchmarks")
     // Benchmark display names are proper nouns (dataset names) shared with
     // the HTML admin; only the language-tag suffixes are translated.
@@ -125,16 +133,19 @@ private let benchmarkCatalog: [BenchmarkCatalogEntry] = {
         .init(key: "kmmlu",
               displayName: String(localized: "bench.accuracy.dataset.kmmlu",
                                   defaultValue: "KMMLU (Korean)",
+                                  bundle: .l10n,
                                   comment: "Accuracy bench display name with language tag"),
               category: knowledge),
         .init(key: "cmmlu",
               displayName: String(localized: "bench.accuracy.dataset.cmmlu",
                                   defaultValue: "CMMLU (Chinese)",
+                                  bundle: .l10n,
                                   comment: "Accuracy bench display name with language tag"),
               category: knowledge),
         .init(key: "jmmlu",
               displayName: String(localized: "bench.accuracy.dataset.jmmlu",
                                   defaultValue: "JMMLU (Japanese)",
+                                  bundle: .l10n,
                                   comment: "Accuracy bench display name with language tag"),
               category: knowledge),
         .init(key: "hellaswag",     displayName: "HellaSwag",     category: reasoning),
@@ -154,6 +165,7 @@ private let benchmarkCatalog: [BenchmarkCatalogEntry] = {
 private let sampleSizeOptions: [(Int, String)] = [
     (0,    String(localized: "bench.accuracy.sample_size.full",
                   defaultValue: "Full",
+                  bundle: .l10n,
                   comment: "Sample-size dropdown option: full dataset")),
     (50,   "50"),
     (100,  "100"),
@@ -185,6 +197,7 @@ private struct ConfigurationSection: View {
         SectionHeader(
             String(localized: "bench.accuracy.section.configuration",
                    defaultValue: "Configuration",
+                   bundle: .l10n,
                    comment: "Section header for the Accuracy Bench configuration block"),
             subtitle: subtitleText
         )
@@ -192,9 +205,11 @@ private struct ConfigurationSection: View {
         ListGroup {
             Row(label: String(localized: "bench.accuracy.row.model.label",
                               defaultValue: "Model",
+                              bundle: .l10n,
                               comment: "Row label for the Accuracy Bench model picker"),
                 sublabel: String(localized: "bench.accuracy.row.model.sub",
                                  defaultValue: "Loaded models are listed first",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Accuracy Bench model picker")) {
                 Popup(
                     selection: $selectedModelId,
@@ -206,9 +221,11 @@ private struct ConfigurationSection: View {
             Row(
                 label: String(localized: "bench.accuracy.row.batch_size.label",
                               defaultValue: "Batch size",
+                              bundle: .l10n,
                               comment: "Row label for the Accuracy Bench batch-size selector"),
                 sublabel: String(localized: "bench.accuracy.row.batch_size.sub",
                                  defaultValue: "Higher batches finish faster but use more memory",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Accuracy Bench batch-size selector")
             ) {
                 Segmented(selection: $batchSize, options: batchSizeOptions)
@@ -217,9 +234,11 @@ private struct ConfigurationSection: View {
             Row(
                 label: String(localized: "bench.accuracy.row.thinking.label",
                               defaultValue: "Extended thinking",
+                              bundle: .l10n,
                               comment: "Row label for the Accuracy Bench extended-thinking toggle"),
                 sublabel: String(localized: "bench.accuracy.row.thinking.sub",
                                  defaultValue: "Enable per-question reasoning traces (slower)",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Accuracy Bench extended-thinking toggle")
             ) {
                 Toggle("", isOn: $enableThinking).labelsHidden().toggleStyle(.switch)
@@ -230,6 +249,7 @@ private struct ConfigurationSection: View {
                     HStack(spacing: 6) {
                         Text(String(localized: "bench.accuracy.benchmarks.title",
                                     defaultValue: "Benchmarks",
+                                    bundle: .l10n,
                                     comment: "Inline label above the Accuracy Bench benchmark grid"))
                             .font(.fusionText(13, weight: .medium))
                             .foregroundStyle(theme.text)
@@ -257,10 +277,12 @@ private struct ConfigurationSection: View {
                                 .padding(.trailing, 2)
                             Text(String(localized: "bench.accuracy.button.adding",
                                         defaultValue: "Adding…",
+                                        bundle: .l10n,
                                         comment: "Accuracy Bench add-to-queue button label while the request is in flight"))
                         } else {
                             Label(String(localized: "bench.accuracy.button.add",
                                          defaultValue: "Add to Queue & Run",
+                                         bundle: .l10n,
                                          comment: "Accuracy Bench primary button that adds the configured run to the queue"),
                                   systemImage: "play.fill")
                                 .labelStyle(.titleAndIcon)
@@ -276,6 +298,7 @@ private struct ConfigurationSection: View {
     private var modelOptions: [PopupOption<String>] {
         var opts = [PopupOption(value: "", label: String(localized: "bench.accuracy.model.placeholder",
                                                          defaultValue: "Select a model…",
+                                                         bundle: .l10n,
                                                          comment: "Placeholder option in the Accuracy Bench model picker"))]
         let sorted = models.sorted { (a, b) -> Bool in
             if a.loaded != b.loaded { return a.loaded && !b.loaded }
@@ -285,6 +308,7 @@ private struct ConfigurationSection: View {
             let badge = m.loaded
                 ? String(localized: "bench.accuracy.model.loaded_badge",
                          defaultValue: " • loaded",
+                         bundle: .l10n,
                          comment: "Suffix appended to a loaded model's name in the Accuracy Bench picker")
                 : ""
             return PopupOption(value: m.id, label: "\(m.id)\(badge)")
@@ -295,10 +319,12 @@ private struct ConfigurationSection: View {
     private var subtitleText: String? {
         if models.isEmpty { return String(localized: "bench.accuracy.subtitle.loading_models",
                                           defaultValue: "Loading models…",
+                                          bundle: .l10n,
                                           comment: "Accuracy Bench section subtitle while models are loading") }
         let count = selectedBenchmarks.count
         return String(localized: "bench.accuracy.subtitle.selected_count",
                       defaultValue: "\(count) benchmark\(count == 1 ? "" : "s") selected",
+                      bundle: .l10n,
                       comment: "Accuracy Bench section subtitle showing how many benchmarks the user has picked; placeholder is the count with pluralization")
     }
 
@@ -306,9 +332,11 @@ private struct ConfigurationSection: View {
         let count = selectedBenchmarks.count
         if count == 0 { return String(localized: "bench.accuracy.benchmarks.subtitle.empty",
                                       defaultValue: "Tap to select. 0 = full dataset.",
+                                      bundle: .l10n,
                                       comment: "Subtitle next to the Benchmarks grid when nothing is selected") }
         return String(localized: "bench.accuracy.benchmarks.subtitle.count",
                       defaultValue: "\(count) selected",
+                      bundle: .l10n,
                       comment: "Subtitle next to the Benchmarks grid showing the selected count")
     }
 }
@@ -412,6 +440,7 @@ private struct BenchmarkCard: View {
                 HStack(spacing: 6) {
                     Text(String(localized: "bench.accuracy.card.samples_label",
                                 defaultValue: "Samples:",
+                                bundle: .l10n,
                                 comment: "Inline label next to the per-benchmark sample-size dropdown"))
                         .font(.fusionText(10.5))
                         .foregroundStyle(theme.textTertiary)
@@ -461,6 +490,7 @@ private struct QueueSection: View {
         if showSection {
             SectionHeader(String(localized: "bench.accuracy.section.queue",
                                  defaultValue: "Queue",
+                                 bundle: .l10n,
                                  comment: "Section header for the Accuracy Bench queue/in-progress block"),
                           subtitle: subtitle(running: activelyRunning, queue: queue))
 
@@ -493,15 +523,18 @@ private struct QueueSection: View {
         let queuedCount = queue.count
         let queuedPart = String(localized: "bench.accuracy.queue.subtitle.queued",
                                 defaultValue: "\(queuedCount) queued",
+                                bundle: .l10n,
                                 comment: "Accuracy Bench queue subtitle fragment showing queued count")
         if running {
             return String(localized: "bench.accuracy.queue.subtitle.with_running",
                           defaultValue: "\(queuedPart) · 1 running",
+                          bundle: .l10n,
                           comment: "Accuracy Bench queue subtitle when one bench is running; placeholder is the queued-count fragment")
         }
         if queuedCount == 0 {
             return String(localized: "bench.accuracy.queue.subtitle.empty",
                           defaultValue: "no active runs",
+                          bundle: .l10n,
                           comment: "Accuracy Bench queue subtitle when nothing is running or queued")
         }
         return queuedPart
@@ -523,6 +556,7 @@ private struct RunningRow: View {
                 Text(modelId.isEmpty
                      ? String(localized: "bench.accuracy.queue.running.placeholder",
                               defaultValue: "Running…",
+                              bundle: .l10n,
                               comment: "Accuracy Bench running-row title when the server hasn't reported the model id yet")
                      : modelId)
                     .font(.fusionMono(12))
@@ -533,6 +567,7 @@ private struct RunningRow: View {
                     color: theme.blueDot,
                     label: String(localized: "bench.accuracy.status.running",
                                   defaultValue: "Running",
+                                  bundle: .l10n,
                                   comment: "Status pill label on the Accuracy Bench running row"),
                     fillBg: true
                 ))
@@ -540,6 +575,7 @@ private struct RunningRow: View {
                 Button(action: onCancel) {
                     Label(String(localized: "common.cancel",
                                  defaultValue: "Cancel",
+                                 bundle: .l10n,
                                  comment: "Generic Cancel button label"),
                           systemImage: "stop.fill")
                         .labelStyle(.titleAndIcon)
@@ -605,6 +641,7 @@ private struct QueuedRow: View {
             .buttonStyle(.fusion(.plain, size: .small))
             .help(String(localized: "bench.accuracy.queue.remove.help",
                          defaultValue: "Remove from queue",
+                         bundle: .l10n,
                          comment: "Tooltip on the X button next to a queued Accuracy Bench entry"))
         }
     }
@@ -628,13 +665,16 @@ private struct ResultsSection: View {
             SectionHeader(
                 String(localized: "bench.accuracy.section.results",
                        defaultValue: "Results",
+                       bundle: .l10n,
                        comment: "Section header for the Accuracy Bench results list"),
                 subtitle: String(localized: "bench.accuracy.results.subtitle",
                                  defaultValue: "\(results.count) result\(results.count == 1 ? "" : "s")",
+                                 bundle: .l10n,
                                  comment: "Subtitle showing the number of accumulated Accuracy Bench results")
             ) {
                 Button(String(localized: "bench.accuracy.results.clear_all",
                               defaultValue: "Clear all",
+                              bundle: .l10n,
                               comment: "Button in the Accuracy Bench results header that resets the result list")) { onClear() }
                     .buttonStyle(.fusion(.plain, size: .small))
                     .foregroundStyle(theme.redDot)
@@ -673,6 +713,7 @@ private struct ResultCard: View {
                         if result.thinkingUsed {
                             Pill(label: String(localized: "bench.accuracy.result.thinking_pill",
                                                defaultValue: "Extended thinking",
+                                               bundle: .l10n,
                                                comment: "Pill on an Accuracy Bench result card when extended thinking was used"),
                                  color: Color(rgb24: 0x5E5CE6))
                         }
@@ -693,6 +734,7 @@ private struct ResultCard: View {
                             .font(.system(size: 9, weight: .semibold))
                         Text(String(localized: "bench.accuracy.result.categories",
                                     defaultValue: "Categories",
+                                    bundle: .l10n,
                                     comment: "Disclosure label on an Accuracy Bench result card revealing per-category breakdowns"))
                             .font(.fusionText(11, weight: .medium))
                     }
@@ -800,6 +842,7 @@ private struct TextExportSection: View {
     var body: some View {
         SectionHeader(String(localized: "bench.accuracy.section.text_export",
                              defaultValue: "Text Export",
+                             bundle: .l10n,
                              comment: "Section header for the Accuracy Bench text-export block"))
 
         ListGroup {
@@ -815,9 +858,11 @@ private struct TextExportSection: View {
                                 Text(isOpen
                                      ? String(localized: "bench.accuracy.text_export.hide",
                                               defaultValue: "Hide text dump",
+                                              bundle: .l10n,
                                               comment: "Disclosure label that hides the Accuracy Bench text export")
                                      : String(localized: "bench.accuracy.text_export.show",
                                               defaultValue: "Show text dump",
+                                              bundle: .l10n,
                                               comment: "Disclosure label that reveals the Accuracy Bench text export"))
                                     .font(.fusionText(11, weight: .medium))
                             }
@@ -832,9 +877,11 @@ private struct TextExportSection: View {
                             Label(copied
                                   ? String(localized: "bench.accuracy.text_export.copied",
                                            defaultValue: "Copied",
+                                           bundle: .l10n,
                                            comment: "Transient confirmation label after copying the Accuracy Bench text dump")
                                   : String(localized: "common.copy",
                                            defaultValue: "Copy",
+                                           bundle: .l10n,
                                            comment: "Generic Copy button label"),
                                   systemImage: copied ? "checkmark" : "document.on.document")
                                 .labelStyle(.titleAndIcon)

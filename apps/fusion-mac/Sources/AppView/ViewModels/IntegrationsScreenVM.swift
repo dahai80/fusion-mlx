@@ -60,6 +60,7 @@ final class IntegrationsScreenVM {
         var out: [(String, String)] = [
             ("", String(localized: "integrations.model.select_placeholder",
                         defaultValue: "Select model…",
+                        bundle: .l10n,
                         comment: "Placeholder option shown at the top of every per-integration model picker"))
         ]
         for id in availableModels {
@@ -203,6 +204,7 @@ final class IntegrationsScreenVM {
             guard let n = Int(trimmed), n > 0 else {
                 self.lastError = String(localized: "integrations.error.target_context_invalid",
                                         defaultValue: "Target context size must be a positive integer.",
+                                        bundle: .l10n,
                                         comment: "Integrations screen error when the target context size input is invalid")
                 return
             }

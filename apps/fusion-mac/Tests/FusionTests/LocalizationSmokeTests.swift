@@ -141,6 +141,51 @@ final class LocalizationSmokeTests: XCTestCase {
         XCTAssertGreaterThan(strings.count, 800,
                              "catalog suspiciously small (\(strings.count) keys)")
     }
+
+    /// Every key that ships an English value must also ship Simplified
+    /// Chinese — the app offers 简体中文 in its language menu, so a missing
+    /// entry would show English mid-screen.
+    func testEveryEnglishKeyHasSimplifiedChinese() throws {
+        let root = try Self.catalogRoot()
+        let strings = root["strings"] as? [String: Any] ?? [:]
+        var missing: [String] = []
+        for (key, raw) in strings {
+            let locs = (raw as? [String: Any])?["localizations"] as? [String: Any] ?? [:]
+            guard locs["en"] != nil else { continue }
+            let zh = (locs["zh-Hans"] as? [String: Any])?["stringUnit"] as? [String: Any]
+            if (zh?["value"] as? String ?? "").isEmpty { missing.append(key) }
+        }
+        XCTAssertTrue(missing.isEmpty, "zh-Hans missing for: \(missing.sorted().prefix(20))")
+    }
+
+    /// `String(localized:)` without `bundle: .l10n` ignores the in-app
+    /// language picker. Scan the sources so new call sites can't regress.
+    func testEveryLocalizedCallUsesAppLanguageBundle() throws {
+        let sources = Self.catalogURL()
+            .deletingLastPathComponent()      // Resources/
+            .deletingLastPathComponent()      // fusion-mac/
+            .appendingPathComponent("Sources", isDirectory: true)
+        guard let walker = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil) else {
+            return
+        }
+        var offenders: [String] = []
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            var search = text.startIndex..<text.endIndex
+            while let hit = text.range(of: "String(localized:", range: search) {
+                search = hit.upperBound..<text.endIndex
+                let lineStart = text[..<hit.lowerBound].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+                if text[lineStart..<hit.lowerBound].trimmingCharacters(in: .whitespaces).hasPrefix("//") { continue }
+                let tail = text[hit.upperBound...]
+                let end = tail.range(of: "comment:")?.lowerBound ?? tail.endIndex
+                if !tail[..<end].contains("bundle: .l10n") {
+                    let line = text[..<hit.lowerBound].filter { $0 == "\n" }.count + 1
+                    offenders.append("\(url.lastPathComponent):\(line)")
+                }
+            }
+        }
+        XCTAssertTrue(offenders.isEmpty, "String(localized:) without bundle: .l10n at \(offenders.prefix(20))")
+    }
 }
 
 /// Lightweight error type for the helpers above.

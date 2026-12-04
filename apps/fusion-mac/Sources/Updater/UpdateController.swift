@@ -26,14 +26,17 @@ enum UpdateChannel: String, Codable, CaseIterable, Identifiable, Sendable {
         case .stable:
             return String(localized: "update.channel.stable",
                           defaultValue: "Stable",
+                          bundle: .l10n,
                           comment: "Display name for the Stable update channel")
         case .releaseCandidate:
             return String(localized: "update.channel.release_candidate",
                           defaultValue: "Release Candidate",
+                          bundle: .l10n,
                           comment: "Display name for the Release Candidate update channel")
         case .dev:
             return String(localized: "update.channel.dev",
                           defaultValue: "Dev",
+                          bundle: .l10n,
                           comment: "Display name for the Dev update channel")
         }
     }
@@ -243,6 +246,7 @@ final class UpdateController {
         } else {
             lastError = String(localized: "update.error.swap_failed",
                                defaultValue: "Could not find the staged update. Try downloading again.",
+                               bundle: .l10n,
                                comment: "Shown when the swap script can't find the staged bundle")
             state = .idle(lastChecked: Date())
         }
@@ -359,6 +363,7 @@ final class UpdateController {
     private var noInstallableDMGMessage: String {
         String(localized: "update.error.no_dmg",
                defaultValue: "No installable DMG was attached to this release.",
+               bundle: .l10n,
                comment: "Shown when the release has no matching DMG asset")
     }
 

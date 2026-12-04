@@ -3,7 +3,7 @@
 // `defaultValue` fallback so the catalog isn't load-bearing) and `symbol`
 // driving the SF Symbol on the row.
 //
-// Section groupings (Server / Models / Benchmark / General) live inline in
+// Section groupings (Models / Server / Tools / General) live inline in
 // AppView; the visual grouping is purely a layout decision in the shell.
 
 import SwiftUI
@@ -22,62 +22,77 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable, Sendable {
         case .server:
             return String(localized: "sidebar.server",
                           defaultValue: "Server",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Server section")
         case .network:
             return String(localized: "sidebar.network",
                           defaultValue: "Network",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Network section")
         case .performance:
             return String(localized: "sidebar.performance",
                           defaultValue: "Performance",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Performance section")
         case .status:
             return String(localized: "sidebar.status",
-                          defaultValue: "Status",
+                          defaultValue: "Overview",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Status section")
         case .logs:
             return String(localized: "sidebar.logs",
                           defaultValue: "Logs",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Logs section")
         case .models:
             return String(localized: "sidebar.models",
                           defaultValue: "Models",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Models section")
         case .downloads:
             return String(localized: "sidebar.downloads",
                           defaultValue: "Downloads",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Downloads section")
         case .integrations:
             return String(localized: "sidebar.integrations",
                           defaultValue: "Integrations",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Integrations section")
         case .quantization:
             return String(localized: "sidebar.quantization",
                           defaultValue: "Quantization",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Quantization section")
         case .throughputBench:
             return String(localized: "sidebar.throughputBench",
                           defaultValue: "Throughput",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Throughput benchmark section")
         case .accuracyBench:
             return String(localized: "sidebar.accuracyBench",
                           defaultValue: "Accuracy",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Accuracy benchmark section")
         case .fineTune:
             return String(localized: "sidebar.fineTune",
                           defaultValue: "Fine-Tune",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Fine-Tune section")
         case .migration:
             return String(localized: "sidebar.migration",
                           defaultValue: "Migration",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Migration wizard section")
         case .security:
             return String(localized: "sidebar.security",
                           defaultValue: "Security",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the Security section")
         case .about:
             return String(localized: "sidebar.about",
                           defaultValue: "About FusionMLX",
+                          bundle: .l10n,
                           comment: "Sidebar row label / navigation title for the About section")
         }
     }

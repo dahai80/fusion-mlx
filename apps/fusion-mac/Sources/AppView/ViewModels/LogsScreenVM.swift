@@ -21,6 +21,7 @@ final class LogsScreenVM {
         guard !logText.isEmpty else { return "" }
         return String(localized: "logs.subtitle.line_count",
                       defaultValue: "\(totalLines) lines",
+                      bundle: .l10n,
                       comment: "Section header subtitle on the Logs screen; placeholder is the total number of log lines")
     }
 
@@ -29,6 +30,7 @@ final class LogsScreenVM {
             let label = name == "server.log"
                 ? String(localized: "logs.file.current",
                          defaultValue: "server.log (current)",
+                         bundle: .l10n,
                          comment: "Popup label for the active server log file in the Logs screen file selector")
                 : name
             return (name, label)

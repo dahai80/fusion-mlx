@@ -21,6 +21,7 @@ struct AgentCanvasScreen: View {
                     .foregroundStyle(.secondary)
                 Text(String(localized: "canvas.title",
                             defaultValue: "Agent Canvas",
+                            bundle: .l10n,
                             comment: "Title of the Agent Canvas screen"))
                     .font(.fusionText(13, weight: .semibold))
 
@@ -32,19 +33,19 @@ struct AgentCanvasScreen: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.fusion(.plain, size: .small))
-                .help("Refresh")
+                .help(String(localized: "common.refresh", defaultValue: "Refresh", bundle: .l10n, comment: "Generic refresh tooltip"))
 
                 Button {
                     vm.saveCurrentGraph()
                 } label: {
-                    Text(String(localized: "canvas.save", defaultValue: "Save"))
+                    Text(String(localized: "canvas.save", defaultValue: "Save", bundle: .l10n))
                 }
                 .buttonStyle(.fusion(.primary, size: .small))
 
                 Button {
                     vm.loadSelectedGraph()
                 } label: {
-                    Text(String(localized: "canvas.load", defaultValue: "Load"))
+                    Text(String(localized: "canvas.load", defaultValue: "Load", bundle: .l10n))
                 }
                 .buttonStyle(.fusion(.plain, size: .small))
 

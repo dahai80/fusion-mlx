@@ -11,13 +11,13 @@ enum MigrationStep: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .source:   return "Source Selection"
-        case .analyze:  return "Architecture Analysis"
-        case .download: return "Weight Download"
-        case .convert:  return "Weight Conversion"
-        case .codegen:  return "Code Generation"
-        case .quantize: return "Quantization"
-        case .validate: return "Validation & Registration"
+        case .source:   return String(localized: "migration.step.source", defaultValue: "Source Selection", bundle: .l10n, comment: "Migration wizard step title")
+        case .analyze:  return String(localized: "migration.step.analyze", defaultValue: "Architecture Analysis", bundle: .l10n, comment: "Migration wizard step title")
+        case .download: return String(localized: "migration.step.download", defaultValue: "Weight Download", bundle: .l10n, comment: "Migration wizard step title")
+        case .convert:  return String(localized: "migration.step.convert", defaultValue: "Weight Conversion", bundle: .l10n, comment: "Migration wizard step title")
+        case .codegen:  return String(localized: "migration.step.codegen", defaultValue: "Code Generation", bundle: .l10n, comment: "Migration wizard step title")
+        case .quantize: return String(localized: "migration.step.quantize", defaultValue: "Quantization", bundle: .l10n, comment: "Migration wizard step title")
+        case .validate: return String(localized: "migration.step.validate", defaultValue: "Validation & Registration", bundle: .l10n, comment: "Migration wizard step title")
         }
     }
 }

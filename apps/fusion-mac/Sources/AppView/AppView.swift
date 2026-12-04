@@ -34,7 +34,10 @@ struct AppView: View {
         // the shell tracks System Settings instead of a fixed canvas color.
         .background(theme.windowBg)
         .environment(\.fusionTheme, theme)
-        .onChange(of: services.requestedSection) { _, requested in
+        .environment(\.locale, L10n.locale)
+        // `initial: true` so a section requested before the window existed
+        // (e.g. the Welcome wizard's "Open FusionMLX") is still honoured.
+        .onChange(of: services.requestedSection, initial: true) { _, requested in
             // A screen asked us to navigate elsewhere (e.g. "Edit on
             // Server →" from the per-model Profiles tab). Clear the
             // request after applying so the same section can be requested
@@ -165,11 +168,13 @@ private struct UpdateConfirmationSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(String(localized: "update.confirm.title",
                             defaultValue: "FusionMLX \(update.version) is available",
+                            bundle: .l10n,
                             comment: "Update confirmation sheet title; placeholder is the version"))
                     .font(.fusionText(17, weight: .semibold))
                     .foregroundStyle(theme.text)
                 Text(String(localized: "update.confirm.subtitle",
                             defaultValue: "Review the release notes before downloading and relaunching.",
+                            bundle: .l10n,
                             comment: "Subtitle for the update confirmation sheet"))
                     .font(.fusionText(12))
                     .foregroundStyle(theme.textSecondary)
@@ -184,6 +189,7 @@ private struct UpdateConfirmationSheet: View {
             .buttonStyle(.fusion(.plain, size: .small))
             .help(String(localized: "update.confirm.view_release",
                          defaultValue: "View release on GitHub",
+                         bundle: .l10n,
                          comment: "Tooltip for the release link button in the update confirmation sheet"))
         }
         .padding(.horizontal, 20)
@@ -199,6 +205,7 @@ private struct UpdateConfirmationSheet: View {
                     .foregroundStyle(theme.textTertiary)
                 Text(String(localized: "update.confirm.empty_notes",
                             defaultValue: "This release does not include detailed notes.",
+                            bundle: .l10n,
                             comment: "Empty state when a GitHub release has no release notes"))
                     .font(.fusionText(13))
                     .foregroundStyle(theme.textSecondary)
@@ -230,11 +237,13 @@ private struct UpdateConfirmationSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(String(localized: "update.confirm.size",
                             defaultValue: "Download size: \(update.sizeText ?? "Unknown")",
+                            bundle: .l10n,
                             comment: "Update confirmation download size line; placeholder is a formatted byte size or Unknown"))
                     .font(.fusionText(11))
                     .foregroundStyle(theme.textSecondary)
                 Text(String(localized: "update.confirm.restart_notice",
                             defaultValue: "FusionMLX will quit, install the update, and relaunch.",
+                            bundle: .l10n,
                             comment: "Notice explaining what happens after confirming an update"))
                     .font(.fusionText(11))
                     .foregroundStyle(theme.textTertiary)
@@ -242,6 +251,7 @@ private struct UpdateConfirmationSheet: View {
             Spacer()
             Button(String(localized: "update.confirm.later",
                           defaultValue: "Later",
+                          bundle: .l10n,
                           comment: "Dismiss button in the update confirmation sheet")) {
                 onLater()
             }
@@ -259,10 +269,12 @@ private struct UpdateConfirmationSheet: View {
         if isStaged {
             return String(localized: "update.confirm.install_ready",
                           defaultValue: "Install & Relaunch",
+                          bundle: .l10n,
                           comment: "Primary button when the update is already staged")
         }
         return String(localized: "update.confirm.install",
                       defaultValue: "Download, Install & Relaunch",
+                      bundle: .l10n,
                       comment: "Primary button to download, install, and relaunch")
     }
 }
@@ -439,8 +451,22 @@ private struct SettingsSidebar: View {
 
     var body: some View {
         List(selection: $selection) {
+            // Ordered by how often people need each screen: the overview,
+            // then models, then server knobs, then occasional tools.
             Section {
                 SidebarRow(section: .status)
+            }
+            Section {
+                SidebarRow(section: .models)
+                SidebarRow(section: .downloads)
+                SidebarRow(section: .integrations)
+            } header: {
+                Text(String(localized: "sidebar.group.models",
+                            defaultValue: "Models",
+                            bundle: .l10n,
+                            comment: "Sidebar group heading for models/downloads/integrations screens"))
+            }
+            Section {
                 SidebarRow(section: .server)
                 SidebarRow(section: .network)
                 SidebarRow(section: .performance)
@@ -448,27 +474,20 @@ private struct SettingsSidebar: View {
             } header: {
                 Text(String(localized: "sidebar.group.server",
                             defaultValue: "Server",
+                            bundle: .l10n,
                             comment: "Sidebar group heading for server-related screens"))
             }
             Section {
-                SidebarRow(section: .models)
-                SidebarRow(section: .downloads)
-                SidebarRow(section: .integrations)
                 SidebarRow(section: .quantization)
-                SidebarRow(section: .migration)  // callers: AppSection.migration; API: /admin/api/migrate/*
-            } header: {
-                Text(String(localized: "sidebar.group.models",
-                            defaultValue: "Models",
-                            comment: "Sidebar group heading for models/downloads/quant screens"))
-            }
-            Section {
+                SidebarRow(section: .fineTune)
                 SidebarRow(section: .throughputBench)
                 SidebarRow(section: .accuracyBench)
-                SidebarRow(section: .fineTune)
+                SidebarRow(section: .migration)  // callers: AppSection.migration; API: /admin/api/migrate/*
             } header: {
-                Text(String(localized: "sidebar.group.benchmark",
-                            defaultValue: "Benchmark",
-                            comment: "Sidebar group heading for accuracy + throughput bench screens"))
+                Text(String(localized: "sidebar.group.tools",
+                            defaultValue: "Tools",
+                            bundle: .l10n,
+                            comment: "Sidebar group heading for quantization, fine-tune, benchmark and migration screens"))
             }
             Section {
                 SidebarRow(section: .security)
@@ -476,7 +495,8 @@ private struct SettingsSidebar: View {
             } header: {
                 Text(String(localized: "sidebar.group.general",
                             defaultValue: "General",
-                            comment: "Sidebar group heading for the about/integrations/logs screens"))
+                            bundle: .l10n,
+                            comment: "Sidebar group heading for the security/about screens"))
             }
         }
         .listStyle(.sidebar)
@@ -555,6 +575,11 @@ private struct ContentScaffold<Content: View>: View {
             }
         }
         .navigationTitle(titleText)
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                LanguageMenu(showsBackground: false)
+            }
+        }
         .background(theme.windowBg)
     }
 }

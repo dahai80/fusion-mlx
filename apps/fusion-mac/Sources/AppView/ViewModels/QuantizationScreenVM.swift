@@ -158,6 +158,7 @@ final class QuantizationScreenVM {
             self.modelsLoaded = true
             self.lastError = String(localized: "quant.error.load_models",
                                     defaultValue: "Failed to load models: \(error)",
+                                    bundle: .l10n,
                                     comment: "Banner error message when listing OQ models fails. Placeholder is the underlying error")
         }
     }
@@ -320,11 +321,13 @@ final class QuantizationScreenVM {
                     if resp.success {
                         self.lastSuccess = String(localized: "quant.success.started",
                                                   defaultValue: "Quantization started: \(displayName) → \(levelLabel)",
+                                                  bundle: .l10n,
                                                   comment: "Success banner after a quant job starts. Placeholders: source model name, target oQ level")
                         self.scheduleSuccessClear()
                     } else {
                         self.lastError = String(localized: "quant.error.server_refused",
                                                 defaultValue: "Server refused the request",
+                                                bundle: .l10n,
                                                 comment: "Banner error when the server returned success=false for a quant start")
                     }
                 }
@@ -333,6 +336,7 @@ final class QuantizationScreenVM {
                 await MainActor.run {
                     self?.lastError = String(localized: "quant.error.start_failed",
                                              defaultValue: "Failed to start: \(error)",
+                                             bundle: .l10n,
                                              comment: "Banner error when starting a quant job throws. Placeholder is the underlying error")
                 }
             }
@@ -348,6 +352,7 @@ final class QuantizationScreenVM {
                 await MainActor.run {
                     self?.lastError = String(localized: "quant.error.cancel_failed",
                                              defaultValue: "Cancel failed: \(error)",
+                                             bundle: .l10n,
                                              comment: "Banner error when cancelling a quant task throws. Placeholder is the underlying error")
                 }
             }
@@ -363,6 +368,7 @@ final class QuantizationScreenVM {
                 await MainActor.run {
                     self?.lastError = String(localized: "quant.error.remove_failed",
                                              defaultValue: "Remove failed: \(error)",
+                                             bundle: .l10n,
                                              comment: "Banner error when removing a quant task throws. Placeholder is the underlying error")
                 }
             }
@@ -389,6 +395,7 @@ final class QuantizationScreenVM {
         guard !token.isEmpty else {
             lastUploadError = String(localized: "quant.upload.error.empty_token",
                                      defaultValue: "Token is empty",
+                                     bundle: .l10n,
                                      comment: "Validation error when the HF token field is empty before validation")
             return
         }
@@ -407,6 +414,7 @@ final class QuantizationScreenVM {
             self.uploadNamespace = ""
             self.lastUploadError = String(localized: "quant.upload.error.validate_failed",
                                           defaultValue: "Validate failed: \(error.fusionDescription)",
+                                          bundle: .l10n,
                                           comment: "Error message when HF token validation throws. Placeholder is the underlying error description")
         }
     }
@@ -422,6 +430,7 @@ final class QuantizationScreenVM {
             if resp.success == false {
                 lastUploadError = String(localized: "quant.upload.error.server_refused",
                                          defaultValue: "Server refused the request",
+                                         bundle: .l10n,
                                          comment: "Error when the server returned success=false for an upload start")
             }
             await loadUploadTasks()
@@ -431,6 +440,7 @@ final class QuantizationScreenVM {
         } catch {
             lastUploadError = String(localized: "quant.upload.error.start_failed",
                                      defaultValue: "Upload failed: \(error.fusionDescription)",
+                                     bundle: .l10n,
                                      comment: "Error when an upload start request throws. Placeholder is the underlying error description")
         }
     }
@@ -444,6 +454,7 @@ final class QuantizationScreenVM {
                 await MainActor.run {
                     self?.lastUploadError = String(localized: "quant.upload.error.cancel_failed",
                                                    defaultValue: "Cancel failed: \(error)",
+                                                   bundle: .l10n,
                                                    comment: "Error when cancelling an upload task throws. Placeholder is the underlying error")
                 }
             }
@@ -459,6 +470,7 @@ final class QuantizationScreenVM {
                 await MainActor.run {
                     self?.lastUploadError = String(localized: "quant.upload.error.remove_failed",
                                                    defaultValue: "Remove failed: \(error)",
+                                                   bundle: .l10n,
                                                    comment: "Error when removing an upload task throws. Placeholder is the underlying error")
                 }
             }

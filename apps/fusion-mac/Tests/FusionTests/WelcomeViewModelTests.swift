@@ -158,6 +158,39 @@ final class WelcomeViewModelTests: XCTestCase {
         XCTAssertEqual(vm.step, .setup)
     }
 
+    // MARK: - Download source + starter models
+
+    func testDefaultModelSourceUsesMirrorInMainlandChinaOnly() {
+        XCTAssertEqual(WelcomeViewModel.defaultModelSource(region: .chinaMainland), "hf-mirror")
+        XCTAssertEqual(WelcomeViewModel.defaultModelSource(region: .unitedStates), "huggingface")
+        XCTAssertEqual(WelcomeViewModel.defaultModelSource(region: nil), "huggingface")
+    }
+
+    func testModelSourceMapsToHFEndpoint() {
+        XCTAssertEqual(WelcomeViewModel.hfEndpoint(forModelSource: "hf-mirror"), "https://hf-mirror.com")
+        XCTAssertEqual(WelcomeViewModel.hfEndpoint(forModelSource: "huggingface"), "")
+    }
+
+    func testStarterModelsAreMLXReposThatFitMemory() {
+        for useCase in ["agent", "coding", "chat"] {
+            for ram in [8.0, 16.0, 32.0, 64.0, 128.0] {
+                let picks = WelcomeViewModel.recommendedModels(useCase: useCase, ramGB: ram)
+                XCTAssertFalse(picks.isEmpty, "\(useCase) @ \(ram) GB has no pick")
+                for pick in picks {
+                    XCTAssertTrue(pick.id.hasPrefix("mlx-community/"), pick.id)
+                    XCTAssertFalse(pick.id.lowercased().contains("gguf"), pick.id)
+                    XCTAssertLessThan(pick.sizeGB, ram * 0.75, "\(pick.id) too big for \(ram) GB")
+                }
+            }
+        }
+    }
+
+    func testSelectingUseCasePreselectsTopPick() {
+        let vm = makeVM()
+        vm.selectUseCase("coding")
+        XCTAssertEqual(vm.selectedModels, Set(vm.recommendedModels.prefix(1).map(\.id)))
+    }
+
     func testNavigationBackFromRecommend() {
         let vm = makeVM()
         vm.beginRecommendation()
