@@ -82,7 +82,12 @@ class MoEFFNGateUpPrimitive : public Primitive {
         auto& hidden = outputs[0];
         hidden.set_data(allocator::malloc(hidden.nbytes()));
 
-        std::string kname = "moe_ffn_gate_up_" + type_name(inputs[0].dtype()) +
+        // Row-count dispatch (measured on M2 Max, real Kimi weights): the
+        // 1-column kernel wins for small row counts (occupancy), the
+        // 2-column ILP kernel wins for larger batches.
+        const int rows = inputs[0].shape(0) * inputs[8].item<int>();
+        const char* variant = rows <= 16 ? "moe_ffn_gate_up_" : "moe_ffn_gate_up2_";
+        std::string kname = variant + type_name(inputs[0].dtype()) +
                             "_" + type_name(inputs[2].dtype());
         auto lib = d.get_library("fusion_mlx_moe_ffn", current_binary_dir());
         auto kernel = d.get_kernel(kname, lib);
@@ -103,9 +108,10 @@ class MoEFFNGateUpPrimitive : public Primitive {
         enc.set_input_array(inputs[9], 10);
         enc.set_input_array(inputs[10], 11);
         const int tokens = inputs[0].shape(0);
-        const int topk = inputs[8].item<int>();
         const int inter = hidden.shape(-1);
-        MTL::Size grid((inter / 256) * tokens * topk, 1, 1);
+        // 1-col variant: 256 cols/tile; 2-col variant: 512 cols/tile.
+        const int cols_per_tile = rows <= 16 ? 256 : 512;
+        MTL::Size grid((inter / cols_per_tile) * rows, 1, 1);
         MTL::Size group(256, 1, 1);
         enc.dispatch_threadgroups(grid, group);
     }
