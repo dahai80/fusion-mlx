@@ -110,7 +110,10 @@ _LAZY_ROUTES: dict[str, tuple[str, str, str | None]] = {
     "convert": (".api.convert_routes", "router", "tools"),
     "watermark": (".api.watermark_routes", "router", "tools"),
     "layered_quantize": (".api.layered_quantize_routes", "router", "llm"),
-    "distributed": (".api.distributed_routes", "router", "multitenant"),
+    # #621: PP shard endpoints ride their own "distributed" modality so
+    # standard-profile deployments can serve a pipeline shard; only lite
+    # (minimal surface) excludes them.
+    "distributed": (".api.distributed_routes", "router", "distributed"),
     "bench": (".api.bench_routes", "router", "bench"),
     "harness": (".api.harness_routes", "router", "llm"),
     "spec": (".api.spec_routes", "router", "llm"),
@@ -137,6 +140,45 @@ def _resolve_lazy_route(name: str):
         return None
     mod = importlib.import_module(spec[0], __package__)
     return getattr(mod, spec[1])
+
+
+def _mount_distributed_profile_404(app, profile_name: str) -> None:
+    # #1827: answer /distributed/* with a specific 404 when the profile gate
+    # skipped the distributed router, so clients can distinguish
+    # "disabled by profile" from "unknown route" without parsing prose.
+    from fastapi import APIRouter, Request
+    from fastapi.responses import JSONResponse
+
+    router = APIRouter(prefix="/distributed")
+
+    @router.api_route(
+        "/{rest:path}",
+        methods=["GET", "POST", "DELETE", "PUT", "PATCH"],
+    )
+    async def _dist_disabled(request: Request, rest: str) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "error": {
+                    "message": (
+                        "/distributed/* routes are disabled by the active "
+                        f"server profile '{profile_name}' (modality "
+                        "'distributed'). Restart with --profile standard or "
+                        "full, or remove 'distributed' from disabled_modules, "
+                        "to serve pipeline-parallel shard endpoints."
+                    ),
+                    "type": "api_error",
+                    "code": "route_disabled_by_profile",
+                    "profile": profile_name,
+                }
+            },
+        )
+
+    app.include_router(router)
+    logger.info(
+        "R-7: mounted profile-disabled 404 fallback for /distributed/* " "(profile=%s)",
+        profile_name,
+    )
 
 
 logger = logging.getLogger(__name__)
@@ -1592,7 +1634,7 @@ class Server:
             ("convert", None, "tools"),
             ("watermark", None, "tools"),
             ("layered_quantize", None, "llm"),
-            ("distributed", None, "multitenant"),
+            ("distributed", None, "distributed"),
             ("recommend", recommend_router, "llm"),
             ("bench", None, "bench"),
             ("harness", None, "llm"),
@@ -1637,6 +1679,16 @@ class Server:
                     continue
             app.include_router(_router)
             _mounted.append(_name)
+        # #1827: profile-disabled route groups must not be indistinguishable
+        # from unknown routes. A generic Starlette 404 gives cluster
+        # schedulers no way to tell "distributed disabled by profile" from a
+        # wrong URL. When the distributed router was skipped, mount a
+        # fallback under /distributed/* answering with a specific,
+        # actionable 404. Registered BEFORE mount_web_static so the SPA
+        # catch-all never shadows it.
+        _skipped_names = {s.split("(")[0] for s in _skipped}
+        if "distributed" in _skipped_names:
+            _mount_distributed_profile_404(app, _profile.name)
         logger.info(
             "R-7 profile '%s': mounted %d routes [%s], skipped %d [%s]",
             _profile.name,
@@ -2131,6 +2183,27 @@ class Server:
                 timeout_graceful_shutdown=15,
             )
 
+    def _log_effective_config(self):
+        """#1801: one-line "what actually ran" summary at startup.
+
+        Operators and bench harnesses need chunk size, cache modes, spec
+        mode, and memory tier visible without log spelunking; start.sh
+        status greps this line.
+        """
+        cfg = self.config
+        sched = cfg.scheduler
+        mem = getattr(cfg, "memory", None)
+        tier = getattr(mem, "tier", "unknown") if mem else "unknown"
+        parts = [
+            f"chunked_prefill_tokens={sched.chunked_prefill_tokens}",
+            f"prefix_cache={sched.enable_prefix_cache}",
+            f"spec_decode={sched.spec_decode}",
+            f"kv_turboquant={sched.kv_cache_turboquant}",
+            f"paged_ssd={bool(sched.paged_ssd_cache_dir)}",
+            f"memory_tier={tier}",
+        ]
+        logger.info("Effective config: %s", " ".join(parts))
+
     async def _lifespan(self):
         """Startup/shutdown lifecycle."""
         from ._parent_watchdog import (
@@ -2172,6 +2245,7 @@ class Server:
             await self._startup()
             write_status("running")
             clear_crash_counter()
+            self._log_effective_config()
             _install_sighup_reload()
             yield
             _startup_ok = True
@@ -3151,7 +3225,33 @@ class Server:
             )
             return served, model_path
         if canonical == model_path:
-            return served, model_path
+            # #1808: registry miss — try the settings-alias chain so a boot
+            # target spelled as a settings alias / model_dirs name still
+            # binds to the discovered registry entry. The canonical
+            # entry.model_path is what drafter discovery sees; a raw alias
+            # would fall through to spec-decode-off (AR-only).
+            alias_resolver = getattr(pool, "resolve_model_id", None)
+            settings_manager = getattr(pool, "_settings_manager", None)
+            if alias_resolver is not None and settings_manager is not None:
+                try:
+                    by_alias = alias_resolver(served, settings_manager)
+                except Exception:
+                    logger.debug(
+                        "canonical single-model alias resolve failed for %s",
+                        served,
+                        exc_info=True,
+                    )
+                    by_alias = served
+                if by_alias != served and by_alias in pool._entries:
+                    logger.info(
+                        "Single-model target %r resolved via settings alias to "
+                        "registry entry %r",
+                        served,
+                        by_alias,
+                    )
+                    canonical = by_alias
+            if canonical == model_path:
+                return served, model_path
         entry = pool._entries.get(canonical)
         if entry is None:
             return served, model_path

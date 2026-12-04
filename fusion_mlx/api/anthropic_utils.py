@@ -613,9 +613,15 @@ def convert_anthropic_to_internal_harmony(
     return _merge_consecutive_roles(processed_messages)
 
 
-# Prefix to filter out from system blocks (billing metadata that
-# contains randomly changing values, breaking prefix cache).
-_BILLING_HEADER_PREFIX = "x-anthropic-billing-header:"
+# Prefixes to filter out from system blocks (billing metadata that
+# contains randomly changing values, breaking prefix cache). fusion-code
+# #426 renamed x-anthropic-billing-header to x-fusion-billing-header; the
+# old name is kept for one release so in-flight sessions written by older
+# fusion-code builds are still stripped (#1796).
+_BILLING_HEADER_PREFIXES = (
+    "x-fusion-billing-header:",
+    "x-anthropic-billing-header:",
+)
 
 
 def _extract_system_text(system: str | list[SystemContent]) -> str:
@@ -632,7 +638,7 @@ def _extract_system_text(system: str | list[SystemContent]) -> str:
             else:
                 continue
             # Skip billing header blocks (contain random values that break prefix cache)
-            if text.startswith(_BILLING_HEADER_PREFIX):
+            if text.startswith(_BILLING_HEADER_PREFIXES):
                 continue
             text_parts.append(text)
         return "\n".join(text_parts)

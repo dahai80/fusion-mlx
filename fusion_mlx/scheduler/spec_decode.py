@@ -244,12 +244,30 @@ def _trim_trimmable(prompt_cache: list, num_tokens: int):
             c.trim(num_tokens)
 
 
+def _spec_bonus_sampler(sampling_params):
+    # #1817: build a temperature-aware sampler for the spec-verify bonus
+    # token. Greedy requests (temp<=0) return None so the bonus stays
+    # argmax — identical behavior to the pre-#1817 path.
+    temperature = float(getattr(sampling_params, "temperature", 0.0) or 0.0)
+    if temperature <= 1e-6:
+        return None
+    from ..utils.sampling import make_sampler
+
+    return make_sampler(
+        temp=temperature,
+        top_p=float(getattr(sampling_params, "top_p", 0.0) or 0.0),
+        min_p=float(getattr(sampling_params, "min_p", 0.0) or 0.0),
+        top_k=int(getattr(sampling_params, "top_k", 0) or 0),
+    )
+
+
 def _run_spec_verify(
     model,
     current_token: int,
     draft_tokens: list[int],
     prompt_cache: list,
     sampled_from_regular: int | None = None,
+    sampler=None,
 ) -> tuple[list[int], int, int]:
     """Verify draft tokens against the target model.
 
@@ -262,6 +280,13 @@ def _run_spec_verify(
     D1 is verified against sampled_from_regular (the regular step's
     sampled token), since we can't get logits at D1's position without
     re-processing current_token.
+
+    sampler: optional callable logits_row -> token id. When provided
+    (temp > 0 requests), the bonus token is SAMPLED from the target
+    distribution at the last accepted position instead of taken by
+    argmax. #1817: with the argmax bonus, a temp-0.7 request emitted
+    near-greedy chains (identical completions for identical prompts)
+    whenever spec decode was active.
 
     Returns (verified_tokens, n_accepted, cache_tokens_processed).
     """
@@ -307,7 +332,15 @@ def _run_spec_verify(
     # bug on any rejection, pure-attention or hybrid. Mirrors ngram_spec.
     resample_idx = max(0, n_accepted - 1)
     verified = draft_tokens[:n_accepted]
-    verified.append(sampled_list[resample_idx])
+    if sampler is not None:
+        # #1817: sampled bonus — preserves the request's sampling
+        # distribution on the spec path. argmax here made temp>0 output
+        # collapse to a near-greedy chain (identical completions for
+        # identical prompts).
+        bonus = int(sampler(logits[resample_idx]).item())
+    else:
+        bonus = sampled_list[resample_idx]
+    verified.append(bonus)
 
     return verified, n_accepted, K
 
@@ -470,6 +503,7 @@ def spec_decode_step(
                 draft_tokens,
                 prompt_cache,
                 sampled_from_regular=sampled_from_regular,
+                sampler=_spec_bonus_sampler(getattr(request, "sampling_params", None)),
             )
         dt = time.perf_counter() - t0
 
@@ -759,6 +793,7 @@ def dflash_spec_step(
             draft_tokens,
             prompt_cache,
             sampled_from_regular=sampled_from_regular,
+            sampler=_spec_bonus_sampler(getattr(request, "sampling_params", None)),
         )
     dt = time.perf_counter() - t0
 
@@ -1391,13 +1426,17 @@ def inkling2_spec_step(
             # measured acceptance curve, so a low mean m no longer means a
             # losing spec path: at depth 1 a cycle costs ~2 rows (~30ms)
             # against a ~47ms plain step and still emits the bonus token.
-            # On the omlx backend the economics differ: a depth-1 cycle
-            # pays the full draft-block forward (~20ms) plus a 2-row
-            # verify (~30ms) against a ~23ms plain step, so depth-1 only
-            # breaks even at m>=1.0. Trip when the warmup mean sits
-            # clearly below that (diverse chat, m~0.2-0.5).
+            # Backend-dependent breaker floor: the prime breaker assumes
+            # the fixed 8-row cycle cost and would false-trip on m<=1
+            # depth-1 cycles (floor 0.0 on the vendored backend). On the
+            # omlx backend the economics differ: a depth-1 cycle pays the
+            # full draft-block forward (~20ms) plus a 2-row verify (~30ms)
+            # against a ~23ms plain step, so depth-1 only breaks even at
+            # m>=1.0 — trip when the warmup mean sits clearly below that.
+            from ..patches.inkling2 import omlx_backend_active
+
             if getattr(generator, "adaptive_depth", False):
-                floor = 0.8
+                floor = 0.8 if omlx_backend_active() else 0.0
             if len(hist) >= warmup and mean_accept < floor:
                 logger.info(
                     "inkling2_spec: circuit breaker tripped for request=%s "
@@ -1751,6 +1790,7 @@ def dflash2_spec_step(
             draft_list,
             prompt_cache,
             sampled_from_regular=sampled_from_regular,
+            sampler=_spec_bonus_sampler(getattr(request, "sampling_params", None)),
         )
     dt = time.perf_counter() - t0
 
@@ -2239,6 +2279,7 @@ def dspine_spec_step(
                 draft_tokens,
                 prompt_cache,
                 sampled_from_regular=sampled_from_regular,
+                sampler=_spec_bonus_sampler(_sp),
             )
     dt = time.perf_counter() - t0
 

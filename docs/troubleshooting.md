@@ -78,6 +78,12 @@ source_of_truth:
 - 诊断：服务在启动/加载中；看 `loaded_models` 是否为空、`started_at` 是否刚变化
 - 解法：等待加载完成；若长期不就绪，结合 `server.log` 中的加载错误处理
 
+### doctor 显示 Native Kernels: moe_router not built
+
+- 症状：`./start.sh doctor` 输出 `moe_router: not built`（WARN）；Kimi 类 MoE 模型继续走原 router 链（这是 pip 安装的预期状态，不是故障）
+- 诊断：原生融合 MoE router 扩展（`custom_kernels/moe_router`）未编译；`FUSION_MOE_FUSED_ROUTER=0` 时显示 `built but disabled`
+- 解法：需要该加速时执行 `scripts/build_moe_router.sh`（需 cmake + Metal 工具链 + nanobind），完成后 doctor 变 OK；不需要则忽略，回滚用 `FUSION_MOE_FUSED_ROUTER=0`
+
 ## 反馈
 
 同一症状出现 3 次以上的，应把根因与解法补充到本文件并附 issue 链接：

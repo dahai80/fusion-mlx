@@ -999,6 +999,38 @@ def section_integrity() -> Section:
     return s
 
 
+def section_native_kernels() -> Section:
+    """Report native custom-kernel availability (#1823/#1828)."""
+    s = Section("Native Kernels")
+    try:
+        from ..custom_kernels import moe_router
+        from ..patches.moe_fused_router import _ENV_FLAG, _env_mode
+
+        if moe_router.is_native_available():
+            detail = "fused MoE router Metal kernel loaded"
+            mode = _env_mode()
+            if mode == "force_off":
+                detail += f"; disabled via {_ENV_FLAG}=0"
+                s.add("moe_router: built but disabled", CheckStatus.WARN, detail)
+            else:
+                s.add("moe_router: available", CheckStatus.OK, detail)
+        else:
+            err = moe_router.import_error()
+            hint = (
+                "build fusion_mlx/custom_kernels/moe_router/csrc to "
+                "auto-enable the fused MoE router"
+            )
+            if err is not None:
+                hint += f"; last import error: {err}"
+            s.add("moe_router: not built", CheckStatus.WARN, hint)
+    except Exception as e:  # noqa: BLE001 — probe must not break doctor
+        s.add(
+            f"moe_router probe failed: {type(e).__name__}: {e}",
+            CheckStatus.FAIL,
+        )
+    return s
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -1017,6 +1049,7 @@ _SECTION_BUILDERS = (
     section_shell_integration,
     section_optional_tools,
     section_integrity,
+    section_native_kernels,
 )
 
 

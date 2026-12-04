@@ -15,6 +15,8 @@ included — numpy cannot host bf16, so a np.array detour would lose it).
 from __future__ import annotations
 
 import base64
+import glob
+import json
 import logging
 import os
 import tempfile
@@ -42,18 +44,198 @@ _MAX_WEIGHTS_BYTES = int(os.environ.get("FUSION_DIST_MAX_WEIGHTS_BYTES", 0) or 0
 _MAX_INPUT_IDS = int(os.environ.get("FUSION_DIST_MAX_INPUT_IDS", 0) or 0) or 8192
 
 
+def _safetensors_keys(path: str) -> list[str]:
+    # Read a safetensors file header without loading tensors: 8-byte LE
+    # header length, then a JSON header keyed by tensor name.
+    with open(path, "rb") as fh:
+        n = int.from_bytes(fh.read(8), "little")
+        hdr = json.loads(fh.read(n))
+    return [k for k in hdr if k != "__metadata__"]
+
+
+class _FilteredMxProxy:
+    # Stands in for `mlx.core` inside mlx_lm.utils while a partial shard load
+    # runs: mx.load(file) returns only the shard-relevant keys of that file,
+    # and files with no relevant keys are not read at all. Everything else
+    # delegates to the real module. Only mlx_lm.utils sees the proxy, and
+    # only for the duration of one load_model call (init-time, single-thread).
+    def __init__(self, real, allowed_keys: set[str]):
+        self._real = real
+        self._allowed = allowed_keys
+
+    def load(self, path):
+        try:
+            keys = _safetensors_keys(path)
+        except Exception:
+            keys = None
+        if keys is not None and not any(k in self._allowed for k in keys):
+            return {}
+        full = self._real.load(path)
+        filtered = {k: v for k, v in full.items() if k in self._allowed}
+        if len(filtered) != len(full):
+            logger.debug(
+                "distributed: partial load dropped %d tensors from %s",
+                len(full) - len(filtered),
+                path,
+            )
+        return filtered
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+class _ReleasedLayer:
+    # Placeholder swapped in for off-shard layers after a partial load so the
+    # discarded module subtree can be garbage-collected before any mx.eval
+    # materializes its (lazy) zero-init parameters. Never called: the shard
+    # forward loop only touches [start, end).
+    def __call__(self, x, mask=None, cache=None):
+        raise ShardError("off-shard layer invoked — pipeline step out of range")
+
+
+def _load_model_partial(path: str, start: int, end: int):
+    # #621: build the model with only layers [start, end) resident. mlx_lm
+    # loads weights per safetensors file; we intercept mx.load so off-shard
+    # files are skipped entirely and intersecting files keep only the
+    # shard's tensors (+ all small non-layer tensors: embeddings, norm,
+    # lm_head — loaded on every shard; they are MB-scale vs GB-scale layers
+    # and keep the loader checkpoint-agnostic). The model is constructed
+    # lazy, off-shard layer modules are released BEFORE any eval, so their
+    # zero-init parameters never materialize. Peaked RAM ≈ intersecting
+    # files + the slice, not the full checkpoint.
+    import glob
+
+    import mlx_lm.utils as mlx_utils
+
+    path_obj = Path(path)
+    weight_files = sorted(glob.glob(str(path_obj / "model*.safetensors")))
+    if not weight_files:
+        raise ShardError(f"no safetensors files under {path}")
+
+    def _layer_idx(key: str):
+        # keys look like "model.layers.12.self_attn.q_proj.weight"
+        parts = key.split(".")
+        try:
+            li = parts.index("layers")
+            return int(parts[li + 1])
+        except (ValueError, IndexError):
+            return None
+
+    needed: set[str] = set()
+    in_slice = 0
+    for wf in weight_files:
+        for key in _safetensors_keys(wf):
+            idx = _layer_idx(key)
+            if idx is None:
+                needed.add(key)  # embeddings / norm / lm_head / misc buffers
+            elif start <= idx < end:
+                needed.add(key)
+                in_slice += 1
+    if in_slice == 0:
+        raise ShardError(
+            f"no tensors found for layers [{start},{end}) in {path} — "
+            "layer index mapping mismatch"
+        )
+
+    proxy = _FilteredMxProxy(mx, needed)
+    orig_mx = mlx_utils.mx
+    mlx_utils.mx = proxy
+    try:
+        model, _config = mlx_utils.load_model(path_obj, lazy=True, strict=False)
+    finally:
+        mlx_utils.mx = orig_mx
+
+    inner = getattr(model, "model", None)
+    layers = getattr(inner, "layers", None) if inner is not None else None
+    if layers is None:
+        raise ShardError("model has no .model.layers — not a layer-slicable LM")
+    for i in range(len(layers)):
+        if not (start <= i < end):
+            layers[i] = _ReleasedLayer()
+    logger.info(
+        "distributed: partial shard load %s layers=[%d,%d) — %d tensors "
+        "(%d in slice), model lazy; off-shard layers released",
+        path,
+        start,
+        end,
+        len(needed),
+        in_slice,
+    )
+    return model
+
+
 class ShardError(Exception):
     """Shard lifecycle / forward error surfaced as HTTP 4xx/5xx."""
+
+
+def _settings_model_dirs() -> list[str]:
+    # #1838: model.model_dirs from ~/.fusion-mlx/settings.json — restart-stable
+    # resolution source (an exported FUSION_MLX_MODEL_DIR dies with the
+    # process, e.g. after crash auto-recovery). Mirrors
+    # config._model_dirs_from_settings; lazy import to avoid an import cycle.
+    try:
+        from ..config import _model_dirs_from_settings
+
+        return [
+            os.path.realpath(os.path.expanduser(d))
+            for d in _model_dirs_from_settings(str(Path.home() / ".fusion-mlx"))
+        ]
+    except Exception as exc:
+        logger.debug("distributed: settings model_dirs unavailable: %s", exc)
+        return []
+
+
+def _model_lookup_dirs() -> list[str]:
+    # Bare-name lookup order: env model dir, settings model_dirs, then the
+    # default ~/.fusion-mlx/models (deduped, realpath'd).
+    home = os.path.realpath(os.path.expanduser("~"))
+    ordered: list[str] = []
+    env_dir = os.environ.get("FUSION_MLX_MODEL_DIR", "").strip()
+    if env_dir:
+        ordered.append(os.path.realpath(os.path.expanduser(env_dir)))
+    ordered.extend(_settings_model_dirs())
+    ordered.append(os.path.join(home, ".fusion-mlx", "models"))
+    seen: set[str] = set()
+    out: list[str] = []
+    for d in ordered:
+        if d not in seen:
+            seen.add(d)
+            out.append(d)
+    return out
+
+
+def _hf_cache_snapshots(root: str, hf_id: str) -> list[str]:
+    # HF-hub cache layout: <root>/models--<org>--<name>/snapshots/<hash>/.
+    org, _, name = hf_id.partition("/")
+    pattern = os.path.join(root, f"models--{org}--{name}", "snapshots", "*")
+    return [p for p in glob.glob(pattern) if os.path.isdir(p)]
+
+
+def _local_candidate(mid: str, roots: list[str]) -> str | None:
+    # Resolve one candidate id against the lookup dirs, accepting either a
+    # plain subdirectory or an HF-cache snapshot dir; result must stay under
+    # an allowed root (same confinement as the rest of the server).
+    for d in _model_lookup_dirs():
+        for candidate in (os.path.join(d, mid),) + tuple(
+            _hf_cache_snapshots(d, mid) if "/" in mid else ()
+        ):
+            if os.path.exists(candidate):
+                resolved = os.path.realpath(candidate)
+                if any(Path(resolved).is_relative_to(Path(r)) for r in roots):
+                    return resolved
+    return None
 
 
 def _allowed_model_roots() -> list[str]:
     # Mirrors fusion_mlx.model_aliases._allowed_model_dirs so distributed
     # load_shard uses the same confinement as the rest of the server.
+    # #1838: settings-configured model_dirs are allowed roots too.
     home = os.path.realpath(os.path.expanduser("~"))
     roots = [
         os.path.join(home, ".fusion-mlx", "models"),
         os.path.join(home, ".cache", "huggingface"),
     ]
+    roots.extend(_settings_model_dirs())
     env_dir = os.environ.get("FUSION_MLX_MODEL_DIR", "").strip()
     if env_dir:
         roots.append(os.path.realpath(os.path.expanduser(env_dir)))
@@ -66,29 +248,53 @@ def _allowed_model_roots() -> list[str]:
 def _resolve_model_path(model_id: str) -> str:
     """Resolve a model_id to a filesystem path confined to an allowed root.
 
-    Bare repo ids (no '/', not absolute) resolve against the model dir.
-    Absolute or relative paths are realpath'd and rejected unless they sit
-    under one of the allowed roots — blocks path traversal (``..``) and
-    arbitrary-file loads. Returns the confined path (str)."""
+    Resolution order (#1838): FUSION_MLX_MODEL_DIR, settings model_dirs
+    (restart-stable), default ~/.fusion-mlx/models — each accepting a plain
+    subdirectory or an HF-cache snapshot dir. A bare alias name is first
+    mapped through the server-wide alias registry. Absolute or relative
+    paths are realpath'd and rejected unless they sit under one of the
+    allowed roots — blocks path traversal (``..``) and arbitrary-file
+    loads. Returns the confined path (str)."""
     if not model_id or not model_id.strip():
         raise ShardError("model_id is empty")
     mid = model_id.strip()
-    # Bare repo id (e.g. "mlx-community/Llama-3.2-1B-Instruct-4bit" HAS a '/',
-    # so only truly bare names with no separator qualify as model-dir lookup).
+    roots = _allowed_model_roots()
     if not os.path.isabs(mid) and "/" not in mid:
-        env_dir = os.environ.get("FUSION_MLX_MODEL_DIR", "").strip()
-        if env_dir:
-            candidate = os.path.join(os.path.expanduser(env_dir), mid)
-            if os.path.exists(candidate):
-                resolved = os.path.realpath(candidate)
-                if any(
-                    Path(resolved).is_relative_to(Path(r))
-                    for r in _allowed_model_roots()
-                ):
-                    return resolved
+        # Bare alias name: map through the alias registry first so
+        # load_shard accepts the same ids the rest of the server does.
+        try:
+            from ..model_aliases import resolve_model
+
+            mapped = resolve_model(mid)
+            if mapped and mapped != mid and "/" in mapped:
+                local = _local_candidate(mapped, roots)
+                if local:
+                    logger.info(
+                        "distributed: resolved alias '%s' -> %s", model_id, local
+                    )
+                    return local
+                mid = mapped  # fall through with the HF id
+        except ShardError:
+            raise
+        except Exception as exc:
+            logger.debug("distributed: alias resolution skipped for %s: %s", mid, exc)
+        local = _local_candidate(mid, roots)
+        if local:
+            return local
+        # #1838: a bare id that matches no configured model dir fails loudly
+        # here instead of silently resolving against the server CWD and
+        # 502ing later on a missing checkpoint.
+        raise ShardError(
+            f"model_id '{model_id}' not found in FUSION_MLX_MODEL_DIR, "
+            "settings model_dirs, or ~/.fusion-mlx/models"
+        )
+    else:
+        # HF repo id with '/' may already be in the local HF cache.
+        local = _local_candidate(mid, roots)
+        if local:
+            return local
     # Anything else (HF repo id with '/', or a path) -> resolve + confine.
     resolved = os.path.realpath(os.path.expanduser(mid))
-    roots = _allowed_model_roots()
     if not any(Path(resolved).is_relative_to(Path(r)) for r in roots):
         raise ShardError(
             f"model_id '{model_id}' resolves outside allowed model directories"
@@ -157,19 +363,42 @@ class ShardManager:
         # because _load_model is re-entered from load_shard.
         self._lock = threading.RLock()
 
-    def _load_model(self, model_id: str) -> object:
+    def _load_model(self, model_id: str, layer_range: list[int] | None = None):
+        # layer_range given: load only the shard's layers (#621 semantics —
+        # a PP node must not pay full-model RAM for a layer slice). Returns
+        # the model; the caller keys it by (model_id, range).
         with self._lock:
-            if model_id in self._models:
-                return self._models[model_id]
-            import mlx_lm
-
+            cache_key = (model_id, tuple(layer_range)) if layer_range else model_id
+            if cache_key in self._models:
+                return self._models[cache_key]
             path = _resolve_model_path(model_id)
+            if layer_range is not None:
+                try:
+                    model = _load_model_partial(path, layer_range[0], layer_range[1])
+                    self._models[cache_key] = model
+                    return model
+                except ShardError:
+                    raise
+                except Exception as exc:
+                    # Loud one-time fallback: partial load is an optimization;
+                    # a full load keeps the endpoint usable on exotic
+                    # checkpoints (legacy quant formats, exotic weight layouts).
+                    logger.warning(
+                        "distributed: partial shard load failed for %s [%d,%d), "
+                        "falling back to FULL model load: %s",
+                        model_id,
+                        layer_range[0],
+                        layer_range[1],
+                        exc,
+                    )
             logger.info("distributed: loading model %s from %s", model_id, path)
             try:
+                import mlx_lm
+
                 model, _tokenizer = mlx_lm.load(path)
             except Exception as exc:
                 raise ShardError(f"failed to load model {model_id}: {exc}") from exc
-            self._models[model_id] = model
+            self._models[cache_key] = model
             return model
 
     def _num_layers(self, model: object) -> int:
@@ -194,7 +423,11 @@ class ShardManager:
         if start < 0 or end <= start:
             raise ShardError(f"invalid layer_range [{start}, {end})")
         with self._lock:
-            model = self._load_model(model_id)
+            # #621: partial load — only layers [start,end) resident on this
+            # node. total comes from the loaded model; a partial-load model
+            # keeps the full layer list (off-shard slots are placeholders),
+            # so num_layers still reflects the checkpoint.
+            model = self._load_model(model_id, layer_range=[start, end])
             total = self._num_layers(model)
             if end > total:
                 raise ShardError(f"layer_range end {end} > num_layers {total}")
@@ -210,9 +443,12 @@ class ShardManager:
                 )
                 return self._shards[sid]
             shard_id = f"shard-{uuid.uuid4().hex[:12]}"
+            # #621: partial-load models are cached per (model_id, range); the
+            # shard records which _models entry to use for forward calls.
             self._shards[shard_id] = {
                 "shard_id": shard_id,
                 "model_id": model_id,
+                "_model_cache_key": (model_id, (start, end)),
                 "shard_index": shard_index,
                 "layer_range": [start, end],
                 "dtype": dtype,
@@ -253,7 +489,7 @@ class ShardManager:
         Returns ``{"hidden_states": <b64>, "shape": [...], "dtype": "..."}``
         for the next shard to consume."""
         shard = self._get_shard(shard_id)
-        model = self._models[shard["model_id"]]
+        model = self._models[shard.get("_model_cache_key", shard["model_id"])]
         inner = model.model
         start, end = shard["layer_range"]
         layers = inner.layers
@@ -286,8 +522,17 @@ class ShardManager:
                 hidden.shape,
             )
 
+        # #1826: multi-token hidden states need a causal mask. Layer
+        # __call__ defaults mask=None, which mlx_lm attention treats as
+        # bidirectional on prefill — pipeline outputs diverged from the full
+        # model (e.g. "The capital of France is" → "The" instead of " Paris").
+        # create_attention_mask(h, None) returns "causal" for seq>1 and None
+        # for a single token, mirroring LlamaModel.__call__'s cacheless path.
+        from mlx_lm.models.base import create_attention_mask
+
+        mask = create_attention_mask(hidden, None)
         for i in range(start, end):
-            hidden = layers[i](hidden)
+            hidden = layers[i](hidden, mask)
 
         # Force eval so the returned buffer is materialized before the next
         # shard (cross-node) consumes it — lazy graphs don't serialize.
@@ -373,7 +618,7 @@ class ShardManager:
         scheduler loops pipeline_step+decode across nodes for multi-token
         output, so this is a single forward pass."""
         shard = self._get_shard(shard_id)
-        model = self._models[shard["model_id"]]
+        model = self._models[shard.get("_model_cache_key", shard["model_id"])]
         if not hidden_states_b64:
             raise ShardError("decode needs hidden_states from the last shard")
         hidden = deserialize_activation(hidden_states_b64)
@@ -433,7 +678,7 @@ class ShardManager:
                 "decode_step single-token input but KV empty — prefill first"
             )
 
-        model = self._models[shard["model_id"]]
+        model = self._models[shard.get("_model_cache_key", shard["model_id"])]
         inner = model.model
         start, end = shard["layer_range"]
         layers = inner.layers
@@ -665,7 +910,7 @@ class ShardManager:
         weights for now. Returns the updated param count."""
         shard = self._get_shard(shard_id)
         with self._lock:
-            model = self._models[shard["model_id"]]
+            model = self._models[shard.get("_model_cache_key", shard["model_id"])]
             if weights_b64 is None and manifest is None:
                 raise ShardError("sync_weights needs weights_b64 or manifest")
             if weights_b64 is None:

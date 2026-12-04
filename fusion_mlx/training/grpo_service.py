@@ -71,6 +71,12 @@ class GRPOJob:
             "finished_at": self.finished_at,
             "error": self.error,
             "progress": self.progress,
+            # trainer#151 contract: the trainer's _JobEventCursor reads the
+            # polled `events` array to stream grpo_step rewards into its
+            # reward_trajectory. Omitting it here made the trajectory
+            # permanently empty (the engine recorded grpo_step events but
+            # never returned them over the polling API).
+            "events": list(self.events),
         }
 
 
@@ -581,6 +587,12 @@ class GRPOService:
                     finished_at=item.get("finished_at", 0.0),
                     error=item.get("error", ""),
                     progress=item.get("progress", {}),
+                    # #1833: events were persisted (via to_dict) but never
+                    # restored, so a restart silently dropped the grpo_step
+                    # history and polling after a restart returned an empty
+                    # events array — the trainer's reward ingestion lost
+                    # everything before the restart.
+                    events=item.get("events", []),
                 )
                 job.terminal = status in (
                     JobStatus.COMPLETED,

@@ -144,6 +144,13 @@ class ModelSettings:
     nvfp4_dequant_enabled: bool = False
     fused_gdn_enabled: bool = False
 
+    # MoE decode compile: wrap each MoE block's mlp with mx.compile at load
+    # time. Measured on Kimi-Linear-48B-A3B (b1 decode): 8.46 -> 7.37 ms/token
+    # (-13%); the gain comes from fusing the ~10 router/dispatch ops per MoE
+    # layer into one compiled graph. Default OFF; env
+    # FUSION_MLX_MOE_COMPILE=1 force-enables when settings are absent.
+    moe_compile_enabled: bool = False
+
     display_name: str | None = None
     description: str | None = None
     active_profile_name: str | None = None

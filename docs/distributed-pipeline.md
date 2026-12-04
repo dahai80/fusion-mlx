@@ -59,10 +59,29 @@ Rules:
   calls reuse the in-memory model (weights already on GPU) and return the same
   `shard_id`.
 
-The forward over a shard is a plain loop: `for i in range(start, end): hidden =
-layers[i](hidden)`. No KV cache, no mask — first version is a pure
-feed-forward step (one position batch). KV-cache and attention-mask threading
-arrive with the streaming scheduler.
+The forward over a shard is a masked layer loop (#1826): the mask is built
+with `create_attention_mask(hidden, None)` — `"causal"` for multi-token
+prefill (a bidirectional prefill attention was a real correctness bug in the
+first version), `None` for a single token. `pipeline_step` remains stateless
+(no KV cache); cache-aware stepping lives in `decode_step` (#630).
+
+### Partial shard loading (#621)
+
+`load_shard` loads **only the shard's layers into memory** — a PP node does
+not pay full-model RAM for a layer slice:
+
+- Weight files are scanned via their safetensors headers. Files holding no
+  tensors for the shard's layers are never read; intersecting files keep only
+  the shard's layer tensors plus all small non-layer tensors (embeddings,
+  final norm, `lm_head` — MB-scale, keeps the loader checkpoint-agnostic).
+- The model is constructed lazy; off-shard layer modules are released
+  (replaced by placeholders that raise `ShardError` if invoked) before any
+  evaluation materializes their zero-init parameters.
+- Peak RAM ≈ intersecting weight files + the slice, not the full checkpoint.
+  Granularity is per-file (`mx.load` is eager per file).
+- If a checkpoint defeats partial loading (legacy quantization formats,
+  exotic layouts), the endpoint logs a loud warning and falls back to a full
+  model load — the call still succeeds.
 
 ## Activation tensor format
 
@@ -89,6 +108,48 @@ Supported dtypes (verified in `test_activation_roundtrip_preserves_dtype_and_val
 Malformed payloads (bad base64, empty, corrupt `.npy`) raise `ShardError`,
 which the routes map to HTTP 400 — never a 500.
 
+## Cross-node activation transport (#1827)
+
+Engines are loopback-only by design (#1492): `--host 0.0.0.0` is refused at
+startup and `settings.json server.host` is pinned to `127.0.0.1`. That is
+the correct auth posture for a server that executes whatever model it is
+handed — but it means two engines on different machines cannot call each
+other's `/distributed/*` endpoints directly, and the issue report correctly
+called out that there was **no sanctioned route** for cross-node activation
+transfer.
+
+The sanctioned transport is **bidirectional ssh tunnels**: every engine bind
+stays on loopback on its own machine, and each node pair is joined by one
+ssh connection carrying the forwards. This topology was validated on real
+hardware in the 2-Mac distributed drill (#1765) — see
+`docs/distributed-drill.md` for the full recipe (forward directions, port
+preflight, shared api-key auth, failure modes). The shape for a pipeline
+cluster:
+
+```bash
+# on the node that CALLS the next shard's engine (the orchestrator),
+# forward the remote engine's loopback port to a local port:
+ssh -N -o ServerAliveInterval=30 \
+    -L 11501:127.0.0.1:11434 \
+    operator@<shard1-mac-lan>
+# the orchestrator now addresses shard 1 as http://127.0.0.1:11501 —
+# its own engine stays loopback-only, and so does the remote one.
+```
+
+- Every `pipeline_step` / `decode_step` call goes to
+  `127.0.0.1:<forwarded-port>`; activations never leave an authenticated
+  ssh channel.
+- All nodes must share the same API key (the caller forwards its own
+  `Authorization` header through the tunnel).
+- The tunnel lives on the calling side only — the remote engine needs no
+  configuration beyond its normal loopback serve.
+- `scripts/distributed_tunnel.sh <user@worker> [--engine-port P]
+  [--local-port P] [--reverse R:L] [--dry-run]` builds the ssh forward for
+  one node pair (print the command first with `--dry-run`).
+- A gateway-level proxy (`fusion-gateway` fronting `/distributed/*` for
+  allowlisted engines) is tracked as a follow-up option; until it exists,
+  tunnels are the documented transport.
+
 ## Endpoints
 
 All endpoints live under `/distributed` and require the API key
@@ -108,11 +169,28 @@ Request:
 }
 ```
 
-- `model_id` — HF repo id, or an absolute/local path. Bare repo ids resolve
-  against `FUSION_MLX_MODEL_DIR` (default `~/.fusion-mlx/models`).
+- `model_id` — HF repo id, or an absolute/local path. Bare ids resolve
+  against (in order) `FUSION_MLX_MODEL_DIR`, `model.model_dirs` from
+  `settings.json` (restart-stable — the env var dies with the process),
+  and `~/.fusion-mlx/models`; each accepts a plain subdirectory or an
+  HF-cache snapshot dir. A bare alias name maps through the server-wide
+  alias registry first. Unknown ids fail with a loud 400 instead of
+  resolving against the server CWD (#1838).
 - `shard_index` — informational shard ordinal (for scheduler bookkeeping).
 - `layer_range` — `[start, end)` half-open layer slice.
 - `dtype` — informational hint (first version does not cast).
+
+Partial loading (#621): only the `[start, end)` layer tensors (plus small
+non-layer tensors) are read from disk and constructed; see
+[Partial shard loading](#partial-shard-loading-621) above. `load_shard`
+idempotence is keyed on `(model_id, layer_range)` — a partial-load shard and
+a full-load shard of the same model are distinct cache entries.
+
+Profile availability: `/distributed/*` routes mount under the `standard` and
+`full` profiles (modality `distributed`). Under `lite` the routes are not
+mounted; a fallback answers every `/distributed/*` path with HTTP 404
+`route_disabled_by_profile` naming the modality and the flag to re-enable
+(`--profile standard|full`) — distinguishable from a wrong URL.
 
 Response:
 ```json

@@ -295,6 +295,15 @@ def apply_inkling2_patch() -> bool:
     backend = os.environ.get("FUSION_INKLING2_BACKEND", "omlx")
     if backend == "omlx":
         try:
+            # Vendored package first: its modules use absolute
+            # self-imports (mlx_lm.models.inkling2.config, ...) and need
+            # the PR-2086 shim modules (mlx_lm.layers.*, kernels.*) to
+            # exist. Register shims + vendored package so everything is
+            # importable, then swap only the top-level entry to the
+            # oMLX model below. Vendored submodules stay reachable via
+            # the sys.modules cache (kernel unit tests import them).
+            _register_shims()
+            _register_vendored_model()
             from .omlx_impl import apply_inkling2_patch as _apply_omlx
 
             if _apply_omlx():

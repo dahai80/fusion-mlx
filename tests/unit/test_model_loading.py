@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for fusion_mlx.utils.model_loading.maybe_load_custom_quantization."""
 
+import json
 import sys
 import types
 from unittest.mock import MagicMock
 
+import mlx.nn as nn
 import pytest
 
 from fusion_mlx.utils import model_loading
@@ -526,3 +528,123 @@ class TestCheckpointHasMtpWeights:
         )
 
         assert model_loading._checkpoint_has_mtp_weights(str(tmp_path)) is True
+
+
+class _FakeSparseMoE(nn.Module):
+    def __call__(self, x):
+        return x
+
+
+class _FakeDenseMLP(nn.Module):
+    def __call__(self, x):
+        return x
+
+
+class _FakeLayer:
+    def __init__(self, mlp=None):
+        self.mlp = mlp
+
+
+class _FakeModel:
+    def __init__(self, layers):
+        self.model = types.SimpleNamespace(layers=layers)
+
+
+class TestMoeCompileRequested:
+    def test_off_by_default(self):
+        assert model_loading._moe_compile_requested(None) is False
+
+    def test_env_fallback(self, monkeypatch):
+        monkeypatch.setenv("FUSION_MLX_MOE_COMPILE", "1")
+        assert model_loading._moe_compile_requested(None) is True
+
+    def test_settings_field_wins(self, monkeypatch):
+        monkeypatch.setenv("FUSION_MLX_MOE_COMPILE", "")
+        settings = types.SimpleNamespace(moe_compile_enabled=True)
+        assert model_loading._moe_compile_requested(settings) is True
+
+    def test_settings_false_env_unset(self, monkeypatch):
+        monkeypatch.setenv("FUSION_MLX_MOE_COMPILE", "")
+        settings = types.SimpleNamespace(moe_compile_enabled=False)
+        assert model_loading._moe_compile_requested(settings) is False
+
+
+class TestApplyMoeCompile:
+    def test_wraps_only_moe_mlps(self, monkeypatch):
+        monkeypatch.setenv("FUSION_MLX_MOE_COMPILE", "1")
+        moe = _FakeSparseMoE()
+        dense = _FakeDenseMLP()
+        model = _FakeModel([_FakeLayer(dense), _FakeLayer(moe)])
+        out = model_loading._apply_moe_compile(model)
+        assert out is model
+        assert out.model.layers[0].mlp is dense
+        assert out.model.layers[1].mlp is not moe
+
+    def test_no_layers_is_noop(self, monkeypatch):
+        monkeypatch.setenv("FUSION_MLX_MOE_COMPILE", "1")
+        model = types.SimpleNamespace()
+        assert model_loading._apply_moe_compile(model) is model
+
+    def test_dispatch_via_transforms_entry(self, monkeypatch):
+        monkeypatch.setenv("FUSION_MLX_MOE_COMPILE", "1")
+        moe = _FakeSparseMoE()
+        model = _FakeModel([_FakeLayer(moe)])
+        out = model_loading.apply_post_load_transforms(model, None)
+        assert out.model.layers[0].mlp is not moe
+
+
+class TestPreLoadPatchesResolveHfRepoId:
+    """Serving by HF repo id must still dispatch pre-load patches — the
+    serve path passes the repo id, not a local directory (#pre-load)."""
+
+    @pytest.fixture(autouse=True)
+    def _restore_kimi_class(self):
+        try:
+            from mlx_lm.models.kimi_linear import KimiSparseMoE
+        except Exception:
+            pytest.skip("mlx_lm kimi_linear unavailable")
+        original = getattr(KimiSparseMoE, "_fusion_fused_router_original", None)
+        yield
+        original = getattr(KimiSparseMoE, "_fusion_fused_router_original", None)
+        if original is not None:
+            KimiSparseMoE.__call__ = original
+            KimiSparseMoE._fusion_fused_router_active = False
+            del KimiSparseMoE._fusion_fused_router_original
+
+    def _write_kimi_config(self, tmp_path):
+        config = {
+            "model_type": "kimi_linear",
+            "num_experts": 256,
+            "num_experts_per_token": 8,
+            "moe_router_activation_func": "sigmoid",
+            "moe_renormalize": True,
+        }
+        (tmp_path / "config.json").write_text(json.dumps(config))
+
+    def test_repo_id_resolves_cached_snapshot(self, tmp_path, monkeypatch):
+        self._write_kimi_config(tmp_path)
+        import huggingface_hub
+
+        monkeypatch.setattr(
+            huggingface_hub,
+            "snapshot_download",
+            lambda repo_id, local_files_only: str(tmp_path),
+        )
+        maybe_apply_pre_load_patches("mlx-community/kimi-fake")
+        try:
+            from mlx_lm.models.kimi_linear import KimiSparseMoE
+
+            assert KimiSparseMoE._fusion_fused_router_active is True
+        except AssertionError:
+            raise
+        except Exception:
+            pytest.skip("mlx_lm kimi_linear unavailable")
+
+    def test_repo_id_without_cache_is_silent_noop(self, tmp_path, monkeypatch):
+        import huggingface_hub
+
+        def _boom(repo_id, local_files_only):
+            raise FileNotFoundError("not cached")
+
+        monkeypatch.setattr(huggingface_hub, "snapshot_download", _boom)
+        maybe_apply_pre_load_patches("mlx-community/kimi-uncached")

@@ -320,6 +320,13 @@ class RouteSignals:
     # hysteresis then falls back to the scalar recent_accept_rate).
     bucket_accept_rate: float | None = None
     output_bucket: int | None = None
+    # Deterministic prompt-repetition signal: fraction of 8-gram positions
+    # in the prompt whose 8-gram appeared earlier in the same prompt (None
+    # when the prompt is too short to measure). Suffix acceptance fails on
+    # NOISY repetition (any token drift breaks the exact match) while the
+    # inkling2 markov drafter still monetizes it, so a low suffix rate is
+    # NOT evidence of diverse context when the prompt itself repeats.
+    prompt_repeat_ratio: float | None = None
 
 
 @dataclass
@@ -336,6 +343,12 @@ class SpecAutoRouter:
     keep_accept: float = 0.40
     min_output_tokens: int = 32
     abandon_cooldown: int = 8
+    # Prompt 8-gram repetition ratio at or above which the inkling2
+    # suffix-derived context-diversity gates are overridden: the prompt is
+    # measurably repetitive regardless of what suffix acceptance said
+    # (noisy repetition defeats exact-match suffix but feeds the markov
+    # drafter; serve A/B 1201: suffix 10.4% accept, dspark 1.8x e2e).
+    prompt_repetition_threshold: float = 0.3
     # Exponential backoff on consecutive abandons of the same method: a
     # chronically failing method re-arms after cooldown requests, pays
     # another draft prefill, fails again — a periodic cost loop (E1,
@@ -459,6 +472,7 @@ class SpecAutoRouter:
                 signals.model_family == "inkling2_loop"
                 and METHOD_DSPARK in avail
                 and METHOD_DSPARK not in excluded
+                and not self._prompt_repetitive(signals)
             ):
                 self._record(
                     "",
@@ -553,6 +567,7 @@ class SpecAutoRouter:
             signals.model_family == "inkling2_loop"
             and METHOD_NGRAM in excluded
             and candidates == frozenset({METHOD_DSPARK})
+            and not self._prompt_repetitive(signals)
         ):
             self._record(
                 "",
@@ -568,6 +583,12 @@ class SpecAutoRouter:
             fallback, "sorted fallback", signals, candidates, rate, rate_source
         )
         return fallback
+
+    def _prompt_repetitive(self, signals: RouteSignals) -> bool:
+        return (
+            signals.prompt_repeat_ratio is not None
+            and signals.prompt_repeat_ratio >= self.prompt_repetition_threshold
+        )
 
     def _method_usable(self, method: str, signals: RouteSignals) -> bool:
         if method == METHOD_MTP and not signals.has_mtp:

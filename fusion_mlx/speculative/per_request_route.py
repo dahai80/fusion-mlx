@@ -58,6 +58,28 @@ def loaded_methods(
     }
 
 
+def prompt_repeat_ratio(token_ids, ngram: int = 8) -> float | None:
+    """Fraction of 8-gram positions repeating an earlier 8-gram.
+
+    Deterministic prompt-only signal (no model call). None when the prompt
+    cannot yield at least two n-gram windows.
+    """
+    tokens = list(token_ids or [])
+    if len(tokens) < 2 * ngram:
+        return None
+    seen: set[tuple] = set()
+    repeats = 0
+    total = 0
+    for i in range(len(tokens) - ngram + 1):
+        gram = tuple(tokens[i : i + ngram])
+        total += 1
+        if gram in seen:
+            repeats += 1
+        else:
+            seen.add(gram)
+    return repeats / total if total else None
+
+
 def select_active_method(
     prompt_token_count: int,
     loaded: dict[str, bool],
@@ -70,6 +92,7 @@ def select_active_method(
     is_recurrent: bool = False,
     bucket_accept_rate: float | None = None,
     output_bucket: int | None = None,
+    prompt_repeat_ratio: float | None = None,
     router: SpecAutoRouter | None = None,
 ) -> str | None:
     active_router = _DEFAULT_ROUTER if router is None else router
@@ -90,6 +113,7 @@ def select_active_method(
         is_recurrent=is_recurrent,
         bucket_accept_rate=bucket_accept_rate,
         output_bucket=output_bucket,
+        prompt_repeat_ratio=prompt_repeat_ratio,
     )
     method = active_router.decide(signals)
     # Degenerate fallback (e.g. the only loaded method was abandoned and

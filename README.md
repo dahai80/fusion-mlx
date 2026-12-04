@@ -308,7 +308,7 @@ All subcommands support `--help` for full flag documentation. Shell tab completi
 | `fusion-mlx info <model>` | Show per-model profile (parsers, capability gates) |
 | `fusion-mlx bench <model>` | Run benchmark |
 | `fusion-mlx convert <model>` | Convert HuggingFace model to MLX format |
-| `fusion-mlx doctor` | Check environment health (Python, packages, HF cache, network) |
+| `fusion-mlx doctor` | Check environment health (Python, packages, HF cache, network, native kernels) |
 
 ### Model Management
 
@@ -395,6 +395,19 @@ fusion-mlx serve qwen3.5-9b-4bit --kv-cache-turboquant
 # Watchdog + model + MTP
 ./start.sh start --watchdog qwen3-8b-4bit --enable-mtp
 ```
+
+`start.sh start` picks the chunked-prefill size automatically: 512 tokens
+on display-attached Macs (32k-context prefills at larger chunks trip the
+macOS interactivity watchdog, #1801), 4096 on headless hosts. Override it
+by appending `--chunked-prefill-tokens N` (extra args pass through and win).
+
+The server logs one `Effective config:` line at startup (chunk size, cache
+modes, spec mode, memory tier); `./start.sh status` shows it so you can
+confirm what actually ran.
+
+Benchmarking note: identical non-streaming `temperature=0` requests hit the
+response cache and return instantly (wall time ~0) — add a per-request
+nonce system message or use streaming when timing repeated prompts.
 
 ### Bench
 

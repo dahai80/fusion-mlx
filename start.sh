@@ -13,6 +13,16 @@ PORT=11434
 HOST="${FUSION_HOST:-127.0.0.1}"
 HF_MIRROR_DEFAULT="https://hf-mirror.com"
 
+# #1804: pin loopback out of any proxy. macOS SystemConfiguration proxies
+# (e.g. Clash on 127.0.0.1:7897) are honored by Python's urllib.getproxies()
+# and httpx trust_env even with no proxy env vars set — loopback traffic to
+# the server then routes through the proxy (intermittent 503/hang, health
+# probes ~1.3s vs 0.01s). curl is unaffected, which made it look flaky.
+# Exported at script scope so every child (serve, watchdog, tune, doctor)
+# inherits it; clients on other stacks need the same two lines.
+export no_proxy="127.0.0.1,localhost,::1"
+export NO_PROXY="127.0.0.1,localhost,::1"
+
 # OPS-P3-4 (#0907 audit): start.sh hardcoded --log-level INFO, so the
 # settings.json server.log_level field (written by `tune` and the admin
 # panel) was dead — an operator who set log_level=DEBUG in settings got
@@ -513,6 +523,19 @@ do_start() {
         else
             model_or_dir="--model-dir ${model_dir}"
         fi
+        # #1801: profile-aware chunked-prefill size. 32k-context prefill at
+        # 4096-token chunks trips the macOS interactivity watchdog
+        # (kIOGPUCommandBufferCallbackErrorImpactingInteractivity) on
+        # display-attached Macs; headless hosts tolerate the larger chunk
+        # (fewer prefill round-trips, faster TTFT). START_EXTRA_ARGS still
+        # wins: a later --chunked-prefill-tokens overrides this default.
+        local chunk_tokens=4096
+        if ioreg -r -c IODisplayConnect 2>/dev/null | grep -q IODisplayConnect; then
+            chunk_tokens=512
+            log_info "Display attached: chunked-prefill-tokens=${chunk_tokens} (interactivity-safe default)"
+        else
+            log_info "Headless host: chunked-prefill-tokens=${chunk_tokens}"
+        fi
         # Redirect serve stdout+stderr to server.log so the detached
         # process never holds a dead tty. Without this, tqdm (writes to
         # stderr) crashes once the launching terminal closes -> image
@@ -533,7 +556,7 @@ do_start() {
             --log-level "${log_level}" \
             --enable-prefix-cache \
             --continuous-batching \
-            --chunked-prefill-tokens 4096 \
+            --chunked-prefill-tokens "${chunk_tokens}" \
             --max-cache-blocks 4096 \
             $(host_port_args) \
             ${api_key_arg} \
@@ -750,15 +773,30 @@ show_status() {
         health=$(health_curl 2>/dev/null || echo "unreachable")
         printf "  Health: %s\n" "${health}"
 
-        # Memory usage
-        local rss
+        # Memory usage. RSS alone excludes Metal wired buffers (IOAccelerator),
+        # which hold MLX weights/KV on Apple Silicon and dwarf RSS once a
+        # large model is loaded (#1799). phys_footprint includes them.
+        local rss wired
         rss=$(ps -o rss= -p "${pid}" 2>/dev/null | awk '{printf "%.1f GB", $1/1024/1024}')
-        printf "  Memory: %s\n" "${rss:-unknown}"
+        wired=$(footprint "${pid}" 2>/dev/null | grep -m1 "Footprint:" | sed -E 's/.*Footprint: ([0-9.]+ [A-Z]+).*/\1/')
+        if [[ -n "${wired}" ]]; then
+            printf "  Memory: %s (RSS) / %s (incl. Metal wired)\n" "${rss:-unknown}" "${wired}"
+        else
+            printf "  Memory: %s (RSS — excludes Metal wired buffers, not a capacity indicator for loaded models)\n" "${rss:-unknown}"
+        fi
 
         # Uptime
         local uptime
         uptime=$(ps -o etime= -p "${pid}" 2>/dev/null | xargs || echo "unknown")
         printf "  Uptime: %s\n" "${uptime}"
+
+        # Effective config (#1801): "what actually ran" without log
+        # spelunking — the server logs one summary line at startup.
+        local eff
+        eff=$(grep -m1 "Effective config:" "${LOG_DIR}/server.log" 2>/dev/null | sed 's/^.*Effective config: //')
+        if [[ -n "${eff}" ]]; then
+            printf "  Effective config: %s\n" "${eff}"
+        fi
 
         # Models loaded
         resolve_api_key
@@ -957,6 +995,19 @@ _run_with_watchdog() {
         else
             model_or_dir="--model-dir ${model_dir}"
         fi
+        # #1801: profile-aware chunked-prefill size. 32k-context prefill at
+        # 4096-token chunks trips the macOS interactivity watchdog
+        # (kIOGPUCommandBufferCallbackErrorImpactingInteractivity) on
+        # display-attached Macs; headless hosts tolerate the larger chunk
+        # (fewer prefill round-trips, faster TTFT). START_EXTRA_ARGS still
+        # wins: a later --chunked-prefill-tokens overrides this default.
+        local chunk_tokens=4096
+        if ioreg -r -c IODisplayConnect 2>/dev/null | grep -q IODisplayConnect; then
+            chunk_tokens=512
+            log_info "Display attached: chunked-prefill-tokens=${chunk_tokens} (interactivity-safe default)"
+        else
+            log_info "Headless host: chunked-prefill-tokens=${chunk_tokens}"
+        fi
         # Redirect to server.log (same tty-detach fix as do_start, #501).
         # #1176 Bug 4: rotate previous log instead of truncating.
         # #1505: timestamped copy survives double-restart overwrites.
@@ -970,7 +1021,7 @@ _run_with_watchdog() {
             --log-level "${log_level}" \
             --enable-prefix-cache \
             --continuous-batching \
-            --chunked-prefill-tokens 4096 \
+            --chunked-prefill-tokens "${chunk_tokens}" \
             --max-cache-blocks 4096 \
             $(host_port_args) \
             ${api_key_arg} \
