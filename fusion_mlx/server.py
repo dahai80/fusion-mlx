@@ -2289,7 +2289,19 @@ class Server:
                     while True:
                         time.sleep(interval)
                         try:
+                            # Touch a mid-size buffer too: keeps the Metal
+                            # allocator cache warm, not just the pipelines.
+                            touch = mx.zeros((4 * 1024 * 1024,), mx.float32) + 1.0
+                            mx.eval(touch)
                             mx.eval(mx.zeros((16,), mx.float32) + 1.0)
+                            try:
+                                logger.debug(
+                                    "heartbeat cache_mem=%d active=%d",
+                                    mx.metal.get_cache_memory(),
+                                    mx.metal.get_active_memory(),
+                                )
+                            except Exception:
+                                pass
                         except Exception:
                             pass
 
