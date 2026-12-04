@@ -108,6 +108,48 @@ Supported dtypes (verified in `test_activation_roundtrip_preserves_dtype_and_val
 Malformed payloads (bad base64, empty, corrupt `.npy`) raise `ShardError`,
 which the routes map to HTTP 400 — never a 500.
 
+## Cross-node activation transport (#1827)
+
+Engines are loopback-only by design (#1492): `--host 0.0.0.0` is refused at
+startup and `settings.json server.host` is pinned to `127.0.0.1`. That is
+the correct auth posture for a server that executes whatever model it is
+handed — but it means two engines on different machines cannot call each
+other's `/distributed/*` endpoints directly, and the issue report correctly
+called out that there was **no sanctioned route** for cross-node activation
+transfer.
+
+The sanctioned transport is **bidirectional ssh tunnels**: every engine bind
+stays on loopback on its own machine, and each node pair is joined by one
+ssh connection carrying the forwards. This topology was validated on real
+hardware in the 2-Mac distributed drill (#1765) — see
+`docs/distributed-drill.md` for the full recipe (forward directions, port
+preflight, shared api-key auth, failure modes). The shape for a pipeline
+cluster:
+
+```bash
+# on the node that CALLS the next shard's engine (the orchestrator),
+# forward the remote engine's loopback port to a local port:
+ssh -N -o ServerAliveInterval=30 \
+    -L 11501:127.0.0.1:11434 \
+    operator@<shard1-mac-lan>
+# the orchestrator now addresses shard 1 as http://127.0.0.1:11501 —
+# its own engine stays loopback-only, and so does the remote one.
+```
+
+- Every `pipeline_step` / `decode_step` call goes to
+  `127.0.0.1:<forwarded-port>`; activations never leave an authenticated
+  ssh channel.
+- All nodes must share the same API key (the caller forwards its own
+  `Authorization` header through the tunnel).
+- The tunnel lives on the calling side only — the remote engine needs no
+  configuration beyond its normal loopback serve.
+- `scripts/distributed_tunnel.sh <user@worker> [--engine-port P]
+  [--local-port P] [--reverse R:L] [--dry-run]` builds the ssh forward for
+  one node pair (print the command first with `--dry-run`).
+- A gateway-level proxy (`fusion-gateway` fronting `/distributed/*` for
+  allowlisted engines) is tracked as a follow-up option; until it exists,
+  tunnels are the documented transport.
+
 ## Endpoints
 
 All endpoints live under `/distributed` and require the API key
