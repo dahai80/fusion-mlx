@@ -10,14 +10,17 @@ dispatched to the native kernels. Measured on a dedicated M2 Max device with
 real Kimi-Linear-48B-A3B-4bit weights (f64 oracle-exact, n=1..8):
 
   rows (=tokens*topk)   stock compiled   native
-  8   (n=1)             0.391 ms         0.317 ms  (-19%)
-  16  (n=2)             0.391 ms         0.394 ms  (parity)
-  32  (n=4)             0.575 ms         0.588 ms  (+2%)
-  64  (n=8)             0.887 ms         0.932 ms  (+5%)
+  8   (n=1)             0.392 ms         0.314 ms  (-20%)
+  16  (n=2)             0.395 ms         0.391 ms  (parity)
+  32  (n=4)             0.569 ms         0.528 ms  (-7%, 2-col variant)
+  64  (n=8)             0.899 ms         0.920 ms  (+2%)
 
 So the dispatch heuristic routes rows <= 16 (decode, the latency-critical
 regime) to the native kernels and keeps the stock gather_qmm path for larger
-batches (prefill), where the stock tiled kernel wins.
+batches (prefill). Within the native path the primitive itself picks one of
+two gate_up variants by row count: 1 column/thread wins at small rows
+(occupancy), 2 columns/thread (ILP + half the x-staging traffic) wins for
+larger batches (n=4: -7% vs stock).
 
 Weights are repacked once per layer at the first native call (transposed
 layout so adjacent output columns read adjacent addresses). Escape hatches:
