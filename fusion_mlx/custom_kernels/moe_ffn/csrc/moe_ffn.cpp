@@ -146,6 +146,11 @@ class MoEFFNDownPrimitive : public Primitive {
         auto& out = outputs[0];
         out.set_data(allocator::malloc(out.nbytes()));
 
+        // Down stays 1 column/thread at all row counts: the 2-column tail-
+        // guarded variant measured SLOWER at rows 32/64 (halved threadgroups
+        // -> occupancy loss, 0.586 vs 0.533 ms at rows=32), falsifying the
+        // down-kernel-is-the-residual hypothesis. Recorded as a negative
+        // result in the research ledger.
         std::string kname = "moe_ffn_down_" + type_name(inputs[2].dtype());
         auto lib = d.get_library("fusion_mlx_moe_ffn", current_binary_dir());
         auto kernel = d.get_kernel(kname, lib);
