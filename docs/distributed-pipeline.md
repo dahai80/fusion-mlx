@@ -143,6 +143,9 @@ ssh -N -o ServerAliveInterval=30 \
   `Authorization` header through the tunnel).
 - The tunnel lives on the calling side only — the remote engine needs no
   configuration beyond its normal loopback serve.
+- `scripts/distributed_tunnel.sh <user@worker> [--engine-port P]
+  [--local-port P] [--reverse R:L] [--dry-run]` builds the ssh forward for
+  one node pair (print the command first with `--dry-run`).
 - A gateway-level proxy (`fusion-gateway` fronting `/distributed/*` for
   allowlisted engines) is tracked as a follow-up option; until it exists,
   tunnels are the documented transport.
