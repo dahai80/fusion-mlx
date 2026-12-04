@@ -229,11 +229,24 @@ class Inkling2OmlxGenerator:
             last_m = self.cycle_accepts[-1]
             if last_m == 0:
                 return 1
+            # Depth escalation needs a sustained full-accept streak (3+
+            # cycles): a single 2-cycle streak escalates to d4-d7 that
+            # wastes whole rows on repeat-shaped streams where row k+1
+            # rejects even while row k accepts (m2/streak3 offline grid:
+            # cap2 beats escalate-on-2 by 4-6% with no hot-streak loss).
+            streak = 0
+            for a_, d_ in zip(reversed(self.cycle_accepts), reversed(self.cycle_depths)):
+                if a_ >= d_ and d_ >= 2:
+                    streak += 1
+                else:
+                    break
+            if streak >= 3:
+                return min(last_k + 1, len(self._depth_attempts) - 1)
             if len(self.cycle_accepts) >= 2:
                 pk = self.cycle_depths[-2]
                 pm = self.cycle_accepts[-2]
                 if pm >= pk and last_m >= last_k:
-                    return min(last_k + 2, len(self._depth_attempts) - 1)
+                    return 2
             if last_m <= 1:
                 return 2
         # Shallow ceiling until the acceptance curve justifies depth: deep
@@ -249,7 +262,7 @@ class Inkling2OmlxGenerator:
         # on weak acceptance to bound reject waste; full depth when the
         # recent acceptance evidence is strong (oMLX: d1 dominant but d2+
         # lifts avg tok/cycle above the d1-only rate).
-        cap = len(self._depth_attempts) - 1 if mean_accept >= 3.0 else 3
+        cap = len(self._depth_attempts) - 1 if mean_accept >= 3.0 else 2
         interval = 8 if self._depth_cycles > 32 else 4
         if self._depth_cycles % interval == 0:
             return cap
