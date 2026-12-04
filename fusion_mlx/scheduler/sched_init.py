@@ -348,6 +348,17 @@ def __init__(
     # True), SSD-backed when paged_ssd_cache_dir is also set. Previously gated
     # solely on paged_ssd_cache_dir, which left the default (no SSD dir) with
     # block_aware_cache=None and cached_tokens always 0 (#KV-Cache-0).
+    # D2.1: TieredCache coordinator (hot paged_cache -> cold paged_ssd).
+    # Activated in _init_tiered_cache when both layers exist and
+    # FUSION_MLX_TIERED_CACHE != "0" (default ON). None until then.
+    # Initialized unconditionally (#1844): the full-step path reads
+    # _tiered_cache_manager even when prefix caching is disabled.
+    self._tiered_cache_manager = None
+    # D2.8/G13: multi-cache rollback manager — activated alongside
+    # tiered cache, registers every leaf cache (paged/paged_ssd/
+    # prefix) for atomic rollback on composite-generation failure.
+    self._rollback_manager = None
+
     if self.config.enable_prefix_cache or self.config.paged_ssd_cache_dir:
         # Calculate max_blocks automatically if not specified
         if self.config.max_cache_blocks is not None:
@@ -358,15 +369,6 @@ def __init__(
             )
         else:
             max_blocks = self._calculate_max_blocks()
-
-        # D2.1: TieredCache coordinator (hot paged_cache -> cold paged_ssd).
-        # Activated in _init_tiered_cache when both layers exist and
-        # FUSION_MLX_TIERED_CACHE != "0" (default ON). None until then.
-        self._tiered_cache_manager = None
-        # D2.8/G13: multi-cache rollback manager — activated alongside
-        # tiered cache, registers every leaf cache (paged/paged_ssd/
-        # prefix) for atomic rollback on composite-generation failure.
-        self._rollback_manager = None
 
         # Initialize paged cache manager for block metadata
         self.paged_cache_manager = PagedCacheManager(
