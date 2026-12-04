@@ -107,7 +107,11 @@ def moe_ffn_affine(x, packed, inds, stream=None):
         _scalar(k_out),
         stream,
     )
-    return mx.reshape(out[0], (m, topk, k_out))
+    # Match the stock SwitchGLU contract: output dtype == input dtype. The
+    # kernels accumulate in fp32; returning fp32 would silently upcast the
+    # residual stream and break downstream dtype-sensitive kernels (e.g. the
+    # fused MoE router expects scores/bias in the same dtype).
+    return mx.reshape(out[0], (m, topk, k_out)).astype(x.dtype)
 
 
 __all__ = [
