@@ -84,7 +84,11 @@ class MoEFFNGateUpPrimitive : public Primitive {
 
         // Row-count dispatch (measured on M2 Max, real Kimi weights): the
         // 1-column kernel wins for small row counts (occupancy), the
-        // 2-column ILP kernel wins for larger batches.
+        // 2-column kernel for larger batches. A 4-column uint4-vectorized
+        // variant was also tried and FALSIFIED at rows=32 (0.594-0.599 ms vs
+        // 0.569-0.577 compiled; the 2-column variant measured 0.531-0.536,
+        // -6% 3/3) — quartered threadgroups cost more occupancy than the
+        // vector loads save at this shape. Recorded as a negative result.
         const int rows = inputs[0].shape(0) * inputs[8].item<int>();
         const char* variant = rows <= 16 ? "moe_ffn_gate_up_" : "moe_ffn_gate_up2_";
         std::string kname = variant + type_name(inputs[0].dtype()) +
