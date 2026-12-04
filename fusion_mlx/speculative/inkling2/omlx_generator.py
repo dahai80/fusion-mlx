@@ -315,15 +315,18 @@ class Inkling2OmlxGenerator:
         # single compiled graph avoids per-depth JIT traces (a first-use
         # trace stalled a live request for 5.4s).
         full = d.config.block_size - 1
-        fn = self._step_chain_fn(mk, full)
+        # Per-depth compiled chain: the full-width chain executes all
+        # block_size-1 steps on the GPU even when only `depth` columns are
+        # consumed (a compiled fn cannot partially execute), taxing every
+        # shallow cycle with ~5 dead steps. All depths are traced during
+        # warmup_compile, so no live request ever pays a JIT trace.
+        fn = self._step_chain_fn(mk, full if depth is None else int(depth))
         # The compiled chain stays lazy: no eval here. The verify cycle
         # consumes the array directly and syncs once for the whole cycle,
         # so the GPU pipeline from the previous verify is never drained
         # just to read draft tokens.
-        _, props_full = fn(mk._state, mx.array([anchor]), dh, mk._rows_f, logits)
-        if depth is None:
-            return props_full
-        return props_full[: int(depth)]
+        _, props = fn(mk._state, mx.array([anchor]), dh, mk._rows_f, logits)
+        return props
 
     def warmup_compile(self):
         # Trace + compile the markov chain once at load time so no request
@@ -334,7 +337,7 @@ class Inkling2OmlxGenerator:
             logger.warning("inkling2 omlx dspark: fold weights missing, skip chain warmup")
             return
         try:
-            fn = self._step_chain_fn(mk, d.config.block_size - 1)
+            full = d.config.block_size - 1
             h = d.config.hidden_size
             vocab = int(mk.markov_w1.weight.shape[0])
             dh0 = mx.zeros((1, d.config.block_size - 1, h), dtype=mx.float16)
@@ -342,9 +345,14 @@ class Inkling2OmlxGenerator:
             rf0 = mx.zeros((1, h), dtype=mx.float16)
             st0 = mx.zeros((1, mk.rank), dtype=mx.float16)
             pv0 = mx.zeros((1,), dtype=mx.int32)
-            _, p = fn(st0, pv0, dh0, rf0, lg0)
-            mx.eval(p)
-            logger.info("inkling2 omlx dspark: markov chain compiled and warmed")
+            for depth in range(1, full + 1):
+                fn = self._step_chain_fn(mk, depth)
+                _, p = fn(st0, pv0, dh0, rf0, lg0)
+                mx.eval(p)
+            logger.info(
+                "inkling2 omlx dspark: markov chain compiled and warmed (depths 1-%d)",
+                full,
+            )
         except Exception as exc:
             logger.warning("inkling2 omlx dspark: chain warmup failed: %s", exc)
         try:
