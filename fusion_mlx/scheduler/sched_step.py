@@ -943,6 +943,19 @@ def _close_spec_session(scheduler, request_id: str):
         dspark_state.remove_session(request_id)
     inkling2_state = getattr(scheduler, "_inkling2_dspark_state", None)
     if inkling2_state is not None:
+        # The oMLX-backend inkling2 generator is self-contained: the
+        # scheduler never runs its verify cycles, so per-session stats
+        # would log cycles=0/accepted=0 while the request actually ran
+        # ~100 cycles. Harvest the per-cycle accept/depth history the
+        # generator accumulated (reset at each stream start) before the
+        # session is removed.
+        runtime = getattr(scheduler, "_inkling2_dspark_runtime", None)
+        gen = getattr(runtime, "generator", None) if runtime is not None else None
+        accepts = getattr(gen, "cycle_accepts", None)
+        depths = getattr(gen, "cycle_depths", None)
+        if accepts and depths:
+            for accepted, proposed in zip(accepts, depths):
+                inkling2_state.record_result(request_id, accepted, proposed)
         inkling2_state.remove_session(request_id)
 
 
