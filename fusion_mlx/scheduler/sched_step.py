@@ -151,7 +151,24 @@ def _step_impl(self) -> SchedulerOutput:
                 self._step_counter,
                 self._pure_decode_count,
             )
-        return self._step_pure_decode(output)
+        import time as _time
+
+        _sc_t0 = _time.perf_counter()
+        _sc_out = self._step_pure_decode(output)
+        _sp = getattr(self, "_selfcont_prof", None)
+        if _sp is not None and _sp["n"] > 0:
+            _sp["step"] += _time.perf_counter() - _sc_t0
+            if _sp["n"] >= 64 and not _sp.get("dumped", False):
+                _sp["dumped"] = True
+                logger.info(
+                    "selfcont profile: n=%d pure_decode_step=%.2fms "
+                    "dspark_fn=%.2fms overhead=%.2fms/step",
+                    _sp["n"],
+                    _sp["step"] / _sp["n"] * 1000,
+                    _sp["spec"] / _sp["n"] * 1000,
+                    (_sp["step"] - _sp["spec"]) / _sp["n"] * 1000,
+                )
+        return _sc_out
 
     # --- Full step path ---
     logger.debug(
@@ -699,7 +716,19 @@ def _step_pure_decode(self, output: SchedulerOutput) -> SchedulerOutput:
         # the forward entirely and pull this step's tokens from the session.
         # DFlash2 is now in-target (runs propose->verify via the normal
         # forward + _try_spec_decode path, same as DFlash-v1/ngram).
+        import time as _time
+
+        _sc0 = _time.perf_counter()
+        self._selfcont_prof = getattr(self, "_selfcont_prof", None) or {
+            "n": 0,
+            "step": 0.0,
+            "spec": 0.0,
+        }
         spec_outputs = self._selfcontained_spec_step(output, request)
+        _sc1 = _time.perf_counter()
+        _sp = self._selfcont_prof
+        _sp["n"] += 1
+        _sp["spec"] += _sc1 - _sc0
         if spec_outputs:
             return output
         # Session dead: normal decode for the rest of this request. The

@@ -70,6 +70,8 @@ class Inkling2OmlxGenerator:
         self._t2_ms = 35.0
         self._t8_ms = 80.0
         self._t1_warm_ms: float | None = None
+        self._probe_cache = None
+        self._floor_measured_at: float | None = None
         self._draft_ms = 4.0
         self.cycle_depths: list[int] = []
         self._copier: ContextCopy | None = None
@@ -112,7 +114,7 @@ class Inkling2OmlxGenerator:
         if _dbg:
             _f3 = _t.perf_counter()
         if _dbg:
-            logger.info(
+            logger.debug(
                 "inkling2 fwd dbg: arm=%.1f fwd=%.1f disarm=%.1f rows=%d",
                 (_f1 - _f0) * 1000,
                 (_f2 - _f1) * 1000,
@@ -456,7 +458,7 @@ class Inkling2OmlxGenerator:
                 raise RuntimeError("inkling2 omlx verify rollback failed")
         self._add_rows([v[:, : m + 1] for v in v_visits], v_final[:, : m + 1], m + 1)
         if _dbg:
-            logger.info(
+            logger.debug(
                 "inkling2 dbg: k=%d m=%d fwd+eval=%.1fms roll+add=%.1fms post=%.1fms",
                 k,
                 m,
@@ -479,6 +481,7 @@ class Inkling2OmlxGenerator:
         """Greedy (temperature==0) speculative decode; yields token lists."""
         use_spec = (temperature == 0.0) if spec is None else spec
         self.use_spec = use_spec
+        self._stream_t0 = time.perf_counter()
         prompt_tokens = list(prompt_tokens)
         self._caches = self.model.make_cache()
         visit_taps, final, logits = self._target_forward(
@@ -490,24 +493,7 @@ class Inkling2OmlxGenerator:
         # realized spec ms/tok against this floor; a load-time measurement
         # is stale (cold-clock ~2x) and the 0.8*t2 heuristic reads high,
         # so accept~1 sessions never trip to plain.
-        try:
-            probe_cache = self.model.make_cache()
-            self._target_forward(
-                mx.array([[1, 2, 3, 4, 5, 6, 7, 8]]), probe_cache
-            )
-            self._target_forward(mx.array([[9]]), probe_cache)
-            tp0 = time.perf_counter()
-            _, _, plogits = self._target_forward(mx.array([[10]]), probe_cache)
-            mx.eval(plogits)
-            self._t1_warm_ms = (time.perf_counter() - tp0) * 1000.0
-            logger.info(
-                "inkling2 omlx dspark: plain floor %.1fms",
-                self._t1_warm_ms,
-            )
-        except Exception as exc:
-            logger.warning(
-                "inkling2 omlx dspark: plain-floor probe failed: %s", exc
-            )
+        self._measure_plain_floor()
         anchor = int(mx.argmax(logits[0, -1]).item())
         tokens = [anchor]
         yield [anchor]
@@ -577,13 +563,14 @@ class Inkling2OmlxGenerator:
         )
         logger.info(
             "inkling2 omlx dspark: tokens=%d mean_accept=%.2f/%d %s "
-            "t_draft=%.1fms t_verify=%.1fms",
+            "t_draft=%.1fms t_verify=%.1fms t_wall=%.1fms",
             len(tokens),
             sum(accept_hist) / max(1, len(accept_hist)),
             self.draft.config.block_size - 1,
             hist,
             t_draft * 1000,
             t_verify * 1000,
+            (time.perf_counter() - self._stream_t0) * 1000,
         )
 
     def disable_spec(self):
@@ -597,6 +584,41 @@ class Inkling2OmlxGenerator:
         if self._n_spec_tokens <= 0:
             return None
         return self._t_spec_s * 1000.0 / self._n_spec_tokens
+
+    def _measure_plain_floor(self):
+        # Per-session plain-floor probe: one warm 1-row decode step on a
+        # throwaway cache. The time breaker compares realized spec ms/tok
+        # against this floor; a load-time measurement is stale (cold-clock
+        # ~2x) and the 0.8*t2 heuristic reads high, so accept~1 sessions
+        # never trip to plain. Reused across requests: skipped while fresh,
+        # re-probed on staleness (idle re-warm included).
+        try:
+            now = time.monotonic()
+            if (
+                self._t1_warm_ms is not None
+                and self._floor_measured_at is not None
+                and now - self._floor_measured_at < 600.0
+            ):
+                return
+            if self._probe_cache is None:
+                self._probe_cache = self.model.make_cache()
+                self._target_forward(
+                    mx.array([[1, 2, 3, 4, 5, 6, 7, 8]]), self._probe_cache
+                )
+                self._target_forward(mx.array([[9]]), self._probe_cache)
+            tp0 = time.perf_counter()
+            _, _, plogits = self._target_forward(mx.array([[10]]), self._probe_cache)
+            mx.eval(plogits)
+            self._t1_warm_ms = (time.perf_counter() - tp0) * 1000.0
+            self._floor_measured_at = now
+            logger.info(
+                "inkling2 omlx dspark: plain floor %.1fms",
+                self._t1_warm_ms,
+            )
+        except Exception as exc:
+            logger.warning(
+                "inkling2 omlx dspark: plain-floor probe failed: %s", exc
+            )
 
     @property
     def plain_ms_per_tok_est(self):
