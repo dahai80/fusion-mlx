@@ -122,7 +122,10 @@ def main():
             ref_logits = ref.logits(ref_hidden, lambda t: t)
             mx.eval(ref_logits)
 
-    if args.mode == "emulated":
+    if args.mode == "distributed" and rank != 0:
+        return
+
+    if args.mode == "distributed":
         import numpy as np
 
         ref_np = np.asarray(ref_logits.astype(mx.float32))
