@@ -505,19 +505,41 @@ class Inkling2OmlxGenerator:
         self._t_spec_s = 0.0
         self._n_spec_tokens = 0
         prompt_tokens = list(prompt_tokens)
+        _tp = time.perf_counter()
+        _dummy = mx.zeros((4,), mx.float32) + 1.0
+        mx.eval(_dummy)
+        _td = time.perf_counter()
         self._caches = self.model.make_cache()
         visit_taps, final, logits = self._target_forward(
             mx.array([prompt_tokens]), self._caches
         )
+        _tpf = time.perf_counter()
         self._init_from_prefill(visit_taps, final)
+        _tpi = time.perf_counter()
         # Per-session plain-floor probe: one warm 1-row decode step on a
         # throwaway cache right after prefill. The time breaker compares
         # realized spec ms/tok against this floor; a load-time measurement
         # is stale (cold-clock ~2x) and the 0.8*t2 heuristic reads high,
         # so accept~1 sessions never trip to plain.
         self._measure_plain_floor()
+        _ts = time.perf_counter()
+        mx.eval(logits)
+        _te = time.perf_counter()
         anchor = int(mx.argmax(logits[0, -1]).item())
+        _ta = time.perf_counter()
         tokens = [anchor]
+        logger.info(
+            "prefill phases: dummy=%.1fms prefill=%.1fms init=%.1fms floor=%.1fms "
+            "eval=%.1fms item=%.1fms total=%.1fms prompt=%d",
+            (_td - _tp) * 1000,
+            (_tpf - _td) * 1000,
+            (_tpi - _tpf) * 1000,
+            (_ts - _tpi) * 1000,
+            (_te - _ts) * 1000,
+            (_ta - _te) * 1000,
+            (_ta - _tp) * 1000,
+            len(prompt_tokens),
+        )
         yield [anchor]
         self._copier = ContextCopy()
         self._copier.extend(tokens, [])
