@@ -1,0 +1,119 @@
+"""Native per-expert fused MoE FFN kernels (affine W4, masked style)."""
+
+import logging
+
+import mlx.core as mx
+
+logger = logging.getLogger(__name__)
+
+try:
+    from . import _ext
+except Exception as exc:  # pragma: no cover - depends on local native build
+    _ext = None
+    _IMPORT_ERROR = exc
+else:
+    _IMPORT_ERROR = None
+
+NATIVE_SYMBOLS = ("moe_ffn_gate_up", "moe_ffn_down")
+
+
+def is_native_available() -> bool:
+    return _ext is not None
+
+
+def import_error() -> Exception | None:
+    return _IMPORT_ERROR
+
+
+def native_symbols() -> tuple[str, ...]:
+    if _ext is None:
+        return ()
+    return tuple(name for name in NATIVE_SYMBOLS if hasattr(_ext, name))
+
+
+def _scalar(v: int) -> mx.array:
+    return mx.array([v], dtype=mx.int32)
+
+
+def _bias(proj):
+    b = getattr(proj, "biases", None)
+    if b is None:
+        b = mx.zeros(proj.scales.shape, dtype=proj.scales.dtype)
+    return b
+
+
+def moe_ffn_repack(switch_mlp):
+    """Repack a quantized SwitchGLU (affine, bits=4, group_size=64) into the
+    transposed layout the kernels use: weight [E, IN/8, OUT] uint32 and
+    scales/biases [E, IN/64, OUT], so adjacent output columns read adjacent
+    addresses. One-time cost per layer; do this at model load."""
+    gate = switch_mlp.gate_proj
+    up = switch_mlp.up_proj
+    down = switch_mlp.down_proj
+
+    def t(a):
+        # mx.contiguous is required: a bare transposed view is not safe to
+        # hand to the kernels, which index a row-contiguous buffer.
+        return mx.contiguous(mx.transpose(a, (0, 2, 1)))
+
+    return {
+        "gate_w": t(gate.weight),
+        "gate_s": t(gate.scales),
+        "gate_b": t(_bias(gate)),
+        "up_w": t(up.weight),
+        "up_s": t(up.scales),
+        "up_b": t(_bias(up)),
+        "down_w": t(down.weight),
+        "down_s": t(down.scales),
+        "down_b": t(_bias(down)),
+    }
+
+
+def moe_ffn_affine(x, packed, inds, stream=None):
+    """Full routed FFN over the repacked switch weights: silu(x@Wg^T)*(x@Wu^T)
+    then @Wd^T for each (token, expert) pair in inds [M, topk]. `packed` is
+    the dict returned by moe_ffn_repack. Returns fp32 [M, topk, hidden];
+    caller reduces with router weights."""
+    if _ext is None:
+        raise ImportError(f"native MoE FFN kernels unavailable: {_IMPORT_ERROR}")
+    m = x.shape[0]
+    topk = inds.shape[-1]
+    flat_inds = mx.reshape(inds.astype(mx.int32), (m * topk,))
+    inter = packed["gate_w"].shape[2]
+    k_in = packed["gate_w"].shape[1] * 8
+    k_out = packed["down_w"].shape[2]
+    hidden = _ext.moe_ffn_gate_up(
+        x,
+        packed["gate_w"],
+        packed["gate_s"],
+        packed["gate_b"],
+        packed["up_w"],
+        packed["up_s"],
+        packed["up_b"],
+        flat_inds,
+        _scalar(topk),
+        _scalar(k_in),
+        _scalar(inter),
+        stream,
+    )
+    out = _ext.moe_ffn_down(
+        hidden[0],
+        packed["down_w"],
+        packed["down_s"],
+        packed["down_b"],
+        flat_inds,
+        _scalar(topk),
+        _scalar(inter),
+        _scalar(k_out),
+        stream,
+    )
+    return mx.reshape(out[0], (m, topk, k_out))
+
+
+__all__ = [
+    "is_native_available",
+    "import_error",
+    "native_symbols",
+    "moe_ffn_repack",
+    "moe_ffn_affine",
+]
