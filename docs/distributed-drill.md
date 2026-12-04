@@ -47,7 +47,10 @@ Tool: `scripts/distributed_drill.py` (self-contained, stdlib-only).
 The #1492 loopback iron law makes every fusion-mlx server AND every MLX
 ring rank bind `127.0.0.1` only — direct LAN binding is refused
 (`LoopbackBindError`, no env escape). Cross-machine rings therefore run
-over bidirectional ssh tunnels, so every bind stays on loopback:
+over bidirectional ssh tunnels, so every bind stays on loopback. The same
+topology is the sanctioned transport for pipeline-parallel activation
+transfer between engines — see "Cross-node activation transport" in
+`docs/distributed-pipeline.md` (#1827):
 
 ```bash
 # from the submitter Mac (tunnel lives here)
