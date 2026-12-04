@@ -9,6 +9,7 @@ topology.make_tp_group already encodes the M2 extension path.
 """
 
 from .async_control import SlotTokenTable, StepWatchdog, dynamic_step_timeout
+from .driver import TPDriver
 from .embedding import sharded_embed_lookup, validate_vocab_shard
 from .mem_quota import procs_on_host, recommended_mem_fraction
 from .models_adapter import (
@@ -25,6 +26,7 @@ from .parallel_linear import (
     RowParallelLinear,
     pack_factor,
 )
+from .penalties import apply_local_penalties, slot_rng_key
 from .step_plan import Admission, BatchEntry, SamplingParams, StepPlan
 from .topology import TPContext, make_tp_group, resolve_tp_context
 from .transport import TcpControlChannel, broadcast_step_plan
@@ -68,4 +70,7 @@ __all__ = [
     "TPEmbedding",
     "TPModelConfig",
     "block_geometry",
+    "TPDriver",
+    "apply_local_penalties",
+    "slot_rng_key",
 ]

@@ -14,15 +14,19 @@ chunk lens), and local KV directives (alloc, SSD swap-in, evict). Each rank
 executes the same plan against its LOCAL KV shards — zero cross-node KV
 traffic.
 
-Wire format v2 (magic TPL2), all big-endian:
+Wire format v3 (magic TPL3), all big-endian:
   header:  magic4 | step_id u64 | rng_seed u64 | is_prefill u8
            | n_admitted u16 | n_batch u16 | n_finished u16
-           | n_alloc u16 | n_ssd u16 | n_evict u16
+           | n_alloc u16 | n_ssd u16 | n_evict u16 | n_sample u16
   admitted: slot u32 | n_tokens u32 | tokens u32... | sampling 6xf32
             (temperature, top_p, top_k, repetition_penalty,
              frequency_penalty, presence_penalty)
   batch:    slot u32 | token u32 | seq_offset u32 | chunk_len u32
   finished/alloc/evict: u32 lists (alloc = slot,block pairs)
+  sample:   u32 list of positions into batch that need vocab_parallel
+            sampling this step (decode entries + final prefill chunk).
+            Empty => the whole step skips lm_head/vocab_parallel
+            (chunked-prefill middle chunks, review v4 #2).
 
 EOS optimistic-scheduling contract (1-step lag): the extra garbage token
 step t+1 writes after step t sampled <eos> must NEVER be committed to the
@@ -40,10 +44,10 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
-_MAGIC = b"TPL2"
-_HEADER = struct.Struct("!4sQQBHHHHHH")
+_MAGIC = b"TPL3"
+_HEADER = struct.Struct("!4sQQBHHHHHHH")
 # step_id, rng_seed, is_prefill, n_admitted, n_batch, n_finished,
-# n_alloc, n_ssd, n_evict  -> header packs magic + 3 scalars + 6 counts
+# n_alloc, n_ssd, n_evict, n_sample -> magic + 3 scalars + 7 counts
 _ADMISSION = struct.Struct("!II")
 _SAMPLING = struct.Struct("!6f")
 _BATCH = struct.Struct("!IIII")
@@ -96,6 +100,9 @@ class StepPlan:
     ssd_swap_in: tuple[int, ...] = ()
     evict_blocks: tuple[int, ...] = ()
     batch_slots: tuple[int, ...] = field(default=(), repr=False)
+    # Positions into batch needing sampling this step; empty => skip
+    # vocab_parallel entirely (chunked-prefill middle chunks).
+    sample_indices: tuple[int, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if len(self.batch) != len(self.batch_slots):
@@ -105,6 +112,8 @@ class StepPlan:
         slots = {e.slot_id for e in self.batch}
         if len(slots) != len(self.batch):
             raise ValueError("duplicate slot_id in batch")
+        if any(i < 0 or i >= len(self.batch) for i in self.sample_indices):
+            raise ValueError("sample_indices out of batch range")
 
     def pack(self) -> bytes:
         buf = bytearray()
@@ -119,6 +128,7 @@ class StepPlan:
             len(self.alloc_blocks),
             len(self.ssd_swap_in),
             len(self.evict_blocks),
+            len(self.sample_indices),
         )
         for adm in self.admitted:
             buf += _ADMISSION.pack(adm.slot_id, len(adm.tokens))
@@ -148,6 +158,8 @@ class StepPlan:
                 buf += struct.pack(f"!{len(group)}I", *group)
         for slot, block in self.alloc_blocks:
             buf += _ADMISSION.pack(slot, block)
+        if self.sample_indices:
+            buf += struct.pack(f"!{len(self.sample_indices)}I", *self.sample_indices)
         return bytes(buf)
 
     @classmethod
@@ -165,6 +177,7 @@ class StepPlan:
             n_alloc,
             n_ssd,
             n_evict,
+            n_sample,
         ) = _HEADER.unpack_from(data, 0)
         offset = _HEADER.size
         admitted = []
@@ -214,6 +227,7 @@ class StepPlan:
             slot, block = _ADMISSION.unpack_from(data, offset)
             offset += _ADMISSION.size
             allocs.append((slot, block))
+        sample = _u32s(n_sample)
         return cls(
             step_id=step_id,
             rng_seed=rng_seed,
@@ -225,4 +239,5 @@ class StepPlan:
             ssd_swap_in=ssd,
             evict_blocks=evict,
             batch_slots=tuple(slots),
+            sample_indices=sample,
         )

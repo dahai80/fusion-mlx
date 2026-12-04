@@ -59,6 +59,11 @@ def _random_plan(rng: random.Random) -> StepPlan:
         ),
         ssd_swap_in=tuple(rng.randint(0, 2**32 - 1) for _ in range(rng.randint(0, 8))),
         evict_blocks=tuple(rng.randint(0, 2**32 - 1) for _ in range(rng.randint(0, 8))),
+        sample_indices=(
+            tuple(rng.randrange(len(batch)) for _ in range(rng.randint(0, len(batch))))
+            if batch
+            else ()
+        ),
     )
 
 
