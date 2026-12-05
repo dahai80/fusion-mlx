@@ -74,4 +74,22 @@ std::vector<mx::array> moe_ffn_down_s2(
     const mx::array& k_out,
     mx::StreamOrDevice s = {});
 
+// R=4 sorted-panel gate_up: same contract as moe_ffn_gate_up_s2 but
+// processes FOUR consecutive same-expert rows per threadgroup (rows must be
+// divisible by 4). Returns {hidden}: fp32 [ROWS, INTER] in SORTED order.
+std::vector<mx::array> moe_ffn_gate_up_s4(
+    const mx::array& x,
+    const mx::array& gate_w,
+    const mx::array& gate_s,
+    const mx::array& gate_b,
+    const mx::array& up_w,
+    const mx::array& up_s,
+    const mx::array& up_b,
+    const mx::array& indices,
+    const mx::array& perm,
+    const mx::array& topk,
+    const mx::array& k_in,
+    const mx::array& inter,
+    mx::StreamOrDevice s = {});
+
 } // namespace fusion_mlx::moe_ffn

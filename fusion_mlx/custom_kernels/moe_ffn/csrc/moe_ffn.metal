@@ -397,6 +397,137 @@
     out[(row0 + 1) * k_out + col] = acc1;                                     \
   }
 
+// R=4 sorted-panel variant: four consecutive same-expert rows per
+// threadgroup (rows staged as bfloat16 — activations ARE bfloat16, so this
+// loses nothing — keeping 4*2304*2 = 18.4 KB of threadgroup storage). Each
+// weight word is loaded once and its nibble extraction amortized over 4
+// rows. At rows=1024 the average expert has 4 routed rows, so this targets
+// near-full weight-traffic amortization. Rows with differing experts fall
+// back to per-row weight loads (branch uniform per threadgroup).
+#define MOE_FFN_GATE_UP_S4(T, S, SUFFIX)                                      \
+  [[kernel, host_name("moe_ffn_gate_up_s4_" #SUFFIX)]]                        \
+  kernel void moe_ffn_gate_up_s4_##SUFFIX(                                    \
+      device const T* x [[buffer(0)]],                                        \
+      device const uint32_t* gate_w [[buffer(1)]],                            \
+      device const S* gate_s [[buffer(2)]],                                   \
+      device const S* gate_b [[buffer(3)]],                                   \
+      device const uint32_t* up_w [[buffer(4)]],                              \
+      device const S* up_s [[buffer(5)]],                                     \
+      device const S* up_b [[buffer(6)]],                                     \
+      device const int* indices [[buffer(7)]],                                \
+      device const int* perm [[buffer(8)]],                                   \
+      device float* hidden [[buffer(9)]],                                     \
+      const constant int& topk [[buffer(10)]],                                \
+      const constant int& k_in [[buffer(11)]],                                \
+      const constant int& inter [[buffer(12)]],                               \
+      uint tgid [[threadgroup_position_in_grid]],                             \
+      uint lane [[thread_position_in_threadgroup]]) {                         \
+    const int tiles = inter / 256;                                            \
+    const int quad = tgid / tiles;                                            \
+    const int row0 = quad * 4;                                                \
+    const int col = (tgid % tiles) * 256 + lane;                              \
+    const int e0 = indices[row0];                                             \
+    const int e1 = indices[row0 + 1];                                         \
+    const int e2 = indices[row0 + 2];                                         \
+    const int e3 = indices[row0 + 3];                                         \
+    const bool s01 = (e1 == e0);                                              \
+    const bool s02 = (e2 == e0);                                              \
+    const bool s03 = (e3 == e0);                                              \
+    const int kwords = k_in / 8;                                              \
+    const int ngroups = k_in / 64;                                            \
+    threadgroup bfloat16_t xs[4][2304];                                       \
+    for (int k = lane; k < k_in; k += 256) {                                  \
+      xs[0][k] = static_cast<bfloat16_t>(x[perm[row0] / topk * k_in + k]);    \
+      xs[1][k] = static_cast<bfloat16_t>(x[perm[row0 + 1] / topk * k_in + k]);\
+      xs[2][k] = static_cast<bfloat16_t>(x[perm[row0 + 2] / topk * k_in + k]);\
+      xs[3][k] = static_cast<bfloat16_t>(x[perm[row0 + 3] / topk * k_in + k]);\
+    }                                                                         \
+    threadgroup_barrier(mem_flags::mem_threadgroup);                          \
+    float gacc[4] = {0.0f, 0.0f, 0.0f, 0.0f};                                 \
+    float uacc[4] = {0.0f, 0.0f, 0.0f, 0.0f};                                 \
+    for (int g = 0; g < ngroups; ++g) {                                       \
+      const int sb0 = (e0 * ngroups + g) * inter + col;                       \
+      const int sb1 = (e1 * ngroups + g) * inter + col;                       \
+      const int sb2 = (e2 * ngroups + g) * inter + col;                       \
+      const int sb3 = (e3 * ngroups + g) * inter + col;                       \
+      const float gsc0 = static_cast<float>(gate_s[sb0]);                     \
+      const float usc0 = static_cast<float>(up_s[sb0]);                       \
+      const float gsc1 = s01 ? gsc0 : static_cast<float>(gate_s[sb1]);        \
+      const float usc1 = s01 ? usc0 : static_cast<float>(up_s[sb1]);          \
+      const float gsc2 = s02 ? gsc0 : static_cast<float>(gate_s[sb2]);        \
+      const float usc2 = s02 ? usc0 : static_cast<float>(up_s[sb2]);          \
+      const float gsc3 = s03 ? gsc0 : static_cast<float>(gate_s[sb3]);        \
+      const float usc3 = s03 ? usc0 : static_cast<float>(up_s[sb3]);          \
+      float gq[4] = {0.0f, 0.0f, 0.0f, 0.0f};                                 \
+      float uq[4] = {0.0f, 0.0f, 0.0f, 0.0f};                                 \
+      float gx[4] = {0.0f, 0.0f, 0.0f, 0.0f};                                 \
+      float ux[4] = {0.0f, 0.0f, 0.0f, 0.0f};                                 \
+      for (int w = 0; w < 8; ++w) {                                           \
+        const int wb = (g * 8 + w) * inter + col;                             \
+        const uint32_t gw0 = gate_w[(e0 * kwords + g * 8 + w) * inter + col]; \
+        const uint32_t uw0 = up_w[(e0 * kwords + g * 8 + w) * inter + col];   \
+        const uint32_t gw1 = s01 ? gw0 : gate_w[(e1 * kwords + g * 8 + w) * inter + col]; \
+        const uint32_t uw1 = s01 ? uw0 : up_w[(e1 * kwords + g * 8 + w) * inter + col];   \
+        const uint32_t gw2 = s02 ? gw0 : gate_w[(e2 * kwords + g * 8 + w) * inter + col]; \
+        const uint32_t uw2 = s02 ? uw0 : up_w[(e2 * kwords + g * 8 + w) * inter + col];   \
+        const uint32_t gw3 = s03 ? gw0 : gate_w[(e3 * kwords + g * 8 + w) * inter + col]; \
+        const uint32_t uw3 = s03 ? uw0 : up_w[(e3 * kwords + g * 8 + w) * inter + col];   \
+        const int kb = g * 64 + w * 8;                                        \
+        for (int nib = 0; nib < 8; ++nib) {                                   \
+          const uint32_t sh = 4 * nib;                                        \
+          const float qg0 = static_cast<float>((gw0 >> sh) & 0xF);            \
+          const float qu0 = static_cast<float>((uw0 >> sh) & 0xF);            \
+          const float qg1 = s01 ? qg0 : static_cast<float>((gw1 >> sh) & 0xF);\
+          const float qu1 = s01 ? qu0 : static_cast<float>((uw1 >> sh) & 0xF);\
+          const float qg2 = s02 ? qg0 : static_cast<float>((gw2 >> sh) & 0xF);\
+          const float qu2 = s02 ? qu0 : static_cast<float>((uw2 >> sh) & 0xF);\
+          const float qg3 = s03 ? qg0 : static_cast<float>((gw3 >> sh) & 0xF);\
+          const float qu3 = s03 ? qu0 : static_cast<float>((uw3 >> sh) & 0xF);\
+          const float x0 = static_cast<float>(xs[0][kb + nib]);               \
+          const float x1 = static_cast<float>(xs[1][kb + nib]);               \
+          const float x2 = static_cast<float>(xs[2][kb + nib]);               \
+          const float x3 = static_cast<float>(xs[3][kb + nib]);               \
+          gq[0] += x0 * qg0;                                                  \
+          gq[1] += x1 * qg1;                                                  \
+          gq[2] += x2 * qg2;                                                  \
+          gq[3] += x3 * qg3;                                                  \
+          uq[0] += x0 * qu0;                                                  \
+          uq[1] += x1 * qu1;                                                  \
+          uq[2] += x2 * qu2;                                                  \
+          uq[3] += x3 * qu3;                                                  \
+          gx[0] += x0;                                                        \
+          gx[1] += x1;                                                        \
+          gx[2] += x2;                                                        \
+          gx[3] += x3;                                                        \
+          ux[0] += x0;                                                        \
+          ux[1] += x1;                                                        \
+          ux[2] += x2;                                                        \
+          ux[3] += x3;                                                        \
+        }                                                                     \
+      }                                                                       \
+      const float gb0 = static_cast<float>(gate_b[sb0]);                      \
+      const float ub0 = static_cast<float>(up_b[sb0]);                        \
+      const float gb1 = s01 ? gb0 : static_cast<float>(gate_b[sb1]);          \
+      const float ub1 = s01 ? ub0 : static_cast<float>(up_b[sb1]);            \
+      const float gb2 = s02 ? gb0 : static_cast<float>(gate_b[sb2]);          \
+      const float ub2 = s02 ? ub0 : static_cast<float>(up_b[sb2]);            \
+      const float gb3 = s03 ? gb0 : static_cast<float>(gate_b[sb3]);          \
+      const float ub3 = s03 ? ub0 : static_cast<float>(up_b[sb3]);            \
+      gacc[0] += gsc0 * gq[0] + gb0 * gx[0];                                  \
+      gacc[1] += gsc1 * gq[1] + gb1 * gx[1];                                  \
+      gacc[2] += gsc2 * gq[2] + gb2 * gx[2];                                  \
+      gacc[3] += gsc3 * gq[3] + gb3 * gx[3];                                  \
+      uacc[0] += usc0 * uq[0] + ub0 * ux[0];                                  \
+      uacc[1] += usc1 * uq[1] + ub1 * ux[1];                                  \
+      uacc[2] += usc2 * uq[2] + ub2 * ux[2];                                  \
+      uacc[3] += usc3 * uq[3] + ub3 * ux[3];                                  \
+    }                                                                         \
+    for (int r = 0; r < 4; ++r) {                                             \
+      const float act = gacc[r] / (1.0f + exp(-gacc[r]));                     \
+      hidden[(row0 + r) * inter + col] = act * uacc[r];                       \
+    }                                                                         \
+  }
+
 #define MOE_FFN_DOWN(S, SUFFIX)                                            \
   [[kernel, host_name("moe_ffn_down_" #SUFFIX)]]                              \
   kernel void moe_ffn_down_##SUFFIX(                                          \
@@ -461,6 +592,16 @@ INSTANTIATE_GATE_UP(float, float32)
 MOE_FFN_DOWN(bfloat16_t, bfloat16)
 MOE_FFN_DOWN(float16_t, float16)
 MOE_FFN_DOWN(float, float32)
+
+MOE_FFN_GATE_UP_S4(bfloat16_t, bfloat16_t, bfloat16_bfloat16)
+MOE_FFN_GATE_UP_S4(bfloat16_t, float16_t, bfloat16_float16)
+MOE_FFN_GATE_UP_S4(bfloat16_t, float, bfloat16_float32)
+MOE_FFN_GATE_UP_S4(float16_t, bfloat16_t, float16_bfloat16)
+MOE_FFN_GATE_UP_S4(float16_t, float16_t, float16_float16)
+MOE_FFN_GATE_UP_S4(float16_t, float, float16_float32)
+MOE_FFN_GATE_UP_S4(float, bfloat16_t, float32_bfloat16)
+MOE_FFN_GATE_UP_S4(float, float16_t, float32_float16)
+MOE_FFN_GATE_UP_S4(float, float, float32_float32)
 
 MOE_FFN_GATE_UP_S2(bfloat16_t, bfloat16_t, bfloat16_bfloat16)
 MOE_FFN_GATE_UP_S2(bfloat16_t, float16_t, bfloat16_float16)

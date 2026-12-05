@@ -8,9 +8,10 @@ import mlx.core as mx
 logger = logging.getLogger(__name__)
 
 _SORT_ENV = "FUSION_MOE_FFN_SORT"
-# rows >= this use the sorted-panel kernels (same-expert row pairs). Below it
-# the unsorted path wins (sort + inverse-permute overhead not worth it).
-_SORT_MIN_ROWS = 512
+# rows >= this use the sorted-panel kernels (same-expert row quads). Below it
+# the unsorted path wins (sort + inverse-permute overhead not worth it; at
+# rows=512 sorted panels lose ~58% to stock on M5 Max op-level).
+_SORT_MIN_ROWS = 1024
 
 try:
     from . import _ext
@@ -25,6 +26,7 @@ NATIVE_SYMBOLS = (
     "moe_ffn_down",
     "moe_ffn_gate_up_s2",
     "moe_ffn_down_s2",
+    "moe_ffn_gate_up_s4",
 )
 
 
@@ -85,7 +87,9 @@ def _sort_mode() -> str:
     if raw in ("0", "false", "no", "off"):
         return "off"
     if raw in ("1", "true", "yes"):
-        return "on"
+        return "s2"
+    if raw == "4":
+        return "s4"
     return "auto"
 
 
@@ -109,30 +113,50 @@ def moe_ffn_affine(x, packed, inds, stream=None):
         x = mx.reshape(x, (m, x.shape[-1]))
     rows = m * topk
     mode = _sort_mode()
-    if (
-        hasattr(_ext, "moe_ffn_gate_up_s2")
-        and (mode == "on" or (mode == "auto" and rows >= _SORT_MIN_ROWS))
-    ):
+    use_s4 = mode == "s4" or (
+        mode == "auto"
+        and rows >= _SORT_MIN_ROWS
+        and hasattr(_ext, "moe_ffn_gate_up_s4")
+    )
+    use_sort = mode in ("s2", "s4") or (mode == "auto" and rows >= _SORT_MIN_ROWS)
+    if use_sort and hasattr(_ext, "moe_ffn_gate_up_s2"):
         # Sorted-panel path: group same-expert rows so each weight word is
-        # amortized over a row pair (weight DRAM traffic dominates large
+        # amortized over the panel rows (weight DRAM traffic dominates large
         # batches). Output is un-permuted back to the caller's row order.
         order = mx.argsort(flat_inds).astype(mx.int32)
         sorted_inds = flat_inds[order]
-        hidden = _ext.moe_ffn_gate_up_s2(
-            x,
-            packed["gate_w"],
-            packed["gate_s"],
-            packed["gate_b"],
-            packed["up_w"],
-            packed["up_s"],
-            packed["up_b"],
-            sorted_inds,
-            order,
-            _scalar(topk),
-            _scalar(k_in),
-            _scalar(inter),
-            stream,
-        )
+        if use_s4 and rows % 4 == 0:
+            hidden = _ext.moe_ffn_gate_up_s4(
+                x,
+                packed["gate_w"],
+                packed["gate_s"],
+                packed["gate_b"],
+                packed["up_w"],
+                packed["up_s"],
+                packed["up_b"],
+                sorted_inds,
+                order,
+                _scalar(topk),
+                _scalar(k_in),
+                _scalar(inter),
+                stream,
+            )
+        else:
+            hidden = _ext.moe_ffn_gate_up_s2(
+                x,
+                packed["gate_w"],
+                packed["gate_s"],
+                packed["gate_b"],
+                packed["up_w"],
+                packed["up_s"],
+                packed["up_b"],
+                sorted_inds,
+                order,
+                _scalar(topk),
+                _scalar(k_in),
+                _scalar(inter),
+                stream,
+            )
         out = _ext.moe_ffn_down_s2(
             hidden[0],
             packed["down_w"],
