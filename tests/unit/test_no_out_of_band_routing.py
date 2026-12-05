@@ -208,15 +208,6 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # #1220: override the directory the web/ monitor SPA is served from
         # (packaging + tests). Static asset hosting, never engine routing.
         "FUSION_MLX_WEB_DIST",
-        # Wired-memory floor in MB (server.py). Serve hardening: wires model
-        # weights against macOS compressor reclamation during idle windows.
-        # Deployment knob, not routing: which model loads or which parser
-        # fires never changes.
-        "FUSION_MLX_WIRED_LIMIT_MB",
-        # GPU heartbeat interval in seconds (server.py). Serve hardening:
-        # tiny periodic GPU submit that keeps Metal resources resident under
-        # co-tenancy. Deployment knob, not routing.
-        "FUSION_MLX_GPU_HEARTBEAT_S",
         # Telemetry consent toggle (off/on), not engine routing.
         "FUSION_MLX_TELEMETRY",
         # Telemetry debug log toggle (stderr trace of POST attempts to
