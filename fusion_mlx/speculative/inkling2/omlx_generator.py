@@ -93,8 +93,10 @@ class Inkling2OmlxGenerator:
         # runs one-row decode arithmetic per row only while row-exact is
         # armed; the plain prefill and single-token forwards stay unarmed.
         import os as _os
+
         _dbg = _os.environ.get("FUSION_INKLING2_DEBUG") == "1"
         import time as _t
+
         if _dbg:
             _f0 = _t.perf_counter()
         set_verify_qmm_armed(row_exact, row_exact=row_exact)
@@ -235,7 +237,9 @@ class Inkling2OmlxGenerator:
             # rejects even while row k accepts (m2/streak3 offline grid:
             # cap2 beats escalate-on-2 by 4-6% with no hot-streak loss).
             streak = 0
-            for a_, d_ in zip(reversed(self.cycle_accepts), reversed(self.cycle_depths)):
+            for a_, d_ in zip(
+                reversed(self.cycle_accepts), reversed(self.cycle_depths)
+            ):
                 if a_ >= d_ and d_ >= 2:
                     streak += 1
                 else:
@@ -334,7 +338,9 @@ class Inkling2OmlxGenerator:
         d = self.draft
         mk = d.markov_head
         if mk._fold_weight is None:
-            logger.warning("inkling2 omlx dspark: fold weights missing, skip chain warmup")
+            logger.warning(
+                "inkling2 omlx dspark: fold weights missing, skip chain warmup"
+            )
             return
         try:
             full = d.config.block_size - 1
@@ -412,7 +418,9 @@ class Inkling2OmlxGenerator:
             proj = mk.rnn_proj(inputs).astype(mx.float32)
             gate = mx.sigmoid(proj[:, :r]).astype(state.dtype)
             kept = (gate * state).astype(state.dtype)
-            blend = ((1.0 - gate) * mx.tanh(proj[:, r : 2 * r]).astype(state.dtype)).astype(state.dtype)
+            blend = (
+                (1.0 - gate) * mx.tanh(proj[:, r : 2 * r]).astype(state.dtype)
+            ).astype(state.dtype)
             state = kept + blend
             latent = mx.tanh(proj[:, 2 * r :]).astype(state.dtype)
             bias = latent @ mk._fold_weight.T + mk._fold_bias
@@ -443,9 +451,11 @@ class Inkling2OmlxGenerator:
 
     def _verify_cycle(self, props, anchor):
         import os as _os
+
         _dbg = _os.environ.get("FUSION_INKLING2_DEBUG") == "1"
         if _dbg:
             import time as _t
+
             _c0 = _t.perf_counter()
         caches = self._caches
         if isinstance(props, mx.array):
@@ -566,8 +576,10 @@ class Inkling2OmlxGenerator:
             # the earlier occurrence beat the markov drafter on noisy
             # repetition. Verify is unchanged, so greedy output stays
             # bit-identical either way.
-            k = self._choose_depth() if self.adaptive_depth else (
-                self.draft.config.block_size - 1
+            k = (
+                self._choose_depth()
+                if self.adaptive_depth
+                else (self.draft.config.block_size - 1)
             )
             # The copier gates its own quality through observe(); the depth
             # policy must not starve it — propose(limit<k MIN) would return
@@ -610,9 +622,7 @@ class Inkling2OmlxGenerator:
             e_ = depth_hist.setdefault(k_, [0, 0])
             e_[0] += 1
             e_[1] += m_
-        hist = " ".join(
-            f"d{k_}={v[1]}/{v[0]}" for k_, v in sorted(depth_hist.items())
-        )
+        hist = " ".join(f"d{k_}={v[1]}/{v[0]}" for k_, v in sorted(depth_hist.items()))
         logger.info(
             "inkling2 omlx dspark: tokens=%d mean_accept=%.2f/%d %s "
             "t_draft=%.1fms t_verify=%.1fms t_wall=%.1fms",
@@ -668,9 +678,7 @@ class Inkling2OmlxGenerator:
                 self._t1_warm_ms,
             )
         except Exception as exc:
-            logger.warning(
-                "inkling2 omlx dspark: plain-floor probe failed: %s", exc
-            )
+            logger.warning("inkling2 omlx dspark: plain-floor probe failed: %s", exc)
 
     @property
     def plain_ms_per_tok_est(self):
