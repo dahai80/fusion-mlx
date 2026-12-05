@@ -160,6 +160,8 @@ Key optimizations: quant2/quant2_128/quant2_flat ultra-aggressive 2-bit quantiza
 - **OpenAI + Anthropic API** - one server, two API flavors, fully compatible
 - **Continuous batching** - vLLM-style scheduler with chunked prefill, preemption, priority queues
 - **Speculative decoding** - SuffixDecoding, DFlash, DSpark, MTP, VLM MTP, Eagle3 (2–5× faster generation). Published production routing benchmark: 45.7k real routing decisions over 61 days with per-strategy acceptance rates — [docs/benchmarks/spec-route-benchmark.md](docs/benchmarks/spec-route-benchmark.md)
+- **Inkling-2 loop-architecture serving (oMLX-layout backend)** - raw oQ checkpoint loading (no conversion pass), block-level markov-chain drafter with per-depth compiled chains (shallow cycles never pay dead draft steps), per-request state reset, row-exact verify with bit-exact proposal validation, and adaptive depth policy with a time-aware circuit breaker. See [Inkling-2 serving](#inkling-2-loop-architecture-serving)
+- **Serve robustness under memory pressure and co-tenancy** - optional wired-memory floor (`FUSION_MLX_WIRED_LIMIT_MB`) keeps weights immune to the macOS compressor across idle windows; optional GPU heartbeat (`FUSION_MLX_GPU_HEARTBEAT_S`) keeps Metal resources resident when another GPU process runs between requests; per-session spec telemetry harvest (`spec_session_summary` cycles/accept/proposed)
 - **TurboQuant KV** - 4-bit KV cache quantization, 4× less memory traffic
 - **40+ quant formats** - GGUF (Q2_K -> Q8_0), Imatrix (IQ1_M -> IQ4_XS), TurboQuant (TQ1_0/TQ2_0), MLX (mxfp4/mxfp8/6bit/4bit/8bit/F16/BF16/F32)
 - **Paged KV cache** - SSD cold layer, block-aware prefix caching with COW sharing
@@ -2286,6 +2288,33 @@ fusion-mlx/
 ├── tests/                # 1200+ tests (unit, GUI, integration, performance)
 └── downstream/           # Sync scripts for fusion-mlx and Rapid-MLX forks
 ```
+
+## Inkling-2 loop architecture serving
+
+Inkling-2 models (looped depth-attention architecture with a block-level
+markov-chain drafter) are served through an oMLX-layout backend:
+
+- **Raw oQ checkpoints** (`*-oQ4e-mtp` style) load natively — no
+  conversion pass, no layout narrowing.
+- **Per-depth compiled chains**: the drafter's markov chain is compiled
+  once per depth at load time; each cycle executes exactly the depth it
+  consumes, so shallow cycles do not pay for unused draft steps.
+- **Bit-exact verification**: speculative proposals are validated
+  against plain greedy decode (token-for-token agreement) as a standing
+  quality gate; verify kernels are row-exact.
+- **Adaptive depth policy**: depth escalates on hot accept streaks and
+  drops to depth 1 immediately on rejects; a time-aware breaker falls
+  back to plain decode in place (no regeneration, KV cache continues)
+  when spec economics turn negative.
+- **Per-request isolation**: drafter accept/depth history and breaker
+  counters reset at every stream start; session telemetry (cycles,
+  accepted, proposed) is harvested into the scheduler summary.
+- **Serve hardening**:
+  - `FUSION_MLX_WIRED_LIMIT_MB=<mb>` — wire model weights so the macOS
+    compressor cannot reclaim them during idle windows.
+  - `FUSION_MLX_GPU_HEARTBEAT_S=<sec>` — a tiny periodic GPU submit
+    that keeps Metal resources resident when another GPU process runs
+    between requests.
 
 ## DSpark Speculative Decoding (vendored from dspark-metal, 2026-07-22)
 
