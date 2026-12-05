@@ -78,10 +78,17 @@ def greedy_next_token(logits_shard, group):
 def candidate_probs(logits_shard, m, s, k=K_CAND):
     # Exact probabilities for this rank's top-k candidates:
     # returns (global_token_ids, exact_probs), both rank-local views.
+    # k is clamped to the local vocab width (tiny test vocabs / small
+    # tp shards must not crash topk).
     import mlx.core as mx
 
+    k = min(k, logits_shard.shape[-1])
     probs = mx.exp(logits_shard - m) / s
-    top_p, top_i = mx.topk(probs, k, axis=-1)
+    # mlx.topk returns values only — derive indices via argsort on the
+    # negated probs (stable tie order = lowest token id first).
+    order = mx.argsort(-probs, axis=-1)[..., :k]
+    top_i = order
+    top_p = mx.take_along_axis(probs, order, axis=-1)
     return top_i, top_p
 
 
