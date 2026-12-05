@@ -149,8 +149,12 @@ def _build_layer_fn(layer, S, R, has_messages):
 
         if qgsr is not None:
             fw, fs, fb, cuts, fgs, fbits = qgsr
-            if verify_mma_qmm.eligible(R, fw.shape[1], fw.shape[0], fbits, fgs, q_s.dtype, "affine"):
-                qgsr_out = verify_mma_qmm.mma_qmm(q_s.reshape(R, fw.shape[1]), fw, fs, fb)
+            if verify_mma_qmm.eligible(
+                R, fw.shape[1], fw.shape[0], fbits, fgs, q_s.dtype, "affine"
+            ):
+                qgsr_out = verify_mma_qmm.mma_qmm(
+                    q_s.reshape(R, fw.shape[1]), fw, fs, fb
+                )
                 qgsr_out = qgsr_out.reshape(1, R, fw.shape[0])
             else:
                 qgsr_out = mx.quantized_matmul(
@@ -162,8 +166,12 @@ def _build_layer_fn(layer, S, R, has_messages):
         else:
             gate = verify_mma_qmm.qmm_linear(q_s, attn.gate_proj)
             sinks = verify_mma_qmm.qmm_linear(q_s, attn.sink_proj)
-            qh = attn.q_l2_clip(verify_mma_qmm.qmm_linear(q_s, attn.q_proj).reshape(1, R, Hq, hd))
-            rel = attn.rel_l2_clip(verify_mma_qmm.qmm_linear(q_s, attn.r_proj).reshape(1, R, Hq, -1))
+            qh = attn.q_l2_clip(
+                verify_mma_qmm.qmm_linear(q_s, attn.q_proj).reshape(1, R, Hq, hd)
+            )
+            rel = attn.rel_l2_clip(
+                verify_mma_qmm.qmm_linear(q_s, attn.r_proj).reshape(1, R, Hq, -1)
+            )
         position_bias = attn.rel_logits_proj(rel)
         kh4 = attn.k_l2_clip(kh.reshape(1, R, Hkv, hd))
         vh4 = vh.reshape(1, R, Hkv, hd)
