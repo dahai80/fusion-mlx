@@ -148,6 +148,10 @@ jobs:
               if: needs.changes.outputs.code == 'true'
               run: |
                   uv pip install --system -e ".[dev,vlm]" pytest-cov pytest-timeout
+              env:
+                  # Mirror index: direct pypi.org times out under runner
+                  # bandwidth contention (4-retry failures, 0 tests collected).
+                  UV_DEFAULT_INDEX: https://mirrors.aliyun.com/pypi/simple/
             - name: Resolve shard file list
               id: shard
               if: needs.changes.outputs.code == 'true'
@@ -221,6 +225,8 @@ jobs:
             - name: Install with uv (version job)
               if: needs.changes.outputs.code == 'true'
               run: uv pip install --system -e ".[dev,vlm]" pytest-cov pytest-timeout
+              env:
+                  UV_DEFAULT_INDEX: https://mirrors.aliyun.com/pypi/simple/
             - name: Run core shard (version coverage)
               if: needs.changes.outputs.code == 'true'
               run: |
