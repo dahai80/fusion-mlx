@@ -5,26 +5,34 @@ masked style, no gather/scatter) for quantized Kimi-style MoE layers.
 
 AUTO-ENABLED by capability detection: when the native extension is built and
 the layer matches the kernel domain (QuantizedSwitchLinear, affine bits=4,
-group_size=64, Kimi shapes k_in=2304 / inter=1024), small routed batches are
-dispatched to the native kernels. Measured on a dedicated M2 Max device with
-real Kimi-Linear-48B-A3B-4bit weights (f64 oracle-exact, n=1..8):
+group_size=64, Kimi shapes k_in=2304 / inter=1024), routed batches in the
+measured-win window are dispatched to the native kernels. Measured on a
+dedicated M2 Max device with real Kimi-Linear-48B-A3B-4bit weights (f64
+oracle-exact), end-to-end interleaved paired rounds (ms/token, fused router
+active in both arms):
 
-  rows (=tokens*topk)   stock compiled   native        verdict (3 paired rounds)
-  8   (n=1)             0.284-0.299      0.325-0.328   slower (e2e single-stream -3%, 3/3)
-  16  (n=2)             ~0.385           ~0.389        parity
-  32  (n=4)             0.567-0.569      0.531-0.536   -6% (3/3 reproducible)
-  64  (n=8)             ~0.880           ~0.889        parity
+  rows (=tokens*topk)   native vs stock (e2e)
+  8   (batch=1)         -3%  (3/3)  — kept on stock
+  16  (batch=2)         parity            — kept on stock
+  32  (batch=4)         +16.4% (3/3)
+  48  (batch=6)         +13.7% (3/3)
+  64  (batch=8)         +2.4%  (3/3)
+  96  (batch=12)        +0.5%  (3/3)
+  128 (batch=16)        +0.1%  (noise)
+  256 (batch=32)        +2.5%  (3/3)
+  512 (batch=64)        +4.5%  (3/3)
+  1024 (batch=128)      -68%  (3/3) — kept on stock; the kernels have no
+                        K-tiling and the stock sorted tiled path amortizes
 
-So the dispatch heuristic routes only the reproducible-win regime
-(16 < rows <= 64, small-batch decode) to the native kernels and keeps the
-stock gather_qmm path for tiny routed batches (where the two extra kernel
-launches cost more than the fused math saves) and for large batches
-(prefill, where stock's tiled kernel amortizes). Within the native path the
-primitive itself picks one of two gate_up variants by row count: 1
-column/thread at rows<=16 (occupancy), 2 columns/thread (ILP + half the
-x-staging traffic) above. Measured falsifications recorded in the dispatch
-comments: 2-col down kernel (+10% at rows=32), 4-col uint4 gate_up (+4% at
-rows=32).
+So the dispatch heuristic routes 17 < rows <= 512 to the native kernels and
+keeps the stock gather_qmm path for tiny routed batches (where the two extra
+kernel launches cost more than the fused math saves) and very large batches
+(prefill beyond rows=512, where stock's sorted tiled kernel wins). Within
+the native path the primitive itself picks one of two gate_up variants by
+row count: 1 column/thread at rows<=16 (occupancy), 2 columns/thread (ILP +
+half the x-staging traffic) above. Measured falsifications recorded in the
+dispatch comments: 2-col down kernel (+10% at rows=32), 4-col uint4 gate_up
+(+4% at rows=32).
 
 Weights are repacked once per layer at the first native call (transposed
 layout so adjacent output columns read adjacent addresses). Escape hatches:
@@ -54,7 +62,7 @@ _ENV_FLAG = "FUSION_MOE_FFN_NATIVE"
 # Rows = tokens * topk dispatched to the native kernels. Above this the stock
 # gather_qmm path measured faster (see module docstring).
 _NATIVE_MIN_ROWS = 17
-_NATIVE_MAX_ROWS = 64
+_NATIVE_MAX_ROWS = 512
 
 _K_IN = 2304
 _INTER = 1024

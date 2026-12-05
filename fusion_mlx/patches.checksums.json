@@ -105,7 +105,7 @@
   "patches/mlx_vlm_mtp/qwen35_vlm_model.py": "078bf26157ab056cda4dec1e6aae23a143b7eed90918dbe26d088ccadfe8c8e4",
   "patches/mlx_vlm_mtp/qwen35_vlm_runtime.py": "0c9d6995ebefe31976d48093affe670fbce3c1c34c2316bf6ce0d28acd51de0c",
   "patches/mlx_vlm_qwen_vl_repeat.py": "1fe4675b8557c42d14d139fcad5a5eaaf405f63773181653110f733bf6db6570",
-  "patches/moe_ffn_native.py": "18b9efe6bc75cfda9d701beadba0366e47892fbdfab61144d8302105b613d2ed",
+  "patches/moe_ffn_native.py": "0d6e93db396d5a4bb182b3688c42b9b19e2622fa4fe5d70b1fd784587bd374d6",
   "patches/moe_fused_router.py": "de7de30890601be5bd1f7499abc4d1184dc45f54ae4c820602e73d71223dc905",
   "patches/qwen35_lsa/__init__.py": "7bccc702215c3e0b2a6b20ec5bb42f82983d90570956117e758a14a945b83f0d",
   "patches/qwen35_lsa/attention.py": "29112b7e8d599a29783a969e7e28a00e415a52e423d325aaaf883cd64a31c7cf",
