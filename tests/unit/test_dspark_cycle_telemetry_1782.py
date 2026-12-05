@@ -125,3 +125,52 @@ def test_metrics_render_histogram_labels(histogram, expected_series):
     }
     assert labels == expected_series
     assert any("fusion_mlx_spec_decode_cycles_total" in ln for ln in lines)
+
+
+def test_pop_request_stats_returns_accept_totals_and_depth_hist():
+    state = DSparkSpecState(_FakeRuntime())
+    state.set_session("req-1", object())
+    # inkling2 cycle shape: n_proposed == cycle depth, n_accepted == hits.
+    state.record_result("req-1", 4, 4)
+    state.record_result("req-1", 2, 4)
+    state.record_result("req-1", 1, 2)
+    state.record_result("req-1", 0, 1)
+    state.remove_session("req-1")
+    stats = state.pop_request_stats("req-1")
+    assert stats["spec_draft_proposed"] == 11
+    assert stats["spec_draft_accepted"] == 7
+    assert stats["spec_cycles"] == 4
+    assert stats["spec_depth_hist"] == {
+        "1": [0, 1],
+        "2": [1, 1],
+        "4": [6, 2],
+    }
+
+
+def test_pop_request_stats_empty_after_pop_and_for_unknown_request():
+    state = DSparkSpecState(_FakeRuntime())
+    assert state.pop_request_stats("missing") == {}
+    state.set_session("req-1", object())
+    state.record_result("req-1", 3, 4)
+    state.remove_session("req-1")
+    assert state.pop_request_stats("req-1")["spec_cycles"] == 1
+    assert state.pop_request_stats("req-1") == {}
+
+
+def test_pop_request_stats_only_stashed_for_cycles_gt_zero():
+    state = DSparkSpecState(_FakeRuntime())
+    state.set_session("req-idle", object())
+    state.remove_session("req-idle")
+    assert state.pop_request_stats("req-idle") == {}
+
+
+def test_closed_stats_pool_bounded():
+    state = DSparkSpecState(_FakeRuntime())
+    for i in range(state._MAX_SESSIONS + 8):
+        rid = f"req-{i:03d}"
+        state.set_session(rid, object())
+        state.record_result(rid, 1, 2)
+        state.remove_session(rid)
+    assert len(state._closed_stats) == state._MAX_SESSIONS
+    assert state.pop_request_stats("req-000") == {}
+    assert state.pop_request_stats(f"req-{state._MAX_SESSIONS + 7:03d}") != {}

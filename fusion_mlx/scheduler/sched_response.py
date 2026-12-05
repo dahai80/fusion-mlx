@@ -879,6 +879,8 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                 for alt in (
                     getattr(self, "_spec_decode_state", None),
                     getattr(self, "_ngram_spec_state", None),
+                    getattr(self, "_inkling2_dspark_state", None),
+                    getattr(self, "_dspark_spec_state", None),
                 ):
                     if alt is None:
                         continue

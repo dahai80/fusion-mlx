@@ -160,7 +160,9 @@ def _geometry(n: int) -> tuple[int, int]:
     return 2, 8
 
 
-def eligible(M: int, K: int, N: int, bits: int, group_size: int, dtype, mode: str) -> bool:
+def eligible(
+    M: int, K: int, N: int, bits: int, group_size: int, dtype, mode: str
+) -> bool:
     return (
         int(bits) == 4
         and int(group_size) == GROUP
@@ -181,7 +183,14 @@ def mma_qmm(x2, w_q, scales, biases):
     nt, s = _geometry(n)
     (y,) = _kernel()(
         inputs=[x2, w_q, scales, biases],
-        template=[("T", x2.dtype), ("K", k), ("N", n), ("NT", nt), ("RT", rt), ("S", s)],
+        template=[
+            ("T", x2.dtype),
+            ("K", k),
+            ("N", n),
+            ("NT", nt),
+            ("RT", rt),
+            ("S", s),
+        ],
         grid=(math.ceil(n / (8 * nt)) * s * 32, math.ceil(rows / (8 * rt)), 1),
         threadgroup=(s * 32, 1, 1),
         output_shapes=[(rows, n)],
@@ -197,16 +206,18 @@ def qmm_linear(x, layer):
     K = layer.weight.shape[1]
     N = layer.weight.shape[0]
     M = int(x.size // K)
-    if (
-        _MMA_ON
-        and eligible(M, K, N, layer.bits, layer.group_size, x.dtype, layer.mode)
-    ):
+    if _MMA_ON and eligible(M, K, N, layer.bits, layer.group_size, x.dtype, layer.mode):
         y = mma_qmm(x.reshape(M, K), layer.weight, layer.scales, layer.biases)
         y = y.reshape(*x.shape[:-1], N)
     else:
         y = mx.quantized_matmul(
-            x, layer.weight, layer.scales, layer.biases,
-            transpose=True, group_size=layer.group_size, bits=layer.bits,
+            x,
+            layer.weight,
+            layer.scales,
+            layer.biases,
+            transpose=True,
+            group_size=layer.group_size,
+            bits=layer.bits,
         )
     bias = getattr(layer, "bias", None)
     if bias is not None:

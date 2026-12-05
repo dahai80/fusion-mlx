@@ -937,6 +937,10 @@ class DSparkSpecState:
         self.total_spec_tokens = 0
         self.accept_histogram: dict[int, int] = {}
         self._session_stats: dict[str, dict] = {}
+        # Closed-but-unpopped per-request stats (request-end telemetry
+        # reads these after the session is torn down).
+        self._closed_stats: dict[str, dict] = {}
+        self._closed_order: list[str] = []
 
     def on_new_request(self, request_id: str):
         # #1074: total_spec_steps / total_draft_proposed / total_draft_accepted
@@ -966,6 +970,7 @@ class DSparkSpecState:
             "cycles": 0,
             "accepted": 0,
             "proposed": 0,
+            "depth_hist": {},
         }
 
     def _close_session(self, request_id: str):
@@ -988,6 +993,14 @@ class DSparkSpecState:
                 rate * 100,
                 stats["accepted"],
             )
+            # Stash closed stats for pop_request_stats: the request-end
+            # telemetry record fires after remove_session, so the per-request
+            # accept/depth data must survive the session teardown.
+            self._closed_stats[request_id] = stats
+            self._closed_order.append(request_id)
+            while len(self._closed_order) > self._MAX_SESSIONS:
+                stale = self._closed_order.pop(0)
+                self._closed_stats.pop(stale, None)
         session = self._sessions.pop(request_id, None)
         if request_id in self._session_order:
             self._session_order.remove(request_id)
@@ -1019,6 +1032,33 @@ class DSparkSpecState:
             stats["cycles"] += 1
             stats["accepted"] += n_accepted
             stats["proposed"] += n_proposed
+            # Per-request depth histogram: n_proposed is the cycle depth for
+            # the inkling2 loop generator. Keyed "d<depth>" -> [accepted,
+            # cycles]; this is the per-request profile the drafter co-train
+            # dataflow buckets on.
+            entry = stats["depth_hist"].setdefault(str(n_proposed), [0, 0])
+            entry[0] += n_accepted
+            entry[1] += 1
+
+    def pop_request_stats(self, request_id: str) -> dict:
+        """Per-request draft accept totals + depth histogram for the
+        request-end telemetry record. Returns {} when the request never
+        speculated (no record noise)."""
+        stats = self._closed_stats.pop(request_id, None)
+        if stats is None:
+            return {}
+        if request_id in self._closed_order:
+            self._closed_order.remove(request_id)
+        out = {
+            "spec_draft_proposed": stats["proposed"],
+            "spec_draft_accepted": stats["accepted"],
+            "spec_cycles": stats["cycles"],
+        }
+        if stats.get("depth_hist"):
+            out["spec_depth_hist"] = {
+                k: list(v) for k, v in sorted(stats["depth_hist"].items())
+            }
+        return out
 
     def get_stats(self) -> dict:
         rate = (
