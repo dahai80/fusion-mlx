@@ -176,6 +176,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # Admin telemetry request sampling ratio (admin/telemetry_route.py).
         # Observability volume knob, not routing.
         "FUSION_MLX_TELEMETRY_REQUEST_SAMPLE",
+        # Opt-in token-trajectory harvest sink path (speculative/inkling2/
+        # harvest.py). Observability output-file knob, not routing: when set
+        # it only decides where completed-stream trajectories are appended;
+        # which model loads or which parser fires never changes.
+        "FUSION_MLX_SPEC_HARVEST_PATH",
         # Gate for parity tests that require a real model download
         # (engines/_inpaint_denoise.py). Test-infrastructure gate only.
         "FUSION_MLX_REAL_MODEL_TESTS",
