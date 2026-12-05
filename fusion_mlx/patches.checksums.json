@@ -114,6 +114,8 @@
   "patches/qwen35_lsa/selection.py": "6041a0455b0fc2df713188cc24a8fa482ecf8f80c221a139e5fa287ac14adda1",
   "patches/qwen35_lsa/tier.py": "3712624a906be5b86e28c6b2ccf2a0fdfab962b175b2b035771cd115059510f7",
   "patches/qwen3_6_nested_visual.py": "adcec0b56bd3808694a302386206c5f8dafb59a0af55ec29d8344953f56c631d",
+  "patches/qwen4/__init__.py": "f5a81fe87b8fb5dec762b268426fd13ce28f6c48017dd2d860ef52f8e7391432",
+  "patches/qwen4/qwen4_moe_model.py": "c54693eb9ad998ee1eeeb13c0c2c6054ff11c059d2a3eddc5d6cfe4504507d08",
   "patches/registry.py": "676ba46d2f37c44b9234d7629c7b7191ed84784121ad2a6216a0a0138dc44717",
   "patches/specprefill.py": "9e1f62b88ca7a30aae2cad4a1db40ae9aa1c1e15300596d6fa9231783b71dcfe",
   "patches/step3p7/__init__.py": "8a56179a95ab061baf2a24c5e825e54756863308786636f512e97936dd9daa61",
