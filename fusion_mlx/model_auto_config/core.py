@@ -276,6 +276,20 @@ _MODEL_PATTERNS: list[tuple[re.Pattern, ModelConfig]] = [
             reasoning_parser=None,
         ),
     ),
+    # Qwen4 MoE (model_type=qwen4_moe, e.g. Qwen4-35B-A3B) — hybrid
+    # GatedDeltaNet linear attention + full attention every 4th layer,
+    # hyper-connections, PLE n-gram embeddings, QSA sparse indexer.
+    # Served by the vendored port in fusion_mlx/patches/qwen4. Spec
+    # decode stays off until the native MTP head is wired.
+    (
+        re.compile(r"qwen4", re.IGNORECASE),
+        ModelConfig(
+            tool_call_parser="hermes",
+            reasoning_parser="qwen3",
+            is_hybrid=True,
+            supports_spec_decode=False,
+        ),
+    ),
     # Qwen3 non-thinking variants — these explicitly DO NOT emit
     # ``<think>...</think>`` and the qwen3 reasoning parser's Case-4
     # fallback ("no tags + ``enable_thinking=True`` → all output is
@@ -610,6 +624,7 @@ def detect_model_config(model_path: str) -> ModelConfig | None:
 
 _FAMILY_FROM_PATH: list[tuple[re.Pattern, str]] = [
     (re.compile(r"hunyuan|hy3", re.IGNORECASE), "hunyuan"),
+    (re.compile(r"qwen4|qwen4_moe", re.IGNORECASE), "qwen4"),
     (re.compile(r"qwen3\.5|qwen3_5", re.IGNORECASE), "qwen3_5"),
     (re.compile(r"qwen3\.8|qwen3_8", re.IGNORECASE), "qwen3_8"),
     (re.compile(r"qwen3(?![._]5|[._]6|[._]8)", re.IGNORECASE), "qwen3"),
