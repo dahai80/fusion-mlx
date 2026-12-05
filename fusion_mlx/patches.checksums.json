@@ -1,5 +1,5 @@
 {
-  "patches/__init__.py": "a01748e0693bef616af33b34073ce295d6e8eaa90a62589e58d31a432e7430be",
+  "patches/__init__.py": "fe3c98f79d558e5cada94ea874d323886b27c53c02ea6d7d2b8f028c8a58c2ee",
   "patches/_moe_shared_cache.py": "18d2e1effcfa656aea48bcc466c4b650e6f08e40ba4765836a30ab83530d24c2",
   "patches/deepseek_v4/README.md": "5d646998b69e7faa65cf306d0402b073113635661bad669347324e1e545579e9",
   "patches/deepseek_v4/__init__.py": "4af185e8c069e218eba2b8783e31c0737ef486ff00da3bb098c588bfacf4877e",
@@ -81,7 +81,7 @@
   "patches/mlx_lm_mtp/batch_generator.py": "ca6f41189fcd6b7bb7652faeedeef11fd2a35cb9bbf032a4f51c0f71d0467255",
   "patches/mlx_lm_mtp/cache_rollback.py": "c1619aa2076d7499e6b3a97646732bf536c7102d8c985fcd386432bb7c9ea91e",
   "patches/mlx_lm_mtp/deepseek_v4_model.py": "08c0d01c65a1cb342d8d57aae09c5c18d7694f76bf870007597ff1b1a7c076ab",
-  "patches/mlx_lm_mtp/qwen35_model.py": "e91f95908bea49cc6d69cdf3739a6ae0ca1327568090cecd32d5ed6615070e68",
+  "patches/mlx_lm_mtp/qwen35_model.py": "ca52d75cecca56dfa832fee3930dc7f6fb694d5939923542590688dc9bb570d6",
   "patches/mlx_vlm_diffusion.py": "93d68daebb316a07a05121ac3561da1dd5f7f5da42e73260c32cf540352749c5",
   "patches/mlx_vlm_minimax_m3_compat/__init__.py": "95ed50aa0fbd8e4d963597cedf5366d51d18d505981401136ebbecd4444bc5e5",
   "patches/mlx_vlm_minimax_m3_compat/vendor/UPSTREAM_REF.md": "9f46d6ec80d31687ab7987d0a4818b71109f4d6a355fdfd50ac58d6cddf8ed73",
@@ -105,6 +105,7 @@
   "patches/mlx_vlm_mtp/qwen35_vlm_model.py": "078bf26157ab056cda4dec1e6aae23a143b7eed90918dbe26d088ccadfe8c8e4",
   "patches/mlx_vlm_mtp/qwen35_vlm_runtime.py": "0c9d6995ebefe31976d48093affe670fbce3c1c34c2316bf6ce0d28acd51de0c",
   "patches/mlx_vlm_qwen_vl_repeat.py": "1fe4675b8557c42d14d139fcad5a5eaaf405f63773181653110f733bf6db6570",
+  "patches/moe_ffn_native.py": "18b9efe6bc75cfda9d701beadba0366e47892fbdfab61144d8302105b613d2ed",
   "patches/moe_fused_router.py": "de7de30890601be5bd1f7499abc4d1184dc45f54ae4c820602e73d71223dc905",
   "patches/qwen35_lsa/__init__.py": "7bccc702215c3e0b2a6b20ec5bb42f82983d90570956117e758a14a945b83f0d",
   "patches/qwen35_lsa/attention.py": "29112b7e8d599a29783a969e7e28a00e415a52e423d325aaaf883cd64a31c7cf",

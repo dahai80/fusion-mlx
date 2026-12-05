@@ -148,6 +148,16 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # routing: which model loads or which parser fires never changes.
         # Read by cli_serve.serve_command only.
         "FUSION_MLX_SSD_DIR",
+        # mx.set_wired_limit override (server.py). Memory-tuning knob, not
+        # routing: it bounds Metal wired memory the same way the documented
+        # settings.json memory tier does; which model loads or which parser
+        # fires never changes.
+        "FUSION_MLX_WIRED_LIMIT_MB",
+        # GPU heartbeat submit interval (server.py). Metal residency-keep
+        # tuning knob, not routing: it paces no-op submits between requests
+        # to avoid re-materialization stalls on shared hosts. Which model
+        # loads or which parser fires never changes.
+        "FUSION_MLX_GPU_HEARTBEAT_S",
         # Paged-cache block size override. Perf/storage tuning knob, not
         # routing: it sets SchedulerConfig.paged_cache_block_size_override
         # and never changes which model loads or which parser fires.

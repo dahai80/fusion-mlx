@@ -50,6 +50,7 @@ def ensure_all_registered() -> None:
         "minimax_m3_sparse_attention",
         "qwen35_lsa",
         "moe_fused_router",
+        "moe_ffn_native",
     ):
         try:
             importlib.import_module(f"fusion_mlx.patches.{name}")
