@@ -622,9 +622,7 @@ class Inkling2OmlxGenerator:
             e_ = depth_hist.setdefault(k_, [0, 0])
             e_[0] += 1
             e_[1] += m_
-        hist = " ".join(
-            f"d{k_}={v[1]}/{v[0]}" for k_, v in sorted(depth_hist.items())
-        )
+        hist = " ".join(f"d{k_}={v[1]}/{v[0]}" for k_, v in sorted(depth_hist.items()))
         logger.info(
             "inkling2 omlx dspark: tokens=%d mean_accept=%.2f/%d %s "
             "t_draft=%.1fms t_verify=%.1fms t_wall=%.1fms",
