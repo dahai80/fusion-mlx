@@ -207,6 +207,39 @@ def add_request(self, request: Request) -> None:
                     request.cached_tokens :
                 ]
 
+    # #1862 serve wiring: content-addressed warm start. After a mid-prompt
+    # edit the chained paged hashes miss every later block; the content
+    # index still matches them and the adapter assembles a full-prefix cache
+    # (prefix blocks remapped, edited middle prefilled synchronously, suffix
+    # blocks remapped and spliced in). The request then flows exactly like a
+    # kv_resume seed — no scheduler state machine changes. VLM requests are
+    # excluded (content hash has no image keys).
+    if (
+        request.prompt_cache is None
+        and request.prompt_token_ids
+        and getattr(request, "vlm_extra_keys_for_cache", None) is None
+        and self.block_aware_cache is not None
+    ):
+        # getattr + tuple check: test fakes and partial mocks may not
+        # implement content_warm_start; absence must be a clean no-op.
+        _warm_fn = getattr(self.block_aware_cache, "content_warm_start", None)
+        _warm = _warm_fn(request.prompt_token_ids) if callable(_warm_fn) else None
+        if isinstance(_warm, tuple) and len(_warm) == 2:
+            _warm_cache, _warm_tokens = _warm
+            request.prompt_cache = _warm_cache
+            request.cached_tokens = _warm_tokens
+            request.remaining_tokens = request.prompt_token_ids[_warm_tokens:]
+            # Reuse the #1299 seed protocol: prefix prep may still upgrade
+            # the seed when the paged table covers more tokens.
+            request.kv_resume_seeded = True
+            logger.info(
+                "Content warm start for %s: %d/%d tokens reused, %d remaining",
+                request.request_id,
+                _warm_tokens,
+                request.num_prompt_tokens,
+                len(request.remaining_tokens),
+            )
+
     # Disconnect KV resume: the caller (kv_resume endpoint) already seeded
     # request.prompt_cache / cached_tokens from a disk checkpoint. Skip the
     # prefix-cache-prep branches so the externally-loaded KV survives into
