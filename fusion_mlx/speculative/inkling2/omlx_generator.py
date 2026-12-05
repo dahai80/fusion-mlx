@@ -564,6 +564,14 @@ class Inkling2OmlxGenerator:
         accept_hist = []
         t_draft = 0.0
         t_verify = 0.0
+        # Opt-in trajectory harvest for drafter co-train: when
+        # FUSION_MLX_SPEC_HARVEST_PATH is set, each completed stream
+        # appends one JSONL row (prompt/output ids + per-cycle proposed /
+        # accepted / copied). Content stays local; harvesting is non-fatal.
+        from .harvest import append_harvest_record, build_harvest_record, harvest_dir
+
+        _harvest = harvest_dir() is not None
+        harvest_cycles: list[dict] = []
         while len(tokens) < max_new_tokens:
             if not self.use_spec:
                 chunk = self._plain_step(tokens, temperature)
@@ -597,6 +605,11 @@ class Inkling2OmlxGenerator:
             t1 = time.perf_counter()
             out, m, bonus = self._verify_cycle(props, anchor)
             t2 = time.perf_counter()
+            if _harvest:
+                _p = props.tolist() if isinstance(props, mx.array) else list(props)
+                harvest_cycles.append(
+                    {"proposed": _p, "accepted": len(out), "copied": copied}
+                )
             if not copied:
                 t_draft += t1 - t0
                 self._update_depth_stats(k, m, (t1 - t0) * 1000, (t2 - t1) * 1000)
@@ -617,6 +630,10 @@ class Inkling2OmlxGenerator:
             self._copier.extend(history, out)
             anchor = bonus
             yield out
+        if _harvest:
+            append_harvest_record(
+                build_harvest_record(prompt_tokens, tokens, harvest_cycles)
+            )
         depth_hist = {}
         for k_, m_ in zip(self.cycle_depths, self.cycle_accepts):
             e_ = depth_hist.setdefault(k_, [0, 0])
