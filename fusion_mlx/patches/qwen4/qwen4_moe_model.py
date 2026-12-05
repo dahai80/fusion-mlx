@@ -813,6 +813,19 @@ def sanitize(model, weights: dict[str, mx.array]) -> dict[str, mx.array]:
         for k in weights
     )
 
+    # The n-gram tables carry a single scalar semantic scale. The tables
+    # stay quantized, so fold it into the affine factors instead:
+    # (x * s + b) * ws == x * (s * ws) + b * ws.
+    weights = dict(weights)
+    for k in [k for k in weights if k.endswith("ngram_embedding.weight_scale")]:
+        ws = weights.pop(k)
+        p = k[: -len("weight_scale")]
+        # Only the affine factors scale; the packed U32 weight stays raw
+        # (x * s + b) * ws == x * (s * ws) + b * ws.
+        for q in [q for q in weights if q.startswith(p)]:
+            if q.endswith(("scales", "biases")):
+                weights[q] = weights[q] * ws
+
     out = {}
     for k, v in weights.items():
         # The MTP head and the vision tower are not part of this text-only
