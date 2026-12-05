@@ -13,8 +13,12 @@ final class ThemeTests: XCTestCase {
                                      appearance: .aqua)
 
         assertClose(actual, expected)
-        XCTAssertGreaterThan(actual.red, 0.95)
-        XCTAssertGreaterThan(abs(actual.red - underPage.red), 0.25)
+        // The exact system values depend on the SDK the binary links against:
+        // pre-macOS 26 SDKs resolve window = 0.925 / under-page = 0.588, while
+        // macOS 26+ SDKs resolve window = 1.0 / under-page = 0.965. Assert only
+        // what holds in both: a light surface that is lighter than under-page.
+        XCTAssertGreaterThan(actual.red, 0.9)
+        XCTAssertGreaterThan(actual.red, underPage.red)
     }
 
     func testDarkWindowBackgroundKeepsUnderPageColor() {
