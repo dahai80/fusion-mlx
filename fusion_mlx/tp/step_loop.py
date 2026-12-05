@@ -47,7 +47,14 @@ def _sample_row(driver, plan, position, row_logits, group):
         if group is None:
             return int(mx.argmax(row, axis=-1).item())
         pairs = _greedy_next_token_rows(row, group)
-        return _reduce_greedy_pairs(pairs)
+        token, margin = _reduce_greedy_pairs(pairs, driver)
+        # Fork-audit readout: smoke/diagnostics read these after the step
+        # (GPU scalars; syncing them is the caller's choice, never the
+        # hot path's).
+        if not hasattr(driver, "last_greedy_margins"):
+            driver.last_greedy_margins = []
+        driver.last_greedy_margins.append(margin)
+        return token
     from .vocab_parallel import (
         candidate_probs,
         global_logit_stats,
@@ -80,18 +87,33 @@ def _greedy_next_token_rows(row_logits, group):
     return greedy_next_token(row_logits, group)
 
 
-def _reduce_greedy_pairs(pairs):
-    # pairs: [1, tp, 2] gathered (max, local_argmax) per rank. Deterministic
-    # global argmax, GPU-only (no .item() — async pipeline rule): first rank
-    # whose max equals the global max wins (ties within a rank already
-    # resolve to lowest token id via argmax over the masked shard; cross-rank
-    # ties resolve to the lowest rank == lowest global token id because vocab
-    # ranges are disjoint and ascending).
+def _reduce_greedy_pairs(pairs, driver):
+    # pairs: [tp, 2 or 3] gathered (max, local_argmax[, second_max]) per
+    # rank. Deterministic global argmax, GPU-only (no .item() — async
+    # pipeline rule): first rank whose max equals the global max wins
+    # (ties within a rank resolve to lowest token id via argmax over the
+    # masked shard; cross-rank ties resolve to the lowest rank == lowest
+    # global token id because vocab ranges are disjoint ascending). The
+    # gathered argmax is a LOCAL vocab index — add the winning rank's
+    # vocab_start to get the global token id. With the third column
+    # present, also derives the global top1-top2 margin (fork audit).
+    # Returns (token, margin) — margin is a GPU scalar or None.
     import mlx.core as mx
 
-    row = pairs[0]  # [tp, 2]
+    row = pairs[0] if pairs.ndim == 3 and pairs.shape[-1] == 2 else pairs
     best_rank = mx.argmax(row[:, 0])
-    return row[best_rank, 1]
+    starts = getattr(driver, "vocab_starts", None)
+    if starts is None:
+        raise RuntimeError("TPDriver.vocab_starts required for tp>1 greedy sampling")
+    starts_arr = mx.array(list(starts), mx.int32)
+    local_id = row[best_rank, 1].astype(mx.int32)
+    token = starts_arr[best_rank] + local_id
+    margin = None
+    if row.shape[1] > 2:
+        pool = mx.concatenate([row[:, 0], row[:, 2]], axis=0)
+        top = mx.sort(pool)[::-1]
+        margin = top[0] - top[1]
+    return token, margin
 
 
 def run_tp_step(driver, plan, forward):
@@ -107,6 +129,7 @@ def run_tp_step(driver, plan, forward):
         raise ValueError(
             f"forward returned {logits.shape[0]} rows for batch {len(plan.batch)}"
         )
+    driver.last_greedy_margins = []
     released = driver.optimistic_releases(plan)
     if plan.sample_indices:
         tokens = []

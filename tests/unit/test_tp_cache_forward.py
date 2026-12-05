@@ -138,9 +138,7 @@ def test_tp1_cached_decode_greedy_matches_full_recompute():
     # Reference: full recompute each step, no cache.
     seq = [int(t) for t in prompt[0].tolist()]
     for _ in range(4):
-        ref_logits = shard.logits(
-            shard.forward_hidden(mx.array([seq]), lambda o: o), lambda o: o
-        )
+        ref_logits = shard.logits(shard.forward_hidden(mx.array([seq]), lambda o: o))
         seq.append(int(mx.argmax(ref_logits[:, -1, :], axis=-1).item()))
     assert generated == seq[-4:]
 

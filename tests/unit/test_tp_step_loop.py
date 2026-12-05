@@ -192,3 +192,72 @@ def test_mixed_traffic_1000_steps_no_deadlock():
         result = run_tp_step(driver, plan, _fake_logits)
         assert len(result.tokens) == len(plan.sample_indices)
     assert total_admitted >= 8, "simulation must have admitted traffic"
+
+
+def test_reduce_greedy_pairs_local_to_global():
+    # Gathered pairs are [tp, 2] (max, LOCAL argmax). The winning rank's
+    # vocab_start must be added to resolve the global token id — regression
+    # for the serve smoke crash (shape) and missing-offset bug.
+    import mlx.core as mx
+
+    from fusion_mlx.tp.step_loop import _reduce_greedy_pairs
+
+    class _Drv:
+        vocab_starts = (0, 64)
+
+    # Rank 1 holds the global max (local argmax 5 -> global 69).
+    pairs = mx.array([[0.9, 3.0, 0.5], [1.7, 5.0, 1.2]])
+    tok, margin = _reduce_greedy_pairs(pairs, _Drv())
+    assert int(tok) == 69
+    # Global top1 = 1.7 (rank1), global top2 = 1.2 (rank1 second).
+    assert abs(float(margin) - 0.5) < 1e-6
+    # [1, tp, 2] keepdims variant resolves identically (margin None).
+    tok2, m2 = _reduce_greedy_pairs(pairs[None, :, :2], _Drv())
+    assert int(tok2) == 69 and m2 is None
+    # Rank 0 wins -> global id == local id.
+    pairs0 = mx.array([[2.5, 7.0, 2.1], [1.7, 5.0, 1.2]])
+    tok0, _ = _reduce_greedy_pairs(pairs0, _Drv())
+    assert int(tok0) == 7
+
+
+def test_reduce_greedy_pairs_requires_vocab_starts():
+    from fusion_mlx.tp.step_loop import _reduce_greedy_pairs
+
+    class _Drv:
+        vocab_starts = None
+
+    pairs = mx.array([[0.9, 3.0], [1.7, 5.0]])
+    with pytest.raises(RuntimeError, match="vocab_starts"):
+        _reduce_greedy_pairs(pairs, _Drv())
+
+
+def test_token_counts_local_range_shifts_to_local_indices():
+    # History keys are GLOBAL ids; the local-range projection must shift
+    # to local indices — regression for rank1 silently applying zero
+    # penalties (global ids never passed the local-width check).
+    from fusion_mlx.tp.driver import TPDriver
+
+    d = TPDriver(
+        tp_rank=1,
+        tp_size=2,
+        group=None,
+        max_slots=8,
+        vocab_start=64,
+        vocab_end=128,
+        eos_token_id=127,
+        vocab_starts=(0, 64),
+    )
+    from fusion_mlx.tp.step_plan import Admission, SamplingParams, StepPlan
+
+    plan = StepPlan(
+        step_id=0,
+        rng_seed=1,
+        is_prefill=True,
+        admitted=(
+            Admission(slot_id=0, tokens=(70, 130, 5), sampling=SamplingParams()),
+        ),
+    )
+    d.admit(plan)
+    local = d.token_counts_in_local_range(0)
+    # 70 in rank1 range -> local 6; 130 and 5 belong to rank0 -> dropped.
+    assert local == {6: 1}

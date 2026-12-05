@@ -46,10 +46,14 @@ class TPDriver:
         vocab_end: int,
         eos_token_id: int,
         watchdog=None,
+        vocab_starts: tuple[int, ...] | None = None,
     ):
         self.tp_rank = tp_rank
         self.tp_size = tp_size
         self.group = group
+        # Per-rank vocab_start table for greedy local->global argmax
+        # resolution (step_loop._reduce_greedy_pairs). Required for tp>1.
+        self.vocab_starts = vocab_starts
         self.table = SlotTokenTable(max_slots)
         self.vocab_start = vocab_start
         self.vocab_end = vocab_end
@@ -100,11 +104,19 @@ class TPDriver:
         return tuple(due)
 
     def token_counts_in_local_range(self, slot_id: int) -> dict[int, int]:
+        # Returns LOCAL shard indices (apply_local_penalties indexes the
+        # local logits row directly). History keys are GLOBAL token ids;
+        # the shrink to this rank's range and the shift to local coords
+        # MUST happen together — returning global keys would make rank0
+        # penalize the right positions only by luck (start == 0) and
+        # every other rank apply zero penalties.
         counts = self._token_counts.get(slot_id)
         if not counts:
             return {}
         return {
-            t: c for t, c in counts.items() if self.vocab_start <= t < self.vocab_end
+            t - self.vocab_start: c
+            for t, c in counts.items()
+            if self.vocab_start <= t < self.vocab_end
         }
 
     def record_sampled(self, plan: StepPlan, sampled_tokens) -> None:
