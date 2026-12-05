@@ -8,10 +8,15 @@ import mlx.core as mx
 logger = logging.getLogger(__name__)
 
 _SORT_ENV = "FUSION_MOE_FFN_SORT"
-# rows >= this use the sorted-panel kernels (same-expert row quads). Below it
-# the unsorted path wins (sort + inverse-permute overhead not worth it; at
-# rows=512 sorted panels lose ~58% to stock on M5 Max op-level).
-_SORT_MIN_ROWS = 1024
+# Sorted-panel kernels are env-forced only. FALSIFIED as a default on M5 Max
+# (interleaved paired protocol, 20 rounds, op-level): s4 loses to unsorted at
+# rows>=768 in 0/20 rounds (+13% to +27%); s2 wins only at rows=512 (-8%,
+# 19/20). The sort + inverse-permute + panel-overhead never pays for itself
+# here; earlier sequential-run "wins" were thermal-ordering artifacts (all
+# arms slowed ~3x together, per-arm ordering flipped between runs). Set
+# FUSION_MOE_FFN_SORT=1|4 to force s2/s4 on devices where weight-traffic
+# amortization may behave differently (e.g. lower-memory-bound machines).
+_SORT_MIN_ROWS = 1 << 30
 
 try:
     from . import _ext
