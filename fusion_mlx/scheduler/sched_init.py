@@ -348,6 +348,17 @@ def __init__(
     # True), SSD-backed when paged_ssd_cache_dir is also set. Previously gated
     # solely on paged_ssd_cache_dir, which left the default (no SSD dir) with
     # block_aware_cache=None and cached_tokens always 0 (#KV-Cache-0).
+    # D2.1: TieredCache coordinator (hot paged_cache -> cold paged_ssd).
+    # Activated in _init_tiered_cache when both layers exist and
+    # FUSION_MLX_TIERED_CACHE != "0" (default ON). None until then.
+    # Initialized unconditionally (#1844): the full-step path reads
+    # _tiered_cache_manager even when prefix caching is disabled.
+    self._tiered_cache_manager = None
+    # D2.8/G13: multi-cache rollback manager — activated alongside
+    # tiered cache, registers every leaf cache (paged/paged_ssd/
+    # prefix) for atomic rollback on composite-generation failure.
+    self._rollback_manager = None
+
     if self.config.enable_prefix_cache or self.config.paged_ssd_cache_dir:
         # Calculate max_blocks automatically if not specified
         if self.config.max_cache_blocks is not None:
@@ -358,15 +369,6 @@ def __init__(
             )
         else:
             max_blocks = self._calculate_max_blocks()
-
-        # D2.1: TieredCache coordinator (hot paged_cache -> cold paged_ssd).
-        # Activated in _init_tiered_cache when both layers exist and
-        # FUSION_MLX_TIERED_CACHE != "0" (default ON). None until then.
-        self._tiered_cache_manager = None
-        # D2.8/G13: multi-cache rollback manager — activated alongside
-        # tiered cache, registers every leaf cache (paged/paged_ssd/
-        # prefix) for atomic rollback on composite-generation failure.
-        self._rollback_manager = None
 
         # Initialize paged cache manager for block metadata
         self.paged_cache_manager = PagedCacheManager(
@@ -449,6 +451,68 @@ def __init__(
     # Streaming detokenizers for proper UTF-8 handling (one per active request)
     # NOTE: No pooling - each request gets a fresh instance to prevent state contamination
     self._request_detokenizers: dict[str, Any] = {}  # request_id → active detokenizer
+
+    # Tensor-parallel step driver (plan v4 §六). tp_size == 1 keeps the
+    # plain path untouched (zero overhead). >1 requires the process to
+    # run under mlx.launch; the driver owns the slot table, EOS lag
+    # releases, and the step watchdog. Fail visibly — a silent tp1
+    # fallback under a sharded checkpoint would serve garbage logits.
+    self.tp_driver = None
+    if self.config.tp_size > 1:
+        import mlx.core as mx
+
+        if not mx.distributed.is_available():
+            raise RuntimeError(
+                "tp_size>1 requires a distributed ring (run under mlx.launch)"
+            )
+        group = mx.distributed.init()
+        if group.size() != self.config.tp_size:
+            raise RuntimeError(
+                f"tp_size={self.config.tp_size} != ring size {group.size()}"
+            )
+        from ..tp.async_control import StepWatchdog, dynamic_step_timeout
+        from ..tp.driver import TPDriver
+
+        vocab = (
+            int(model.config.vocab_size)
+            if hasattr(model, "config") and hasattr(model.config, "vocab_size")
+            else 0
+        )
+        if vocab <= 0:
+            raise RuntimeError("tp_size>1 could not resolve model vocab_size")
+        per = vocab // self.config.tp_size
+        eos_id = (
+            getattr(tokenizer, "eos_token_id", None) if tokenizer is not None else None
+        )
+        watchdog = StepWatchdog(
+            timeout_fn=lambda: dynamic_step_timeout(
+                float(getattr(self.config, "tp_step_timeout_s", 30.0)), (), 0
+            )
+        )
+        # NOTE: not started here. The watchdog os._exit()s on a stale
+        # heartbeat; it only becomes safe once the per-step loop drives
+        # run_tp_step() (M3 serve wiring) which heartbeats every step.
+        self.tp_driver = TPDriver(
+            tp_rank=group.rank(),
+            tp_size=group.size(),
+            group=group,
+            max_slots=max(2 * self.config.max_num_seqs, 64),
+            vocab_start=group.rank() * per,
+            vocab_end=(
+                (group.rank() + 1) * per
+                if group.rank() < self.config.tp_size - 1
+                else vocab
+            ),
+            eos_token_id=int(eos_id) if eos_id is not None else -1,
+            watchdog=watchdog,
+        )
+        logger.info(
+            "tp driver online: rank %d/%d vocab [%d, %d)",
+            group.rank(),
+            group.size(),
+            self.tp_driver.vocab_start,
+            self.tp_driver.vocab_end,
+        )
 
     # Protocol-specific output parser support (e.g. Harmony, Gemma 4)
     self._output_parser_factory: OutputParserFactory | None = None

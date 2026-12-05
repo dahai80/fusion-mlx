@@ -224,6 +224,11 @@ class SchedulerConfig:
     # R15-P1 additions
     prefix_cache_index: str = "radix"
     spec_decode: str = "none"
+    # Tensor-parallel size (plan v4 §六). 1 = plain tp1 path (zero
+    # overhead, no TPDriver). >1 = per-rank TP step driver + watchdog;
+    # the process must run under mlx.launch with a distributed ring
+    # initialized (M3 launch wiring).
+    tp_size: int = 1
     dflash_drafter_path: str = ""
     dflash2_drafter_path: str = ""
     dflash2_block_size: int = 5

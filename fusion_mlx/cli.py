@@ -1314,6 +1314,18 @@ Examples:
             "disable."
         ),
     )
+    # Tensor-parallel size (plan v4 §六). Must run under mlx.launch when >1.
+    serve_parser.add_argument(
+        "--tp-size",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "Tensor-parallel degree for sharded serving. 1 (default) = "
+            "plain tp1 path. Values >1 require the process to run under "
+            "mlx.launch with the sharded checkpoint (tp_manifest)."
+        ),
+    )
     # PFlash long-prompt prefill compression (#287). Off by default; see
     # fusion_mlx/pflash.py for the design and the prefix-cache bypass.
     _add_pflash_args(serve_parser)
