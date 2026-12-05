@@ -262,7 +262,9 @@
     const int pair = tgid / tiles;                                            \
     const int row0 = pair * 2;                                                \
     const int col = (tgid % tiles) * 256 + lane;                              \
-    const int e = indices[row0];                                              \
+    const int e0 = indices[row0];                                             \
+    const int e1 = indices[row0 + 1];                                         \
+    const bool same = (e0 == e1);                                             \
     const int m0 = perm[row0] / topk;                                         \
     const int m1 = perm[row0 + 1] / topk;                                     \
     const int kwords = k_in / 8;                                              \
@@ -277,44 +279,53 @@
     float gate_acc1 = 0.0f;                                                   \
     float up_acc0 = 0.0f;                                                     \
     float up_acc1 = 0.0f;                                                     \
-    float gx0 = 0.0f;                                                         \
-    float gx1 = 0.0f;                                                         \
-    float ux0 = 0.0f;                                                         \
-    float ux1 = 0.0f;                                                         \
     for (int g = 0; g < ngroups; ++g) {                                       \
+      float gx0 = 0.0f;                                                       \
+      float gx1 = 0.0f;                                                       \
+      float ux0 = 0.0f;                                                       \
+      float ux1 = 0.0f;                                                       \
       const int k0 = g * 64;                                                  \
-      const int sbase = (e * ngroups + g) * inter + col;                      \
-      const float gsc = static_cast<float>(gate_s[sbase]);                    \
-      const float usc = static_cast<float>(up_s[sbase]);                      \
+      const int sbase0 = (e0 * ngroups + g) * inter + col;                    \
+      const int sbase1 = (e1 * ngroups + g) * inter + col;                    \
+      const float gsc0 = static_cast<float>(gate_s[sbase0]);                  \
+      const float usc0 = static_cast<float>(up_s[sbase0]);                    \
+      const float gsc1 = same ? gsc0 : static_cast<float>(gate_s[sbase1]);    \
+      const float usc1 = same ? usc0 : static_cast<float>(up_s[sbase1]);      \
       float gq0 = 0.0f;                                                       \
       float gq1 = 0.0f;                                                       \
       float uq0 = 0.0f;                                                       \
       float uq1 = 0.0f;                                                       \
       for (int w = 0; w < 8; ++w) {                                           \
-        const uint32_t gw = gate_w[(e * kwords + g * 8 + w) * inter + col];   \
-        const uint32_t uw = up_w[(e * kwords + g * 8 + w) * inter + col];     \
+        const uint32_t gw0 = gate_w[(e0 * kwords + g * 8 + w) * inter + col]; \
+        const uint32_t uw0 = up_w[(e0 * kwords + g * 8 + w) * inter + col];   \
+        const uint32_t gw1 = same ? gw0 : gate_w[(e1 * kwords + g * 8 + w) * inter + col]; \
+        const uint32_t uw1 = same ? uw0 : up_w[(e1 * kwords + g * 8 + w) * inter + col];   \
         const int kb = k0 + w * 8;                                            \
         for (int nib = 0; nib < 8; ++nib) {                                   \
           const float xk0 = xs[0][kb + nib];                                  \
           const float xk1 = xs[1][kb + nib];                                  \
-          const float qg = static_cast<float>((gw >> (4 * nib)) & 0xF);       \
-          const float qu = static_cast<float>((uw >> (4 * nib)) & 0xF);       \
-          gq0 += xk0 * qg;                                                    \
-          gq1 += xk1 * qg;                                                    \
-          uq0 += xk0 * qu;                                                    \
-          uq1 += xk1 * qu;                                                    \
+          const float qg0 = static_cast<float>((gw0 >> (4 * nib)) & 0xF);     \
+          const float qu0 = static_cast<float>((uw0 >> (4 * nib)) & 0xF);     \
+          const float qg1 = same ? qg0 : static_cast<float>((gw1 >> (4 * nib)) & 0xF); \
+          const float qu1 = same ? qu0 : static_cast<float>((uw1 >> (4 * nib)) & 0xF); \
+          gq0 += xk0 * qg0;                                                   \
+          gq1 += xk1 * qg1;                                                   \
+          uq0 += xk0 * qu0;                                                   \
+          uq1 += xk1 * qu1;                                                   \
           gx0 += xk0;                                                         \
           gx1 += xk1;                                                         \
           ux0 += xk0;                                                         \
           ux1 += xk1;                                                         \
         }                                                                     \
       }                                                                       \
-      const float gb = static_cast<float>(gate_b[sbase]);                     \
-      const float ub = static_cast<float>(up_b[sbase]);                       \
-      gate_acc0 += gsc * gq0 + gb * gx0;                                      \
-      gate_acc1 += gsc * gq1 + gb * gx1;                                      \
-      up_acc0 += usc * uq0 + ub * ux0;                                        \
-      up_acc1 += usc * uq1 + ub * ux1;                                        \
+      const float gb0 = static_cast<float>(gate_b[sbase0]);                   \
+      const float ub0 = static_cast<float>(up_b[sbase0]);                     \
+      const float gb1 = same ? gb0 : static_cast<float>(gate_b[sbase1]);      \
+      const float ub1 = same ? ub0 : static_cast<float>(up_b[sbase1]);        \
+      gate_acc0 += gsc0 * gq0 + gb0 * gx0;                                    \
+      gate_acc1 += gsc1 * gq1 + gb1 * gx1;                                    \
+      up_acc0 += usc0 * uq0 + ub0 * ux0;                                      \
+      up_acc1 += usc1 * uq1 + ub1 * ux1;                                      \
     }                                                                         \
     const float act0 = gate_acc0 / (1.0f + exp(-gate_acc0));                  \
     const float act1 = gate_acc1 / (1.0f + exp(-gate_acc1));                  \
@@ -339,7 +350,9 @@
     const int pair = tgid / tiles;                                            \
     const int row0 = pair * 2;                                                \
     const int col = (tgid % tiles) * 256 + lane;                              \
-    const int e = indices[row0];                                              \
+    const int e0 = indices[row0];                                             \
+    const int e1 = indices[row0 + 1];                                         \
+    const bool same = (e0 == e1);                                             \
     const int kwords = inter / 8;                                             \
     const int ngroups = inter / 64;                                           \
     threadgroup float hs[2][1024];                                            \
@@ -350,30 +363,35 @@
     threadgroup_barrier(mem_flags::mem_threadgroup);                          \
     float acc0 = 0.0f;                                                        \
     float acc1 = 0.0f;                                                        \
-    float h0 = 0.0f;                                                          \
-    float h1 = 0.0f;                                                          \
     for (int g = 0; g < ngroups; ++g) {                                       \
+      float h0 = 0.0f;                                                        \
+      float h1 = 0.0f;                                                        \
       const int k0 = g * 64;                                                  \
-      const int sbase = (e * ngroups + g) * k_out + col;                      \
-      const float sc = static_cast<float>(down_s[sbase]);                     \
-      const float bs = static_cast<float>(down_b[sbase]);                     \
+      const int sbase0 = (e0 * ngroups + g) * k_out + col;                    \
+      const int sbase1 = (e1 * ngroups + g) * k_out + col;                    \
+      const float sc0 = static_cast<float>(down_s[sbase0]);                   \
+      const float bs0 = static_cast<float>(down_b[sbase0]);                   \
+      const float sc1 = same ? sc0 : static_cast<float>(down_s[sbase1]);      \
+      const float bs1 = same ? bs0 : static_cast<float>(down_b[sbase1]);      \
       float q0 = 0.0f;                                                        \
       float q1 = 0.0f;                                                        \
       for (int w = 0; w < 8; ++w) {                                           \
-        const uint32_t wd = down_w[(e * kwords + g * 8 + w) * k_out + col];   \
+        const uint32_t wd0 = down_w[(e0 * kwords + g * 8 + w) * k_out + col]; \
+        const uint32_t wd1 = same ? wd0 : down_w[(e1 * kwords + g * 8 + w) * k_out + col]; \
         const int kb = k0 + w * 8;                                            \
         for (int nib = 0; nib < 8; ++nib) {                                   \
           const float hk0 = hs[0][kb + nib];                                  \
           const float hk1 = hs[1][kb + nib];                                  \
-          const float q = static_cast<float>((wd >> (4 * nib)) & 0xF);        \
-          q0 += hk0 * q;                                                      \
-          q1 += hk1 * q;                                                      \
+          const float q0v = static_cast<float>((wd0 >> (4 * nib)) & 0xF);     \
+          const float q1v = same ? q0v : static_cast<float>((wd1 >> (4 * nib)) & 0xF); \
+          q0 += hk0 * q0v;                                                    \
+          q1 += hk1 * q1v;                                                    \
           h0 += hk0;                                                          \
           h1 += hk1;                                                          \
         }                                                                     \
       }                                                                       \
-      acc0 += sc * q0 + bs * h0;                                              \
-      acc1 += sc * q1 + bs * h1;                                              \
+      acc0 += sc0 * q0 + bs0 * h0;                                            \
+      acc1 += sc1 * q1 + bs1 * h1;                                            \
     }                                                                         \
     out[row0 * k_out + col] = acc0;                                           \
     out[(row0 + 1) * k_out + col] = acc1;                                     \
