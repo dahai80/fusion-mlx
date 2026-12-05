@@ -10,9 +10,8 @@ to None (conv/SSM is inherently causal, no padding on pipeline steps).
 
 from __future__ import annotations
 
-import pytest
-
 import mlx.core as mx
+import pytest
 
 mlx = pytest.importorskip("mlx.core")
 nn = pytest.importorskip("mlx.nn")

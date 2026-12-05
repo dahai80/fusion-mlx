@@ -388,6 +388,7 @@ def _create_batch_generator(self, sampling_params: SamplingParams) -> BatchGener
     )
 
     import time as _time
+
     _bg_t0 = _time.perf_counter()
     bg = BatchGenerator(
         model=self.model,
