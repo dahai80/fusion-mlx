@@ -14,6 +14,28 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [0.10.85] - 2026-12-06 — content-addressed KV serve wiring + MoE large-rows kernels + drafter co-train dataflow
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Content-addressed block reuse wired into the serve path (#1869): mid-prompt-edit requests warm-start from the content index (rope derotate/rerotate + splice) instead of falling straight through to full prefill | on for models passing the rope/geometry probe | set the store LRU byte budget to 0, or serve with VLM requests (always excluded) |
+| Native MoE FFN dispatch window extended from rows<=16 to rows<=512 (#1865), plus sorted-panel gate_up kernel for rows>512 (#1868) | on | remove `fusion_mlx/custom_kernels/moe_ffn/` metallib to fall back to stock path |
+| TTL sweep honors the 600s default even when per-model and global TTL are unset (#1815, test-only follow-up #1871) | on | `FUSION_MLX_DEFAULT_TTL_SECONDS=0` |
+
+### Added
+- **content-addressed KV block reuse, serve path** (#1869, closes #1862): `ContentCacheAdapter` in `cache/content_block_index.py` — model-config probe (rope theta/scale/KV geometry; disabled when absent), store-side gate (plain `KVCache` layers only, per-block geometry check, LRU byte budget on top of the block cap), and admission-time warm start: prefix blocks remapped (rope derotate + rerotate), the edited middle prefilled synchronously against that prefix (gap capped at 4 blocks), suffix blocks remapped and spliced in, then the request flows through the scheduler exactly like a `kv_resume` seed (#1299 protocol reused). No scheduler state machine changes. VLM requests excluded (content hash carries no image keys); full chained-equivalent hits defer to the paged path. 10 new unit tests in `tests/unit/test_content_cache_wiring.py`.
+- **opt-in token-trajectory harvest for drafter co-train (M-S1 step 1)** (#1859): `FUSION_MLX_SPEC_HARVEST_PATH=<dir>` gates per-stream JSONL trajectory dumps (prompt/output token ids plus per-cycle proposed/accepted/copied from the inkling2 omlx generator; copier cycles flagged so co-train can weight markov-drafter cycles separately). Local-only by design; non-fatal and off by default.
+- **inkling2 teacher-forced markov head replay on harvested trajectories (M-S1 step 2)** (#1867): `replay_stream_grads` re-runs the serving prefill for a harvested stream, walks committed cycles in order, and trains the DSpark markov head with cross-entropy against the committed continuation. Target model and draft hidden path enter the tape as constants (`stop_gradient`) so only `markov_w1` + `rnn_proj` receive gradients; serving behavior outside the chain is untouched. Per-cycle backward bounds tape growth.
+
+### Changed
+- **native MoE FFN dispatch window rows<=16 → rows<=512** (#1865): native per-expert fused kernels now cover the mid-rows regime.
+- **R=4 sorted-panel gate_up kernel for the large-rows regime** (#1868): host sorts routed rows by expert id; gate_up_s2/down_s2 process same-expert row pairs so each weight word and nibble extraction amortizes over 2 rows. Targets rows>512 where weight DRAM traffic dominates — native path measured −68% vs stock at rows=1024.
+
+### Fixed
+- **stale TTL tests aligned with #1815 semantics** (#1871): `test_ttl_skips_no_ttl_model` / `test_ttl_global_disabled_when_none` still asserted the pre-#1815 never-expire behavior; renamed/removed and a companion within-default-TTL case added. Test-only.
+
 ## [Unreleased]
 
 ### Changed
