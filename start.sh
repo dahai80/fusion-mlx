@@ -1279,7 +1279,7 @@ shift || true
 case "${cmd}" in
     start)             do_start "$@" ;;
     stop)              do_stop    ;;
-    restart)           do_restart ;;
+    restart)           do_restart "$@" ;;
     status)            show_status ;;
     log)               show_log "${1:-}" ;;
     errors)            show_errors ;;
