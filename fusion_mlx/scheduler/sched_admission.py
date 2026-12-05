@@ -217,11 +217,14 @@ def add_request(self, request: Request) -> None:
     if (
         request.prompt_cache is None
         and request.prompt_token_ids
-        and request.vlm_extra_keys_for_cache is None
+        and getattr(request, "vlm_extra_keys_for_cache", None) is None
         and self.block_aware_cache is not None
     ):
-        _warm = self.block_aware_cache.content_warm_start(request.prompt_token_ids)
-        if _warm is not None:
+        # getattr + tuple check: test fakes and partial mocks may not
+        # implement content_warm_start; absence must be a clean no-op.
+        _warm_fn = getattr(self.block_aware_cache, "content_warm_start", None)
+        _warm = _warm_fn(request.prompt_token_ids) if callable(_warm_fn) else None
+        if isinstance(_warm, tuple) and len(_warm) == 2:
             _warm_cache, _warm_tokens = _warm
             request.prompt_cache = _warm_cache
             request.cached_tokens = _warm_tokens
