@@ -1,10 +1,16 @@
 """Native per-expert fused MoE FFN kernels (affine W4, masked style)."""
 
 import logging
+import os
 
 import mlx.core as mx
 
 logger = logging.getLogger(__name__)
+
+_SORT_ENV = "FUSION_MOE_FFN_SORT"
+# rows >= this use the sorted-panel kernels (same-expert row pairs). Below it
+# the unsorted path wins (sort + inverse-permute overhead not worth it).
+_SORT_MIN_ROWS = 512
 
 try:
     from . import _ext
@@ -14,7 +20,12 @@ except Exception as exc:  # pragma: no cover - depends on local native build
 else:
     _IMPORT_ERROR = None
 
-NATIVE_SYMBOLS = ("moe_ffn_gate_up", "moe_ffn_down")
+NATIVE_SYMBOLS = (
+    "moe_ffn_gate_up",
+    "moe_ffn_down",
+    "moe_ffn_gate_up_s2",
+    "moe_ffn_down_s2",
+)
 
 
 def is_native_available() -> bool:
@@ -69,6 +80,15 @@ def moe_ffn_repack(switch_mlp):
     }
 
 
+def _sort_mode() -> str:
+    raw = os.environ.get(_SORT_ENV, "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return "off"
+    if raw in ("1", "true", "yes"):
+        return "on"
+    return "auto"
+
+
 def moe_ffn_affine(x, packed, inds, stream=None):
     """Full routed FFN over the repacked switch weights: silu(x@Wg^T)*(x@Wu^T)
     then @Wd^T for each (token, expert) pair in inds [..., topk]. `packed` is
@@ -87,6 +107,45 @@ def moe_ffn_affine(x, packed, inds, stream=None):
         # The kernels index a row-contiguous (tokens, k_in) buffer; a
         # row-contiguous (..., 1, k_in) array has exactly that layout.
         x = mx.reshape(x, (m, x.shape[-1]))
+    rows = m * topk
+    mode = _sort_mode()
+    if (
+        hasattr(_ext, "moe_ffn_gate_up_s2")
+        and (mode == "on" or (mode == "auto" and rows >= _SORT_MIN_ROWS))
+    ):
+        # Sorted-panel path: group same-expert rows so each weight word is
+        # amortized over a row pair (weight DRAM traffic dominates large
+        # batches). Output is un-permuted back to the caller's row order.
+        order = mx.argsort(flat_inds).astype(mx.int32)
+        sorted_inds = flat_inds[order]
+        hidden = _ext.moe_ffn_gate_up_s2(
+            x,
+            packed["gate_w"],
+            packed["gate_s"],
+            packed["gate_b"],
+            packed["up_w"],
+            packed["up_s"],
+            packed["up_b"],
+            sorted_inds,
+            order,
+            _scalar(topk),
+            _scalar(k_in),
+            _scalar(inter),
+            stream,
+        )
+        out = _ext.moe_ffn_down_s2(
+            hidden[0],
+            packed["down_w"],
+            packed["down_s"],
+            packed["down_b"],
+            sorted_inds,
+            _scalar(inter),
+            _scalar(k_out),
+            stream,
+        )
+        inv = mx.argsort(order).astype(mx.int32)
+        unsorted_out = mx.take(out[0], inv, axis=0)
+        return mx.reshape(unsorted_out, (*inds.shape, k_out)).astype(x.dtype)
     hidden = _ext.moe_ffn_gate_up(
         x,
         packed["gate_w"],
