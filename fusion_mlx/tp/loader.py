@@ -89,12 +89,18 @@ def _proj(names, layer_key, name, tensors, rank, tp, cfg, mode):
                 t = tensors[k]
                 out[k] = t[sl]
         return out
-    # row: in_features known from scales/gs or packing
-    in_feats = w.shape[1] * pf
+    # row: in_features known from scales/gs (packed) or the dense width
+    packed = f"{layer_key}.{name}.scales" in tensors
+    in_feats = w.shape[1] * pf if packed else w.shape[1]
     local_in = in_feats // tp
-    out[f"{layer_key}.{name}.weight"] = w[
-        :, rank * (local_in // pf) : (rank + 1) * (local_in // pf)
-    ]
+    if packed:
+        out[f"{layer_key}.{name}.weight"] = w[
+            :, rank * (local_in // pf) : (rank + 1) * (local_in // pf)
+        ]
+    else:
+        out[f"{layer_key}.{name}.weight"] = w[
+            :, rank * local_in : (rank + 1) * local_in
+        ]
     for extra in ("scales", "biases"):
         k = f"{layer_key}.{name}.{extra}"
         if k in tensors:
