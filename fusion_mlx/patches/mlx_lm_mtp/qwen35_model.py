@@ -318,6 +318,15 @@ def _patch_gated_delta_net(q35: Any) -> None:
             )
         ssm_state = cache[1] if cache else None
 
+        if isinstance(mask, str):
+            # mlx_lm "causal" sentinel (create_attention_mask returns the
+            # string for a multi-token cacheless prefill, e.g. the
+            # distributed pipeline_step #1826 mask). The conv/SSM path is
+            # inherently causal and there is no padding, so every query
+            # row is valid: nothing to zero out, and the chunk masks
+            # below derive from None (all valid).
+            mask = None
+
         if mask is not None:
             qkv = mx.where(mask[..., None], qkv, 0)
 

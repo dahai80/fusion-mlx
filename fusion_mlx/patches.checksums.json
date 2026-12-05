@@ -81,7 +81,7 @@
   "patches/mlx_lm_mtp/batch_generator.py": "ca6f41189fcd6b7bb7652faeedeef11fd2a35cb9bbf032a4f51c0f71d0467255",
   "patches/mlx_lm_mtp/cache_rollback.py": "c1619aa2076d7499e6b3a97646732bf536c7102d8c985fcd386432bb7c9ea91e",
   "patches/mlx_lm_mtp/deepseek_v4_model.py": "08c0d01c65a1cb342d8d57aae09c5c18d7694f76bf870007597ff1b1a7c076ab",
-  "patches/mlx_lm_mtp/qwen35_model.py": "e91f95908bea49cc6d69cdf3739a6ae0ca1327568090cecd32d5ed6615070e68",
+  "patches/mlx_lm_mtp/qwen35_model.py": "ca52d75cecca56dfa832fee3930dc7f6fb694d5939923542590688dc9bb570d6",
   "patches/mlx_vlm_diffusion.py": "93d68daebb316a07a05121ac3561da1dd5f7f5da42e73260c32cf540352749c5",
   "patches/mlx_vlm_minimax_m3_compat/__init__.py": "95ed50aa0fbd8e4d963597cedf5366d51d18d505981401136ebbecd4444bc5e5",
   "patches/mlx_vlm_minimax_m3_compat/vendor/UPSTREAM_REF.md": "9f46d6ec80d31687ab7987d0a4818b71109f4d6a355fdfd50ac58d6cddf8ed73",
