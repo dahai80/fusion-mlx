@@ -91,14 +91,15 @@ def test_dispatch_window(monkeypatch):
             inst, mx.zeros((n_tokens, 2304)), mx.zeros((n_tokens, 8), dtype=mx.int32)
         )
 
-    # rows=8 and rows=72 sit outside the native window (17..64): the stock
-    # gather_qmm path must run and the native affine must not be touched.
+    # rows=8 and rows=1024 sit outside the native window (17..512): the
+    # stock gather_qmm path must run and the native affine must not be touched.
     assert _call(1).shape == (1, 8, 2304)
-    assert _call(9).shape == (9, 8, 2304)
+    assert _call(128).shape == (128, 8, 2304)
     assert calls == []
-    # rows=32 sits inside the window: the native affine is called.
+    # rows=32 and rows=512 sit inside the window: the native affine runs.
     assert _call(4) == "native"
-    assert calls == ["native"]
+    assert _call(64) == "native"
+    assert calls == ["native", "native"]
 
 
 def test_in_domain_checks():
