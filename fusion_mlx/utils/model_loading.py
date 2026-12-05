@@ -448,6 +448,20 @@ def maybe_apply_pre_load_patches(
         if apply_step3p7_patch():
             logger.info("step3p7 pre-load patch applied for %s", model_name)
 
+    # qwen4 (qwen4_moe): register mlx_lm.models.qwen4_moe from the vendored
+    # port when the pinned mlx-lm lacks it. The config carries model_type
+    # "qwen4_moe" at the top level (VLM wrapper) or nested in text_config.
+    _qwen4_type = model_type
+    if _qwen4_type != "qwen4_moe":
+        text_cfg = config.get("text_config") or {}
+        if isinstance(text_cfg, dict) and text_cfg.get("model_type") == "qwen4_moe":
+            _qwen4_type = "qwen4_moe"
+    if _qwen4_type == "qwen4_moe":
+        from ..patches.qwen4 import apply_qwen4_patch
+
+        if apply_qwen4_patch():
+            logger.info("qwen4_moe pre-load patch applied for %s", model_name)
+
     if for_vlm and model_type == "diffusion_gemma":
         # mlx-vlm quantized soft-embedding dequantize needs the mode kwarg.
         from ..patches.mlx_vlm_diffusion import apply_mlx_vlm_diffusion_patch
