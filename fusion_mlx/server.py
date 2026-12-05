@@ -2379,7 +2379,9 @@ class Server:
                         except Exception:
                             pass
 
-                threading.Thread(target=_heartbeat, daemon=True, name="gpu-heartbeat").start()
+                threading.Thread(
+                    target=_heartbeat, daemon=True, name="gpu-heartbeat"
+                ).start()
                 logger.info("GPU heartbeat enabled (every %ss)", interval)
             except Exception:
                 logger.warning("failed to start GPU heartbeat", exc_info=True)
