@@ -137,6 +137,16 @@ class BlockAwarePrefixCache(CacheManager):
         self.paged_ssd_turboquant = paged_ssd_turboquant
         self.block_size = paged_cache_manager.block_size
 
+        # #1862 serve wiring: content-addressed block index (opt-in by
+        # model-config probe; disabled models are a no-op).
+        try:
+            from .content_block_index import ContentCacheAdapter
+
+            self.content_cache = ContentCacheAdapter(model, self.block_size)
+        except Exception as e:
+            logger.debug("content cache adapter unavailable: %s", e)
+            self.content_cache = None
+
         # Expected number of layers for cache validation
         self.expected_num_layers = self._get_model_num_layers(model)
 
@@ -402,6 +412,20 @@ class BlockAwarePrefixCache(CacheManager):
             "BatchTurboQuantKVCache",
             "K8V4TurboQuantKVCache",
         )
+
+    def content_warm_start(self, token_ids):
+        # #1862: admission-time warm start from the content-addressed block
+        # index. Returns (cache_list, cached_tokens) or None.
+        if self.content_cache is None or not self.content_cache.enabled:
+            return None
+        try:
+            return self.content_cache.warm_start(list(token_ids))
+        except Exception:
+            logger.warning(
+                "content warm start failed; using normal prefix path",
+                exc_info=True,
+            )
+            return None
 
     def fetch_cache(
         self,
@@ -983,6 +1007,22 @@ class BlockAwarePrefixCache(CacheManager):
                     _collect_store_arrays(block_kv_data, arrays)
                     if arrays:
                         mx.eval(*arrays)
+
+                    # #1862 serve wiring: feed the content-addressed index
+                    # with full blocks (position-independent reuse across
+                    # mid-prompt edits). Gated inside store_block.
+                    if (
+                        self.content_cache is not None
+                        and self.content_cache.enabled
+                        and len(block_tokens) == self.block_size
+                        and not extra_keys
+                    ):
+                        self.content_cache.store_block(
+                            block_tokens,
+                            block_kv_data,
+                            global_start,
+                            layer_cache_types,
+                        )
 
                     # P1-4 (catch-up G8): optionally compress this block's
                     # plain KV layers to TurboQuant packed states before the
