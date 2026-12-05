@@ -10,10 +10,12 @@
 # gather (decode) and masked-SDPA (prefill) paths.
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import mlx.core as mx
@@ -28,6 +30,8 @@ from .base import (
 from .cache import ArraysCache, CacheList, KVCache
 from .gated_delta import gated_delta_update, normalize_qk
 from .switch_layers import SwitchGLU
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["Model", "ModelArgs", "TextArgs"]
 
@@ -81,6 +85,8 @@ class TextArgs(BaseModelArgs):
     sparse_attention: bool = True
     sparse_prefill_min_context: int = 32768
     sparse_prefill_fused: bool = False
+    mtp: dict[str, Any] = field(default_factory=dict)
+    mtp_num_hidden_layers: int = 0
     rope_theta: float = field(init=False)
     partial_rotary_factor: float = field(init=False)
 
@@ -753,6 +759,8 @@ _FOLD_ONE = (
     "norm_key.weight",
     "norm_query.weight",
     "norm_conv.weight",
+    "pre_fc_norm_embedding.weight",
+    "pre_fc_norm_hidden.weight",
 )
 
 _NGRAM_CONSTANTS = (
@@ -828,10 +836,11 @@ def sanitize(model, weights: dict[str, mx.array]) -> dict[str, mx.array]:
 
     out = {}
     for k, v in weights.items():
-        # The MTP head and the vision tower are not part of this text-only
-        # port yet (P3/P4 of the port plan).
-        if k.startswith(("mtp.", "model.mtp.")):
-            continue
+        # The vision tower is not part of this text-only port (P4 cancelled:
+        # upstream qwen4_exp is text-only too). The MTP head tensors ship
+        # natively under the mtp.* prefix and match the MTPHead tree path,
+        # so they pass through untouched (fold-one / block_inject merge
+        # below apply to them exactly as to the backbone).
         if k.startswith(("model.visual.", "visual.", "vision_tower.")):
             continue
 
@@ -902,6 +911,7 @@ class Qwen4MoeModel(nn.Module):
         ids: mx.array,
         cache: list[Any] | None = None,
         input_embeddings: mx.array | None = None,
+        return_hidden: bool = False,
     ) -> mx.array:
         h = self.embed_tokens(ids) if input_embeddings is None else input_embeddings
         if cache is None:
@@ -916,7 +926,13 @@ class Qwen4MoeModel(nn.Module):
         h = mx.tile(h, (1, 1, self.hc))
         for layer, c in zip(self.layers, cache, strict=True):
             h = layer(h, mask=mask, conv_mask=conv_mask, cache=c, ids=ids)
-        return self.hyper_connection_mixer(h)
+        # The MTP draft head re-enters at full hc-bundle width, so it needs
+        # the pre-mixer state; the mixer output is the lm_head input.
+        pre_mixer = h
+        out = self.hyper_connection_mixer(h)
+        if return_hidden:
+            return out, pre_mixer
+        return out
 
 
 class Model(nn.Module):
@@ -929,17 +945,63 @@ class Model(nn.Module):
             self.lm_head = nn.Linear(
                 args.text.hidden_size, args.text.vocab_size, bias=False
             )
+        # Native MTP head: the checkpoint ships mtp.* tensors inline, so the
+        # head is part of the module tree and the standard load path
+        # (sanitize -> per-path quantize -> load_weights) fills it. No
+        # sidecar file is involved.
+        mtp_cfg = getattr(args.text, "mtp", None) or {}
+        mtp_layers = int(mtp_cfg.get("num_hidden_layers", 0) or 0) or int(
+            getattr(args.text, "mtp_num_hidden_layers", 0) or 0
+        )
+        if mtp_layers >= 1:
+            self.mtp = MTPHead(_build_mtp_text_args(args.text))
 
     def __call__(
         self,
         inputs: mx.array,
         cache: list[Any] | None = None,
         input_embeddings: mx.array | None = None,
+        return_hidden: bool = False,
     ) -> mx.array:
-        out = self.model(inputs, cache, input_embeddings)
+        out, pre_mixer = self.model(inputs, cache, input_embeddings, return_hidden=True)
         if self.args.text.tie_word_embeddings:
-            return self.model.embed_tokens.as_linear(out)
-        return self.lm_head(out)
+            logits = self.model.embed_tokens.as_linear(out)
+        else:
+            logits = self.lm_head(out)
+        if return_hidden:
+            return logits, pre_mixer
+        return logits
+
+    def mtp_forward(
+        self,
+        hidden_states: mx.array,
+        next_token_ids: mx.array,
+        mtp_cache: list[Any] | None = None,
+        return_hidden: bool = False,
+    ) -> Any:
+        head = getattr(self, "mtp", None)
+        if head is None:
+            raise ValueError("MTP head not attached; run inject_qwen4_mtp first")
+        out = head(hidden_states, next_token_ids, self.model.embed_tokens, mtp_cache)
+        if self.args.text.tie_word_embeddings:
+            logits = self.model.embed_tokens.as_linear(out)
+        else:
+            logits = self.lm_head(out)
+        if return_hidden:
+            return logits, out
+        return logits
+
+    def make_mtp_cache(self) -> list[Any]:
+        head = getattr(self, "mtp", None)
+        if head is None:
+            raise ValueError("MTP head not attached; run inject_qwen4_mtp first")
+        caches = []
+        for layer in head.layers:
+            if layer.layer_type == "full_attention":
+                caches.append(CacheList(KVCache(), KVCache()))
+            else:
+                caches.append(ArraysCache(2))
+        return caches
 
     def sanitize(self, weights: dict[str, mx.array]) -> dict[str, mx.array]:
         return sanitize(self, weights)
@@ -963,3 +1025,137 @@ class Model(nn.Module):
             else:
                 caches.append(ArraysCache(2 if layer.ple is None else 4))
         return caches
+
+
+# --- MTP head (native mtp.* tensors in the checkpoint; P3) ---
+
+
+def _build_mtp_text_args(args: TextArgs) -> TextArgs:
+    import dataclasses
+
+    mtp_cfg = getattr(args, "mtp", None) or {}
+    layer_types = list(mtp_cfg.get("layer_types") or ["full_attention"])
+    out = dataclasses.replace(
+        args,
+        layer_types=layer_types,
+        num_hidden_layers=len(layer_types),
+        ple_layer_ids=[],
+    )
+    # rope_theta is init=False (derived from rope_parameters), assign directly
+    out.rope_theta = mtp_cfg.get("rope_theta", args.rope_theta)
+    return out
+
+
+class MTPHead(nn.Module):
+    """Single-layer draft head mirroring the backbone block structure.
+
+    fc_embedding / fc_hidden project the embedding and the backbone hidden
+    state into the draft residual stream; the merged streams then run one
+    full-attention DecoderLayer (same class as the backbone) and the
+    top-level mixer, and the backbone lm_head produces the draft logits.
+    """
+
+    def __init__(self, args: TextArgs):
+        super().__init__()
+        d = args.hidden_size
+        self.hc = args.hc_count
+        hc_dim = self.hc * d
+        self.fc_embedding = nn.Linear(d, d, bias=False)
+        self.fc_hidden = nn.Linear(d, d, bias=False)
+        # Checkpoint shapes (not symmetric): the embedding-side norm runs
+        # over raw hidden_size before fc, the hidden-side norm over the
+        # hc-expanded bundle (hc_count * hidden_size) with per-stream groups.
+        self.pre_fc_norm_embedding = RMSNorm(d, eps=args.rms_norm_eps)
+        self.pre_fc_norm_hidden = RMSNorm(hc_dim, group_size=d, eps=args.rms_norm_eps)
+        self.layers = [
+            DecoderLayer(args, layer_idx=i) for i in range(args.num_hidden_layers)
+        ]
+        self.hyper_connection_mixer = GatedResidual(args, use_combine=False)
+
+    def __call__(
+        self,
+        hidden_states: mx.array,
+        next_token_ids: mx.array,
+        embed_tokens: Any,
+        mtp_cache: list[Any] | None = None,
+    ) -> mx.array:
+        # hidden_states is the backbone PRE-mixer hc-expanded state
+        # (B, S, hc_count * hidden_size): the mixer collapses the streams,
+        # the draft head must re-enter the layer at full bundle width.
+        e = embed_tokens(next_token_ids)
+        embedding = self.fc_embedding(self.pre_fc_norm_embedding(e))
+        shape = hidden_states.shape
+        branches = self.pre_fc_norm_hidden(hidden_states).reshape(
+            *shape[:-1], self.hc, shape[-1] // self.hc
+        )
+        branches = self.fc_hidden(branches)
+        h = (branches + embedding[..., None, :]).reshape(*shape[:-1], -1)
+        caches = mtp_cache if mtp_cache is not None else [None] * len(self.layers)
+        for layer, c in zip(self.layers, caches):
+            # Draft path is decode-only (S == 1): the causal constraint is
+            # trivially satisfied, no mask needed.
+            h = layer(h, mask=None, conv_mask=None, cache=c, ids=next_token_ids)
+        return self.hyper_connection_mixer(h)
+
+
+def _resolve_text_args(model: Any) -> TextArgs:
+    args = getattr(model, "args", None)
+    text = getattr(args, "text", None)
+    if text is not None:
+        return text
+    inner = getattr(model, "model", None)
+    inner_args = getattr(inner, "args", None)
+    if inner_args is not None:
+        return inner_args
+    raise ValueError("cannot resolve TextArgs from model for MTP injection")
+
+
+def inject_qwen4_mtp(
+    model: Any,
+    mtp_sidecar: str | Path | None = None,
+    *,
+    allow_random_init: bool = False,
+) -> bool:
+    """Attach the native qwen4 MTP head to a loaded Model.
+
+    The MTP tensors ship inside the main checkpoint (``mtp.*`` prefix), so
+    the head is built by ``Model.__init__`` and filled by the standard load
+    path. This hook therefore only verifies the native head is present; it
+    falls back to a random-init head solely for unit-test wiring probes.
+    """
+    if mtp_sidecar is not None:
+        logger.warning(
+            "[qwen4-mtp] mtp_sidecar ignored: qwen4 MTP weights ship in the "
+            "main checkpoint"
+        )
+    text_args = _resolve_text_args(model)
+    mtp_cfg = getattr(text_args, "mtp", None) or {}
+    num_layers = int(mtp_cfg.get("num_hidden_layers", 0) or 0) or int(
+        getattr(text_args, "mtp_num_hidden_layers", 0) or 0
+    )
+    if num_layers < 1:
+        logger.info("[qwen4-mtp] config has no MTP layers; skipping injection")
+        return False
+    if getattr(model, "mtp", None) is not None:
+        logger.info("[qwen4-mtp] native MTP head present with checkpoint weights")
+        return True
+    if not allow_random_init:
+        logger.warning(
+            "[qwen4-mtp] no native MTP head on the loaded model and "
+            "allow_random_init=False; refusing to ship a random-init head"
+        )
+        return False
+
+    model.mtp = MTPHead(_build_mtp_text_args(text_args))
+    mx.eval(model.mtp.parameters())
+    logger.warning("[qwen4-mtp] RANDOM-init MTP head (accept ~0%%); test-only path")
+    return True
+
+
+def validate_qwen4_mtp(model: Any) -> bool:
+    text_args = _resolve_text_args(model)
+    mtp_cfg = getattr(text_args, "mtp", None) or {}
+    num = int(mtp_cfg.get("num_hidden_layers", 0) or 0) or int(
+        getattr(text_args, "mtp_num_hidden_layers", 0) or 0
+    )
+    return num >= 1

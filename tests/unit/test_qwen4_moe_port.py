@@ -7,7 +7,10 @@ from fusion_mlx.patches.qwen4 import apply_qwen4_patch
 
 apply_qwen4_patch()
 
+import mlx_lm.models.qwen4_moe as _qwen4_mod  # noqa: E402
 from mlx_lm.models.qwen4_moe import Model, ModelArgs  # noqa: E402
+
+inject_qwen4_mtp = _qwen4_mod.inject_qwen4_mtp
 
 TINY = dict(
     hidden_size=64,
@@ -127,3 +130,85 @@ def test_make_cache_layout():
     # ple layer 1 (ple_layer_ids=[2]) gets 4 slots, others 2
     assert len(caches[0].cache) == 2
     assert len(caches[1].cache) == 4
+
+
+MTP_CFG = dict(
+    mtp={
+        "num_hidden_layers": 1,
+        "layer_types": ["full_attention"],
+        "rope_theta": 10000.0,
+    },
+    mtp_num_hidden_layers=1,
+)
+
+
+def tiny_mtp_model():
+    return Model(ModelArgs(model_type="qwen4_moe", text_config=dict(TINY, **MTP_CFG)))
+
+
+def test_mtp_head_attached_at_init():
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+    assert hasattr(model, "mtp")
+    assert len(model.mtp.layers) == 1
+    caches = model.make_mtp_cache()
+    assert len(caches) == 1
+    assert caches[0][0].__class__.__name__ == "KVCache"
+
+
+def test_mtp_forward_shapes():
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+    cache = model.make_cache()
+    out, hidden = model(mx.array([[1, 2, 3, 4, 5]]), cache, return_hidden=True)
+    mx.eval(out, hidden)
+    assert out.shape == (1, 5, 256)
+    # return_hidden exposes the pre-mixer hc-expanded bundle
+    assert hidden.shape == (1, 5, 128)
+    logits = model.mtp_forward(
+        hidden[:, -1:, :], mx.array([[6]]), model.make_mtp_cache()
+    )
+    mx.eval(logits)
+    assert logits.shape == (1, 1, 256)
+    assert not mx.isnan(logits).any().item()
+
+
+def test_inject_validator_paths():
+    native = tiny_mtp_model()
+    mx.eval(native.parameters())
+    assert inject_qwen4_mtp(native) is True
+
+    plain = tiny_model()
+    mx.eval(plain.parameters())
+    assert inject_qwen4_mtp(plain) is False
+    assert inject_qwen4_mtp(plain, allow_random_init=True) is False
+
+    stripped = tiny_mtp_model()
+    mx.eval(stripped.parameters())
+    del stripped.mtp
+    assert inject_qwen4_mtp(stripped, allow_random_init=True) is True
+    assert hasattr(stripped, "mtp")
+
+
+def test_sanitize_applies_mtp_fold_and_block_inject_merge():
+    model = tiny_mtp_model()
+    hc_dim = 2 * 64
+    weights = {
+        # presence of a model.language_model key arms the fold-one path
+        "model.language_model.embed_tokens.weight": mx.zeros((256, 64)),
+        "mtp.layers.0.self_attn.q_norm.weight": mx.zeros((16,)),
+        "mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight": (
+            mx.zeros((8, hc_dim))
+        ),
+        "mtp.layers.0.attn_hyper_connection.block_inject_weight.weight": (
+            mx.zeros((2, hc_dim))
+        ),
+    }
+    out = model.sanitize(weights)
+    assert "mtp.layers.0.self_attn.q_norm.weight" in out
+    assert mx.array_equal(
+        out["mtp.layers.0.self_attn.q_norm.weight"], mx.ones((16,))
+    ).item()
+    assert "mtp.layers.0.attn_hyper_connection.block_inject_weight.weight" not in out
+    merged = out["mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight"]
+    assert merged.shape == (10, hc_dim)
