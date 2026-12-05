@@ -76,6 +76,7 @@ struct ModelSettingsScreen: View {
         } label: {
             Label(String(localized: "settings.header.back_to_models",
                          defaultValue: "Back to Models",
+                         bundle: .l10n,
                          comment: "Back button label at the top of the per-model settings screen"),
                   systemImage: "chevron.left")
                 .labelStyle(.iconOnly)
@@ -207,6 +208,7 @@ private struct ProfilesTab: View {
                 scope: .preset,
                 label: String(localized: "settings.profiles.preset.label",
                               defaultValue: "Preset Profiles",
+                              bundle: .l10n,
                               comment: "Section label above the bundled preset profiles chip group"),
                 names: presetStore.entries.map(\.name),
                 activeName: vm.activeProfileState.activeName(in: .preset),
@@ -225,6 +227,7 @@ private struct ProfilesTab: View {
                 scope: .global,
                 label: String(localized: "settings.profiles.global.label",
                               defaultValue: "Global Profiles",
+                              bundle: .l10n,
                               comment: "Section label above the user-defined global profile templates chip group"),
                 names: vm.templates.filter { $0.templateScope == .global }.map(\.name),
                 activeName: vm.activeProfileState.activeName(in: .global),
@@ -242,6 +245,7 @@ private struct ProfilesTab: View {
                 scope: .model,
                 label: String(localized: "settings.profiles.model.label",
                               defaultValue: "Model Profiles · \(vm.model?.id ?? vm.modelID)",
+                              bundle: .l10n,
                               comment: "Section label for the per-model profile chip group; placeholder is the model id"),
                 names: vm.profiles
                     .filter { $0.sourceTemplate == nil }
@@ -262,13 +266,16 @@ private struct ProfilesTab: View {
             SectionHeader(
                 String(localized: "settings.profiles.server_defaults.title",
                        defaultValue: "Server Defaults",
+                       bundle: .l10n,
                        comment: "Section header above the read-only Server Defaults card"),
                 subtitle: String(localized: "settings.profiles.server_defaults.subtitle",
                                  defaultValue: "Used when no profile is set, or when a profile leaves a field empty",
+                                 bundle: .l10n,
                                  comment: "Subtitle explaining the role of the Server Defaults profile")
             ) {
                 Button(String(localized: "settings.profiles.edit_on_server",
                               defaultValue: "Edit on Server →",
+                              bundle: .l10n,
                               comment: "Plain link button that deep-links to the Server screen's Default Profile section")) {
                     onEditServer()
                 }
@@ -277,6 +284,7 @@ private struct ProfilesTab: View {
             ProfileDetailCard(
                 name: String(localized: "settings.profiles.server_default.name",
                              defaultValue: "Server Default Profile",
+                             bundle: .l10n,
                              comment: "Display name of the synthesized 'Server Default' profile card"),
                 scope: nil,
                 settings: serverDefaultsAsDict(serverDefaults),
@@ -354,6 +362,7 @@ private struct ProfilesTab: View {
                 ProfileDetailCard(
                     name: String(localized: "settings.profiles.working.name",
                                  defaultValue: "Working profile",
+                                 bundle: .l10n,
                                  comment: "Display name for the in-progress (unsaved) working profile detail card"),
                     scope: basedOn?.scope,
                     settings: vm.currentSettingsDict(),
@@ -393,6 +402,7 @@ private struct ProfilesTab: View {
                 ProfileDetailCard(
                     name: String(localized: "settings.profiles.no_profile.name",
                                  defaultValue: "No profile",
+                                 bundle: .l10n,
                                  comment: "Display name shown in the profile detail card when no profile is active"),
                     scope: nil,
                     settings: serverDefaultsAsDict(serverDefaults),
@@ -502,6 +512,7 @@ private struct BasicTab: View {
         BasicEditBanner(vm: vm, client: client)
         SectionHeader(String(localized: "settings.basic.section",
                              defaultValue: "Basic Settings",
+                             bundle: .l10n,
                              comment: "Section header above the Basic tab fields"))
 
         // Per-model fields (alias / modelType / TTL) auto-save on commit.
@@ -510,15 +521,18 @@ private struct BasicTab: View {
         ListGroup {
             Row(label: String(localized: "settings.basic.alias.label",
                               defaultValue: "Model Alias",
+                              bundle: .l10n,
                               comment: "Row label for the model alias field"),
                 sublabel: String(localized: "settings.basic.alias.sub",
                                  defaultValue: "Falls back to the model id",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the model alias field")) {
                 TextInput(text: $vm.alias, placeholder: vm.modelID, mono: true, width: 220)
                     .onSubmit { Task { await vm.save(.alias, client: client) } }
             }
             Row(label: String(localized: "settings.basic.model_type.label",
                               defaultValue: "Model Type",
+                              bundle: .l10n,
                               comment: "Row label for the model type override popup")) {
                 Popup(
                     selection: vm.bind($vm.modelTypeOverride, save: { Task { await vm.save(.modelType, client: client) } }),
@@ -528,70 +542,87 @@ private struct BasicTab: View {
             }
             Row(label: String(localized: "settings.basic.context_window.label",
                               defaultValue: "Context Window",
+                              bundle: .l10n,
                               comment: "Row label for the context window field"),
                 sublabel: String(localized: "settings.basic.context_window.sub",
                                  defaultValue: "Maximum tokens per request",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the context window field")) {
                 TextInput(text: vm.bindProfile($vm.contextLength), mono: true, suffix: "tk", width: 110)
             }
             Row(label: String(localized: "settings.basic.max_tokens.label",
                               defaultValue: "Max Tokens",
+                              bundle: .l10n,
                               comment: "Row label for the max generated tokens field"),
                 sublabel: String(localized: "settings.basic.max_tokens.sub",
                                  defaultValue: "Cap on generated tokens (empty = default)",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the max generated tokens field")) {
                 TextInput(text: vm.bindProfile($vm.maxTokens),
                           placeholder: String(localized: "settings.basic.max_tokens.placeholder",
                                               defaultValue: "Default",
+                                              bundle: .l10n,
                                               comment: "Placeholder shown when Max Tokens is empty (server default applies)"),
                           mono: true, width: 110)
             }
             Row(label: String(localized: "settings.basic.temperature.label",
                               defaultValue: "Temperature",
+                              bundle: .l10n,
                               comment: "Row label for the sampling temperature field"),
                 sublabel: String(localized: "settings.basic.temperature.sub",
                                  defaultValue: "Sampling randomness (≥ 0). 0 = deterministic.",
+                                 bundle: .l10n,
                                  comment: "Sublabel describing the temperature field range")) {
                 TextInput(text: vm.bindProfile($vm.temperature), placeholder: "0.7", mono: true, width: 90)
             }
             if !vm.isDiffusionModel {
                 Row(label: String(localized: "settings.basic.top_p.label",
                                   defaultValue: "Top P",
+                                  bundle: .l10n,
                                   comment: "Row label for the top-p nucleus sampling field"),
                     sublabel: String(localized: "settings.basic.top_p.sub",
                                      defaultValue: "Nucleus sampling cutoff (0 < p ≤ 1).",
+                                     bundle: .l10n,
                                      comment: "Sublabel describing the top-p valid range")) {
                     TextInput(text: vm.bindProfile($vm.topP), mono: true, width: 90)
                 }
                 Row(label: String(localized: "settings.basic.top_k.label",
                                   defaultValue: "Top K",
+                                  bundle: .l10n,
                                   comment: "Row label for the top-k sampling field"),
                     sublabel: String(localized: "settings.basic.top_k.sub",
                                      defaultValue: "Limit candidates to top K (positive integer).",
+                                     bundle: .l10n,
                                      comment: "Sublabel describing the top-k field")) {
                     TextInput(text: vm.bindProfile($vm.topK), mono: true, width: 90)
                 }
                 Row(label: String(localized: "settings.basic.min_p.label",
                                   defaultValue: "Min P",
+                                  bundle: .l10n,
                                   comment: "Row label for the min-p sampling field"),
                     sublabel: String(localized: "settings.basic.min_p.sub",
                                      defaultValue: "Minimum probability floor (0 ≤ p ≤ 1).",
+                                     bundle: .l10n,
                                      comment: "Sublabel describing the min-p field range")) {
                     TextInput(text: vm.bindProfile($vm.minP), mono: true, width: 90)
                 }
                 Row(label: String(localized: "settings.basic.repetition_penalty.label",
                                   defaultValue: "Repetition Penalty",
+                                  bundle: .l10n,
                                   comment: "Row label for the repetition-penalty field"),
                     sublabel: String(localized: "settings.basic.repetition_penalty.sub",
                                      defaultValue: "Penalize repeated tokens (−2 to 2).",
+                                     bundle: .l10n,
                                      comment: "Sublabel describing repetition-penalty range")) {
                     TextInput(text: vm.bindProfile($vm.repetitionPenalty), mono: true, width: 90)
                 }
                 Row(label: String(localized: "settings.basic.presence_penalty.label",
                                   defaultValue: "Presence Penalty",
+                                  bundle: .l10n,
                                   comment: "Row label for the presence-penalty field"),
                     sublabel: String(localized: "settings.basic.presence_penalty.sub",
                                      defaultValue: "Penalize tokens already present (−2 to 2).",
+                                     bundle: .l10n,
                                      comment: "Sublabel describing presence-penalty range")) {
                     TextInput(text: vm.bindProfile($vm.presencePenalty), mono: true, width: 90)
                 }
@@ -599,15 +630,18 @@ private struct BasicTab: View {
             Row(
                 label: String(localized: "settings.basic.ttl.label",
                               defaultValue: "TTL",
+                              bundle: .l10n,
                               comment: "Row label for the idle-unload TTL field"),
                 sublabel: String(localized: "settings.basic.ttl.sub",
                                  defaultValue: "Seconds before idle unload (empty = no TTL)",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the idle-unload TTL field"),
                 isLast: true
             ) {
                 TextInput(text: $vm.ttlSeconds,
                           placeholder: String(localized: "settings.basic.ttl.placeholder",
                                               defaultValue: "No TTL",
+                                              bundle: .l10n,
                                               comment: "Placeholder shown when no TTL is configured"),
                           mono: true, suffix: "s", width: 110)
                     .onSubmit { Task { await vm.save(.ttl, client: client) } }
@@ -687,6 +721,7 @@ private struct AdvancedTab: View {
         BasicEditBanner(vm: vm, client: client)
         SectionHeader(String(localized: "settings.advanced.section",
                              defaultValue: "Advanced Settings",
+                             bundle: .l10n,
                              comment: "Section header above the Advanced tab fields"))
 
         // Profile-eligible toggles use `bindProfile` — flipping them flips
@@ -696,18 +731,22 @@ private struct AdvancedTab: View {
             if !vm.isDiffusionModel {
                 Row(label: String(localized: "settings.advanced.enable_thinking.label",
                                   defaultValue: "Enable Thinking",
+                                  bundle: .l10n,
                                   comment: "Row label for the enable-thinking toggle"),
                     sublabel: String(localized: "settings.advanced.enable_thinking.sub",
                                      defaultValue: "Enable reasoning/thinking mode for this model",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the enable-thinking toggle")) {
                     Toggle("", isOn: vm.bindProfile($vm.enableThinking))
                         .labelsHidden().toggleStyle(.switch)
                 }
                 Row(label: String(localized: "settings.advanced.thinking_budget.label",
                                   defaultValue: "Thinking Budget",
+                                  bundle: .l10n,
                                   comment: "Row label for the thinking budget field"),
                     sublabel: String(localized: "settings.advanced.thinking_budget.sub",
                                      defaultValue: "Limit thinking tokens for reasoning models. Forces end of thinking when exceeded.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the thinking budget field")) {
                     HStack(spacing: 8) {
                         if vm.thinkingBudgetEnabled {
@@ -720,9 +759,11 @@ private struct AdvancedTab: View {
                 }
                 Row(label: String(localized: "settings.advanced.tool_result_limit.label",
                                   defaultValue: "Limit Tool Result Tokens",
+                                  bundle: .l10n,
                                   comment: "Row label for the tool-result token limit field"),
                     sublabel: String(localized: "settings.advanced.tool_result_limit.sub",
                                      defaultValue: "Truncate large tool results (e.g. file reads) to a token limit",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the tool-result token limit field")) {
                     HStack(spacing: 8) {
                         if vm.limitToolResults {
@@ -736,18 +777,22 @@ private struct AdvancedTab: View {
                 }
                 Row(label: String(localized: "settings.advanced.force_sampling.label",
                                   defaultValue: "Force Sampling",
+                                  bundle: .l10n,
                                   comment: "Row label for the force-sampling toggle"),
                     sublabel: String(localized: "settings.advanced.force_sampling.sub",
                                      defaultValue: "Override request sampling parameters with configured values",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the force-sampling toggle")) {
                     Toggle("", isOn: vm.bindProfile($vm.forceSampling))
                         .labelsHidden().toggleStyle(.switch)
                 }
                 Row(label: String(localized: "settings.advanced.reasoning_parser.label",
                                   defaultValue: "Reasoning Parser",
+                                  bundle: .l10n,
                                   comment: "Row label for the reasoning-parser override field"),
                     sublabel: String(localized: "settings.advanced.reasoning_parser.sub",
                                      defaultValue: "Override the chain-of-thought parser. Leave empty to use the model's default.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the reasoning-parser override field")) {
                     TextInput(text: vm.bindProfile($vm.reasoningParser),
                               placeholder: "auto", mono: true, width: 150)
@@ -755,9 +800,11 @@ private struct AdvancedTab: View {
             }
             Row(label: String(localized: "settings.advanced.pin_memory.label",
                               defaultValue: "Pin in memory",
+                              bundle: .l10n,
                               comment: "Row label for the pin-in-memory toggle"),
                 sublabel: String(localized: "settings.advanced.pin_memory.sub",
                                  defaultValue: "Keep this model resident between requests",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the pin-in-memory toggle")) {
                 Toggle("", isOn: vm.bind($vm.isPinned, save: {
                     Task { await vm.save(.isPinned, client: client) }
@@ -770,9 +817,11 @@ private struct AdvancedTab: View {
             // the server process; never propagated via profiles.
             Row(label: String(localized: "settings.advanced.trust_remote_code.label",
                               defaultValue: "Trust Remote Code",
+                              bundle: .l10n,
                               comment: "Row label for the security-sensitive trust-remote-code toggle"),
                 sublabel: String(localized: "settings.advanced.trust_remote_code.sub",
                                  defaultValue: "Execute HuggingFace custom model code. Only enable for models you trust. Per-model only — never inherited from profiles.",
+                                 bundle: .l10n,
                                  comment: "Sublabel describing the security implications of trust-remote-code"),
                 isLast: true) {
                 Toggle("", isOn: vm.bind($vm.trustRemoteCode, save: {
@@ -786,9 +835,11 @@ private struct AdvancedTab: View {
         SectionHeader(
             String(localized: "settings.advanced.chat_template.section",
                    defaultValue: "Chat Template Kwargs",
+                   bundle: .l10n,
                    comment: "Section header above the chat-template kwargs editor"),
             subtitle: String(localized: "settings.advanced.chat_template.subtitle",
                              defaultValue: "Forwarded to the model's chat template. Toggle Force to override per-request values.",
+                             bundle: .l10n,
                              comment: "Subtitle for the chat-template kwargs section")
         )
         ChatTemplateKwargsEditor(vm: vm, client: client)
@@ -797,9 +848,11 @@ private struct AdvancedTab: View {
             SectionHeader(
                 String(localized: "settings.advanced.experimental.section",
                        defaultValue: "Experimental",
+                       bundle: .l10n,
                        comment: "Section header above the Experimental settings group"),
                 subtitle: String(localized: "settings.advanced.experimental.subtitle",
                                  defaultValue: "Speculative decoding, KV-cache quantization, and other research features.",
+                                 bundle: .l10n,
                                  comment: "Subtitle for the Experimental settings section")
             )
             ExperimentalSection(vm: vm, client: client)
@@ -822,9 +875,11 @@ private struct ChatTemplateKwargsEditor: View {
                     Text(vm.chatTemplateEntries.isEmpty
                          ? String(localized: "settings.advanced.chat_template.empty",
                                   defaultValue: "No chat-template kwargs.",
+                                  bundle: .l10n,
                                   comment: "Placeholder text shown when no chat-template kwargs are configured")
                          : String(localized: "settings.advanced.chat_template.count",
                                   defaultValue: "\(vm.chatTemplateEntries.count) kwarg\(vm.chatTemplateEntries.count == 1 ? "" : "s")",
+                                  bundle: .l10n,
                                   comment: "Count summary in the chat-template editor; placeholders are the entry count and an optional plural 's'"))
                         .font(.fusionText(12))
                         .foregroundStyle(theme.textSecondary)
@@ -865,12 +920,14 @@ private struct ChatTemplateKwargsEditor: View {
             }
             Button(String(localized: "settings.advanced.chat_template.add_custom",
                           defaultValue: "custom…",
+                          bundle: .l10n,
                           comment: "Menu item for adding a custom (free-form key/value) chat-template kwarg")) {
                 vm.addKwarg(.custom)
             }
         } label: {
             Label(String(localized: "settings.advanced.chat_template.add_kwarg",
                          defaultValue: "Add kwarg",
+                         bundle: .l10n,
                          comment: "Plus-button label for adding a chat-template kwarg row"),
                   systemImage: "plus")
                 .labelStyle(.titleAndIcon)
@@ -921,6 +978,7 @@ private struct EntryEditor: View {
                 .buttonStyle(.plain)
                 .help(String(localized: "settings.advanced.chat_template.remove",
                              defaultValue: "Remove kwarg",
+                             bundle: .l10n,
                              comment: "Tooltip on the trash/xmark button that deletes a chat-template kwarg row"))
             }
             valueRow
@@ -935,14 +993,17 @@ private struct EntryEditor: View {
         case .enableThinking:
             return String(localized: "settings.advanced.chat_template.type.enable_thinking",
                           defaultValue: "ENABLE_THINKING",
+                          bundle: .l10n,
                           comment: "Eyebrow label above the enable_thinking kwarg editor")
         case .reasoningEffort:
             return String(localized: "settings.advanced.chat_template.type.reasoning_effort",
                           defaultValue: "REASONING_EFFORT",
+                          bundle: .l10n,
                           comment: "Eyebrow label above the reasoning_effort kwarg editor")
         case .custom:
             return String(localized: "settings.advanced.chat_template.type.custom",
                           defaultValue: "CUSTOM",
+                          bundle: .l10n,
                           comment: "Eyebrow label above a custom (free-form) chat-template kwarg editor")
         }
     }
@@ -973,12 +1034,14 @@ private struct EntryEditor: View {
                 TextInput(text: vm.bindProfile(binding.customKey),
                           placeholder: String(localized: "settings.advanced.chat_template.key_placeholder",
                                               defaultValue: "key",
+                                              bundle: .l10n,
                                               comment: "Placeholder for the custom kwarg key field"),
                           mono: true)
                 HStack(spacing: 8) {
                     TextInput(text: vm.bindProfile(binding.value),
                               placeholder: String(localized: "settings.advanced.chat_template.value_placeholder",
                                                   defaultValue: "value",
+                                                  bundle: .l10n,
                                                   comment: "Placeholder for the custom kwarg value field"),
                               mono: true)
                     forceCheckbox
@@ -991,6 +1054,7 @@ private struct EntryEditor: View {
         Toggle(isOn: vm.bindProfile(binding.force)) {
             Text(String(localized: "settings.advanced.chat_template.force",
                         defaultValue: "Force",
+                        bundle: .l10n,
                         comment: "Checkbox label for forcing a chat-template kwarg via forced_ct_kwargs"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textSecondary)
@@ -998,6 +1062,7 @@ private struct EntryEditor: View {
         .toggleStyle(.checkbox)
         .help(String(localized: "settings.advanced.chat_template.force.help",
                      defaultValue: "Add this key to forced_ct_kwargs so the request body can't override it.",
+                     bundle: .l10n,
                      comment: "Tooltip explaining the Force checkbox"))
     }
 }
@@ -1018,6 +1083,7 @@ private struct ExperimentalSection: View {
             // TurboQuant KV
             Row(label: String(localized: "settings.experimental.turboquant.label",
                               defaultValue: "TurboQuant KV Cache",
+                              bundle: .l10n,
                               comment: "Row label for the TurboQuant KV cache toggle"),
                 sublabel: turboquantSublabel) {
                 HStack(spacing: 8) {
@@ -1040,9 +1106,11 @@ private struct ExperimentalSection: View {
             if vm.isDSAConfigModel {
                 Row(label: String(localized: "settings.experimental.indexcache.label",
                                   defaultValue: "IndexCache",
+                                  bundle: .l10n,
                                   comment: "Row label for the DSA IndexCache toggle"),
                     sublabel: String(localized: "settings.experimental.indexcache.sub",
                                      defaultValue: "Sparse attention index cache for DSA models. THUDM/IndexCache.",
+                                     bundle: .l10n,
                                      comment: "Sublabel describing the DSA IndexCache feature")) {
                     HStack(spacing: 8) {
                         if vm.indexCacheEnabled {
@@ -1058,6 +1126,7 @@ private struct ExperimentalSection: View {
             // SpecPrefill
             Row(label: String(localized: "settings.experimental.specprefill.label",
                               defaultValue: "SpecPrefill",
+                              bundle: .l10n,
                               comment: "Row label for the SpecPrefill toggle"),
                 sublabel: specprefillSublabel) {
                 Toggle("", isOn: vm.bindProfile($vm.specprefillEnabled))
@@ -1068,9 +1137,11 @@ private struct ExperimentalSection: View {
             if vm.specprefillEnabled {
                 Row(label: String(localized: "settings.experimental.specprefill.draft.label",
                                   defaultValue: "Draft Model",
+                                  bundle: .l10n,
                                   comment: "Row label for the SpecPrefill draft-model picker"),
                     sublabel: String(localized: "settings.experimental.specprefill.draft.sub",
                                      defaultValue: "Small model sharing tokenizer with target.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the SpecPrefill draft-model picker")) {
                     Popup(
                         selection: vm.bindProfile($vm.specprefillDraftModel),
@@ -1080,6 +1151,7 @@ private struct ExperimentalSection: View {
                 }
                 Row(label: String(localized: "settings.experimental.specprefill.keep_rate.label",
                                   defaultValue: "Keep Rate",
+                                  bundle: .l10n,
                                   comment: "Row label for the SpecPrefill keep-rate dropdown")) {
                     Popup(
                         selection: vm.bindProfile($vm.specprefillKeepPct),
@@ -1089,9 +1161,11 @@ private struct ExperimentalSection: View {
                 }
                 Row(label: String(localized: "settings.experimental.specprefill.threshold.label",
                                   defaultValue: "Threshold",
+                                  bundle: .l10n,
                                   comment: "Row label for the SpecPrefill threshold field"),
                     sublabel: String(localized: "settings.experimental.specprefill.threshold.sub",
                                      defaultValue: "Min prompt tokens to trigger (shorter prompts use full prefill).",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the SpecPrefill threshold field")) {
                     TextInput(text: vm.bindProfile($vm.specprefillThreshold),
                               placeholder: "8192", mono: true, suffix: "tk", width: 110)
@@ -1101,6 +1175,7 @@ private struct ExperimentalSection: View {
             // DFlash
             Row(label: String(localized: "settings.experimental.dflash.label",
                               defaultValue: "DFlash",
+                              bundle: .l10n,
                               comment: "Row label for the DFlash toggle"),
                 sublabel: dflashSublabel) {
                 Toggle("", isOn: vm.bindProfile($vm.dflashEnabled))
@@ -1111,6 +1186,7 @@ private struct ExperimentalSection: View {
             if vm.dflashEnabled {
                 Row(label: String(localized: "settings.experimental.dflash.draft.label",
                                   defaultValue: "DFlash Draft Model",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash draft-model picker")) {
                     Popup(
                         selection: vm.bindProfile($vm.dflashDraftModel),
@@ -1120,9 +1196,11 @@ private struct ExperimentalSection: View {
                 }
                 Row(label: String(localized: "settings.experimental.dflash.draft_quant.label",
                                   defaultValue: "Draft Quantization",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash draft quantization toggle"),
                     sublabel: String(localized: "settings.experimental.dflash.draft_quant.sub",
                                      defaultValue: "Enable quantization for the draft model (weight, activation bits & group size).",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the DFlash draft quantization toggle")) {
                     Toggle("", isOn: vm.bindProfile($vm.dflashDraftQuantEnabled))
                         .labelsHidden().toggleStyle(.switch)
@@ -1130,6 +1208,7 @@ private struct ExperimentalSection: View {
                 if vm.dflashDraftQuantEnabled {
                     Row(label: String(localized: "settings.experimental.dflash.draft_quant_weight.label",
                                       defaultValue: "Weight Bits",
+                                      bundle: .l10n,
                                       comment: "Row label for the DFlash draft quantization weight bits picker")) {
                         Popup(
                             selection: vm.bindProfile($vm.dflashDraftQuantWeightBits),
@@ -1139,6 +1218,7 @@ private struct ExperimentalSection: View {
                     }
                     Row(label: String(localized: "settings.experimental.dflash.draft_quant_activation.label",
                                       defaultValue: "Activation Bits",
+                                      bundle: .l10n,
                                       comment: "Row label for the DFlash draft quantization activation bits picker")) {
                         Popup(
                             selection: vm.bindProfile($vm.dflashDraftQuantActivationBits),
@@ -1148,6 +1228,7 @@ private struct ExperimentalSection: View {
                     }
                     Row(label: String(localized: "settings.experimental.dflash.draft_quant_group.label",
                                       defaultValue: "Group Size",
+                                      bundle: .l10n,
                                       comment: "Row label for the DFlash draft quantization group size picker")) {
                         Popup(
                             selection: vm.bindProfile($vm.dflashDraftQuantGroupSize),
@@ -1158,21 +1239,26 @@ private struct ExperimentalSection: View {
                 }
                 Row(label: String(localized: "settings.experimental.dflash.max_ctx.label",
                                   defaultValue: "Max Context (fallback)",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash max-context fallback field"),
                     sublabel: String(localized: "settings.experimental.dflash.max_ctx.sub",
                                      defaultValue: "Prompts at or above this token count switch to BatchedEngine. Empty = unlimited.",
+                                     bundle: .l10n,
                                      comment: "Sublabel describing the DFlash max-context fallback")) {
                     TextInput(text: vm.bindProfile($vm.dflashMaxCtx),
                               placeholder: String(localized: "settings.experimental.dflash.max_ctx.placeholder",
                                                   defaultValue: "unlimited",
+                                                  bundle: .l10n,
                                                   comment: "Placeholder shown when DFlash max-context is unset (no cap)"),
                               mono: true, suffix: "tk", width: 130)
                 }
                 Row(label: String(localized: "settings.experimental.dflash.verify_mode.label",
                                   defaultValue: "Verify Mode",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash verifier algorithm picker"),
                     sublabel: String(localized: "settings.experimental.dflash.verify_mode.sub",
                                      defaultValue: "Verifier algorithm. \"adaptive\" shrinks block size when acceptance drops; \"off\" disables speculative verify.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the DFlash verify mode picker")) {
                     Popup(
                         selection: vm.bindProfile($vm.dflashVerifyMode),
@@ -1182,27 +1268,33 @@ private struct ExperimentalSection: View {
                 }
                 Row(label: String(localized: "settings.experimental.dflash.window_size.label",
                                   defaultValue: "Draft Window Size",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash draft sliding-attention window size field"),
                     sublabel: String(localized: "settings.experimental.dflash.window_size.sub",
                                      defaultValue: "Draft model sliding-attention window. Empty = dflash default (1024).",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the DFlash draft window size field")) {
                     TextInput(text: vm.bindProfile($vm.dflashDraftWindowSize),
                               placeholder: "1024", mono: true, width: 110)
                 }
                 Row(label: String(localized: "settings.experimental.dflash.sink_size.label",
                                   defaultValue: "Draft Sink Size",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash attention-sink tokens field"),
                     sublabel: String(localized: "settings.experimental.dflash.sink_size.sub",
                                      defaultValue: "Attention-sink tokens always kept in the window. Empty = dflash default (64).",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the DFlash draft sink size field")) {
                     TextInput(text: vm.bindProfile($vm.dflashDraftSinkSize),
                               placeholder: "64", mono: true, width: 110)
                 }
                 Row(label: String(localized: "settings.experimental.dflash.mem_cache.label",
                                   defaultValue: "DFlash in-memory cache",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash L1 in-memory cache toggle"),
                     sublabel: String(localized: "settings.experimental.dflash.mem_cache.sub",
                                      defaultValue: "DFlash L1 prefix snapshot cache in RAM.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the DFlash L1 in-memory cache toggle")) {
                     HStack(spacing: 8) {
                         if vm.dflashInMemoryCache {
@@ -1216,9 +1308,11 @@ private struct ExperimentalSection: View {
                 if vm.dflashInMemoryCache {
                     Row(label: String(localized: "settings.experimental.dflash.mem_cache_entries.label",
                                       defaultValue: "Cache Entries",
+                                      bundle: .l10n,
                                       comment: "Row label for the DFlash L1 in-memory cache max entries field"),
                         sublabel: String(localized: "settings.experimental.dflash.mem_cache_entries.sub",
                                          defaultValue: "Maximum prefix snapshots kept in RAM. Each entry stores KV + draft GDN state.",
+                                         bundle: .l10n,
                                          comment: "Sublabel for the DFlash L1 cache max entries field")) {
                         TextInput(text: vm.bindProfile($vm.dflashInMemoryCacheMaxEntries),
                                   placeholder: "4", mono: true, width: 110)
@@ -1226,6 +1320,7 @@ private struct ExperimentalSection: View {
                 }
                 Row(label: String(localized: "settings.experimental.dflash.ssd_cache.label",
                                   defaultValue: "DFlash SSD cache",
+                                  bundle: .l10n,
                                   comment: "Row label for the DFlash L2 SSD cache toggle"),
                     sublabel: dflashSsdSublabel) {
                     Toggle("", isOn: vm.bindProfile($vm.dflashSsdCache))
@@ -1235,9 +1330,11 @@ private struct ExperimentalSection: View {
                 if vm.dflashSsdCache && (vm.model?.dflashSsdCacheAvailable ?? false) {
                     Row(label: String(localized: "settings.experimental.dflash.ssd_cache_size.label",
                                       defaultValue: "SSD Cache Size",
+                                      bundle: .l10n,
                                       comment: "Row label for the DFlash L2 SSD cache disk budget field"),
                         sublabel: String(localized: "settings.experimental.dflash.ssd_cache_size.sub",
                                          defaultValue: "Disk budget for L2 spill; oldest entries are evicted when exceeded.",
+                                         bundle: .l10n,
                                          comment: "Sublabel for the DFlash SSD cache size field")) {
                         TextInput(text: vm.bindProfile($vm.dflashSsdCacheGib),
                                   placeholder: "20", mono: true, suffix: "GiB", width: 110)
@@ -1248,6 +1345,7 @@ private struct ExperimentalSection: View {
             // Native MTP
             Row(label: String(localized: "settings.experimental.mtp.label",
                               defaultValue: "Native MTP",
+                              bundle: .l10n,
                               comment: "Row label for the Native MTP toggle"),
                 sublabel: mtpSublabel) {
                 Toggle("", isOn: vm.bindProfile($vm.mtpEnabled))
@@ -1262,9 +1360,11 @@ private struct ExperimentalSection: View {
             // order / num_draft / break_even map 1:1 to those env vars.
             Row(label: String(localized: "settings.experimental.ngram_spec.label",
                               defaultValue: "N-gram Speculative",
+                              bundle: .l10n,
                               comment: "Row label for the N-gram self-speculative decode toggle"),
                 sublabel: String(localized: "settings.experimental.ngram_spec.sub",
                                  defaultValue: "Scheduler n-gram self-speculative decode. Overrides FUSION_NGRAM_SPEC_* env per model.",
+                                 bundle: .l10n,
                                  comment: "Sublabel describing the N-gram speculative decode feature")) {
                 Toggle("", isOn: vm.bindProfile($vm.ngramSpecEnabled))
                     .labelsHidden().toggleStyle(.switch)
@@ -1272,27 +1372,33 @@ private struct ExperimentalSection: View {
             if vm.ngramSpecEnabled {
                 Row(label: String(localized: "settings.experimental.ngram_spec.order.label",
                                   defaultValue: "N-gram Order",
+                                  bundle: .l10n,
                                   comment: "Row label for the N-gram spec order field"),
                     sublabel: String(localized: "settings.experimental.ngram_spec.order.sub",
                                      defaultValue: "N-gram length used to predict the next tokens. Default 5.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the N-gram spec order field")) {
                     TextInput(text: vm.bindProfile($vm.ngramSpecOrder),
                               placeholder: "5", mono: true, width: 80)
                 }
                 Row(label: String(localized: "settings.experimental.ngram_spec.num_draft.label",
                                   defaultValue: "Draft Tokens",
+                                  bundle: .l10n,
                                   comment: "Row label for the N-gram spec num-draft field"),
                     sublabel: String(localized: "settings.experimental.ngram_spec.num_draft.sub",
                                      defaultValue: "Maximum draft tokens proposed per step. Default 3.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the N-gram spec num-draft field")) {
                     TextInput(text: vm.bindProfile($vm.ngramSpecNumDraft),
                               placeholder: "3", mono: true, width: 80)
                 }
                 Row(label: String(localized: "settings.experimental.ngram_spec.break_even.label",
                                   defaultValue: "Break-even Accept Rate",
+                                  bundle: .l10n,
                                   comment: "Row label for the N-gram spec break-even field"),
                     sublabel: String(localized: "settings.experimental.ngram_spec.break_even.sub",
                                      defaultValue: "Accept-rate threshold below which n-gram spec disables itself (0–1). Default 0.5.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the N-gram spec break-even field")) {
                     TextInput(text: vm.bindProfile($vm.ngramSpecBreakEven),
                               placeholder: "0.5", mono: true, width: 80)
@@ -1303,6 +1409,7 @@ private struct ExperimentalSection: View {
             // draft-model picker and block-size field when enabled.
             Row(label: String(localized: "settings.experimental.vlm_mtp.label",
                               defaultValue: "VLM MTP",
+                              bundle: .l10n,
                               comment: "Row label for the VLM MTP toggle"),
                 sublabel: vlmMtpSublabel,
                 isLast: !vm.vlmMtpEnabled) {
@@ -1314,9 +1421,11 @@ private struct ExperimentalSection: View {
             if vm.vlmMtpEnabled {
                 Row(label: String(localized: "settings.experimental.vlm_mtp.draft.label",
                                   defaultValue: "VLM Draft Model",
+                                  bundle: .l10n,
                                   comment: "Row label for the VLM MTP draft-model picker"),
                     sublabel: String(localized: "settings.experimental.vlm_mtp.draft.sub",
                                      defaultValue: "Assistant drafter sharing the target's tokenizer.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the VLM MTP draft-model picker")) {
                     Popup(
                         selection: vm.bindProfile($vm.vlmMtpDraftModel),
@@ -1326,9 +1435,11 @@ private struct ExperimentalSection: View {
                 }
                 Row(label: String(localized: "settings.experimental.vlm_mtp.block_size.label",
                                   defaultValue: "Draft Block Size",
+                                  bundle: .l10n,
                                   comment: "Row label for the VLM MTP draft block-size field"),
                     sublabel: String(localized: "settings.experimental.vlm_mtp.block_size.sub",
                                      defaultValue: "Tokens drafted per round. Empty uses the mlx-vlm default.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the VLM MTP draft block-size field"),
                     isLast: true) {
                     TextInput(text: vm.bindProfile($vm.vlmMtpDraftBlockSize),
@@ -1341,6 +1452,7 @@ private struct ExperimentalSection: View {
     private var vlmMtpOwnsSpeculativePathReason: String {
         String(localized: "settings.speculative.conflict.vlm_mtp",
                defaultValue: "Disable VLM MTP before enabling this feature.",
+               bundle: .l10n,
                comment: "Tooltip / sublabel shown when another speculative feature can't be enabled because VLM MTP is on")
     }
 
@@ -1348,6 +1460,7 @@ private struct ExperimentalSection: View {
         if vm.vlmMtpEnabled { return vlmMtpOwnsSpeculativePathReason }
         return String(localized: "settings.experimental.turboquant.sub",
                       defaultValue: "Quantize the KV cache during prefill. Saves memory at a small quality cost.",
+                      bundle: .l10n,
                       comment: "Sublabel describing TurboQuant KV cache")
     }
 
@@ -1355,6 +1468,7 @@ private struct ExperimentalSection: View {
         if vm.vlmMtpEnabled { return vlmMtpOwnsSpeculativePathReason }
         return String(localized: "settings.experimental.specprefill.sub",
                       defaultValue: "Attention-based sparse prefill for MoE/hybrid models.",
+                      bundle: .l10n,
                       comment: "Sublabel describing SpecPrefill")
     }
 
@@ -1378,6 +1492,7 @@ private struct ExperimentalSection: View {
         if vm.vlmMtpEnabled { return vlmMtpOwnsSpeculativePathReason }
         return String(localized: "settings.experimental.dflash.sub",
                       defaultValue: "Block-diffusion speculative decoding. Single-stream only (requests run one at a time).",
+                      bundle: .l10n,
                       comment: "Default sublabel for the DFlash toggle (used when the model is compatible)")
     }
 
@@ -1385,15 +1500,18 @@ private struct ExperimentalSection: View {
         if !(vm.model?.dflashSsdCacheAvailable ?? false) {
             return String(localized: "settings.experimental.dflash.ssd_cache.sub.unavailable",
                           defaultValue: "Enable the global paged SSD cache directory first.",
+                          bundle: .l10n,
                           comment: "Sublabel for the DFlash SSD cache row when the global SSD cache directory isn't configured")
         }
         if !vm.dflashInMemoryCache {
             return String(localized: "settings.experimental.dflash.ssd_cache.sub.needs_l1",
                           defaultValue: "Requires the in-memory cache to be enabled.",
+                          bundle: .l10n,
                           comment: "Sublabel for the DFlash SSD cache row when the L1 in-memory cache is off")
         }
         return String(localized: "settings.experimental.dflash.ssd_cache.sub",
                       defaultValue: "L2 spill of evicted L1 entries to disk.",
+                      bundle: .l10n,
                       comment: "Default sublabel for the DFlash SSD cache toggle")
     }
 
@@ -1412,6 +1530,7 @@ private struct ExperimentalSection: View {
         }
         return String(localized: "settings.experimental.mtp.sub",
                       defaultValue: "Multi-token prediction. Speeds generation when the model supports it.",
+                      bundle: .l10n,
                       comment: "Default sublabel for the Native MTP toggle")
     }
 
@@ -1423,6 +1542,7 @@ private struct ExperimentalSection: View {
         if let reason = vm.vlmMtpConflictReason { return reason }
         return String(localized: "settings.experimental.vlm_mtp.sub",
                       defaultValue: "Multi-token prediction for vision-language models via an assistant drafter.",
+                      bundle: .l10n,
                       comment: "Default sublabel for the VLM MTP toggle")
     }
 }
@@ -1443,10 +1563,12 @@ enum SamplingValidator {
     static func temperature(_ raw: String) -> Result<Double?, SamplingValidationError> {
         let label = String(localized: "settings.validator.temperature.name",
                            defaultValue: "Temperature",
+                           bundle: .l10n,
                            comment: "Field name embedded in validation errors for temperature")
         return parseDouble(raw, label: label) { v in
             v >= 0 ? nil : String(localized: "settings.validator.temperature.range",
                                   defaultValue: "Temperature must be ≥ 0.",
+                                  bundle: .l10n,
                                   comment: "Validation error when temperature is below the allowed range")
         }
     }
@@ -1454,10 +1576,12 @@ enum SamplingValidator {
     static func topP(_ raw: String) -> Result<Double?, SamplingValidationError> {
         let label = String(localized: "settings.validator.top_p.name",
                            defaultValue: "Top P",
+                           bundle: .l10n,
                            comment: "Field name embedded in validation errors for top-p")
         return parseDouble(raw, label: label) { v in
             (v > 0 && v <= 1) ? nil : String(localized: "settings.validator.top_p.range",
                                              defaultValue: "Top P must be in (0, 1].",
+                                             bundle: .l10n,
                                              comment: "Validation error when top-p falls outside the allowed range")
         }
     }
@@ -1465,10 +1589,12 @@ enum SamplingValidator {
     static func minP(_ raw: String) -> Result<Double?, SamplingValidationError> {
         let label = String(localized: "settings.validator.min_p.name",
                            defaultValue: "Min P",
+                           bundle: .l10n,
                            comment: "Field name embedded in validation errors for min-p")
         return parseDouble(raw, label: label) { v in
             (v >= 0 && v <= 1) ? nil : String(localized: "settings.validator.min_p.range",
                                               defaultValue: "Min P must be in [0, 1].",
+                                              bundle: .l10n,
                                               comment: "Validation error when min-p falls outside the allowed range")
         }
     }
@@ -1479,11 +1605,13 @@ enum SamplingValidator {
         guard let v = Int(t) else {
             return .failure(.init(message: String(localized: "settings.validator.top_k.integer",
                                                   defaultValue: "Top K must be an integer.",
+                                                  bundle: .l10n,
                                                   comment: "Validation error when top-k isn't an integer")))
         }
         guard v >= 1 else {
             return .failure(.init(message: String(localized: "settings.validator.top_k.positive",
                                                   defaultValue: "Top K must be a positive integer.",
+                                                  bundle: .l10n,
                                                   comment: "Validation error when top-k isn't positive")))
         }
         return .success(v)
@@ -1493,6 +1621,7 @@ enum SamplingValidator {
         parseDouble(raw, label: name) { v in
             (v >= -2 && v <= 2) ? nil : String(localized: "settings.validator.penalty.range",
                                                defaultValue: "\(name) must be in [-2, 2].",
+                                               bundle: .l10n,
                                                comment: "Validation error when a penalty field is outside [-2,2]; placeholder is the field name")
         }
     }
@@ -1507,6 +1636,7 @@ enum SamplingValidator {
         guard let v = Double(t) else {
             return .failure(.init(message: String(localized: "settings.validator.must_be_number",
                                                   defaultValue: "\(label) must be a number.",
+                                                  bundle: .l10n,
                                                   comment: "Validation error when a sampling field isn't a number; placeholder is the field name")))
         }
         if let msg = check(v) { return .failure(.init(message: msg)) }

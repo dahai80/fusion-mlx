@@ -68,14 +68,17 @@ enum ModelCardTab: Hashable, CaseIterable {
         case .card:
             return String(localized: "downloads.card.tab.card",
                           defaultValue: "Model Card",
+                          bundle: .l10n,
                           comment: "Tab label in the model card sheet for the README content")
         case .files:
             return String(localized: "downloads.card.tab.files",
                           defaultValue: "Files",
+                          bundle: .l10n,
                           comment: "Tab label in the model card sheet for the repo file list")
         case .tags:
             return String(localized: "downloads.card.tab.tags",
                           defaultValue: "Tags",
+                          bundle: .l10n,
                           comment: "Tab label in the model card sheet for the repo tag list")
         }
     }
@@ -164,6 +167,7 @@ struct ModelCardSheet: View {
             .keyboardShortcut(.cancelAction)
             .help(String(localized: "downloads.card.close",
                          defaultValue: "Close",
+                         bundle: .l10n,
                          comment: "Tooltip on the model card sheet's close button"))
         }
         .padding(.horizontal, 20)
@@ -313,6 +317,7 @@ struct ModelCardSheet: View {
                 .foregroundStyle(theme.warningText)
             Text(String(localized: "downloads.card.lora_warning",
                         defaultValue: "This is a LoRA adapter. It needs a compatible base model to run — downloading on its own won't load in FusionMLX.",
+                        bundle: .l10n,
                         comment: "Warning banner shown in the model card sheet when the repo is an adapter rather than a full model"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.text)
@@ -342,6 +347,7 @@ struct ModelCardSheet: View {
                     .foregroundStyle(theme.textTertiary)
                 Text(String(localized: "downloads.card.empty",
                             defaultValue: "This model doesn't ship a README.",
+                            bundle: .l10n,
                             comment: "Empty state shown when the upstream repo has no model card"))
                     .font(.fusionText(13))
                     .foregroundStyle(theme.textSecondary)
@@ -368,6 +374,7 @@ struct ModelCardSheet: View {
                 symbol: "doc.text.below.ecg",
                 message: String(localized: "downloads.card.files.empty",
                                 defaultValue: "No files reported.",
+                                bundle: .l10n,
                                 comment: "Empty state in the Files tab when the upstream API doesn't list any files")
             )
         } else {
@@ -409,6 +416,7 @@ struct ModelCardSheet: View {
                 symbol: "tag",
                 message: String(localized: "downloads.card.tags.empty",
                                 defaultValue: "No tags.",
+                                bundle: .l10n,
                                 comment: "Empty state in the Tags tab when the upstream API doesn't list any tags")
             )
         } else {
@@ -483,6 +491,7 @@ struct ModelCardSheet: View {
                 } label: {
                     Label(String(localized: "downloads.card.download",
                                  defaultValue: "Download",
+                                 bundle: .l10n,
                                  comment: "Primary button in the model card sheet that starts downloading the displayed model"),
                           systemImage: "icloud.and.arrow.down")
                         .labelStyle(.titleAndIcon)
@@ -500,6 +509,7 @@ struct ModelCardSheet: View {
     private var viewUpstreamLabel: String {
         String(localized: "downloads.card.view_upstream",
                defaultValue: "View on \(target.source.displayName)",
+               bundle: .l10n,
                comment: "Link button in the model card sheet that opens the upstream model page; placeholder is 'Hugging Face' or 'ModelScope'")
     }
 
@@ -510,6 +520,7 @@ struct ModelCardSheet: View {
             ProgressView()
             Text(String(localized: "downloads.card.loading",
                         defaultValue: "Loading model card…",
+                        bundle: .l10n,
                         comment: "Status text shown while the model README is being fetched"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textSecondary)
@@ -524,6 +535,7 @@ struct ModelCardSheet: View {
                 .foregroundStyle(theme.redDot)
             Text(String(localized: "downloads.card.error",
                         defaultValue: "Couldn't load model card",
+                        bundle: .l10n,
                         comment: "Title shown in the model card sheet when the fetch failed"))
                 .font(.fusionText(13, weight: .semibold))
                 .foregroundStyle(theme.text)
@@ -534,6 +546,7 @@ struct ModelCardSheet: View {
                 .textSelection(.enabled)
             Button(String(localized: "downloads.card.retry",
                           defaultValue: "Retry",
+                          bundle: .l10n,
                           comment: "Retry button shown after the model card fetch failed")) {
                 Task { await load() }
             }

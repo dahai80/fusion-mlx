@@ -49,9 +49,11 @@ private struct APIKeySection: View {
         SectionHeader(
             String(localized: "security.section.api_key",
                    defaultValue: "API Key",
+                   bundle: .l10n,
                    comment: "Section header for the API key editor"),
             subtitle: String(localized: "security.section.api_key.sub",
                              defaultValue: "Required to authenticate /v1 requests and admin sessions",
+                             bundle: .l10n,
                              comment: "Subtitle for the API key section header")
         )
 
@@ -91,15 +93,18 @@ private struct APIKeyEditorRow: View {
         vm.apiKeySet
             ? String(localized: "security.api_key.sublabel.set",
                      defaultValue: "Used to authenticate /v1 and admin requests. ≥ 4 printable chars, no whitespace.",
+                     bundle: .l10n,
                      comment: "Sublabel below the API key field when a key is already configured")
             : String(localized: "security.api_key.sublabel.unset",
                      defaultValue: "Set one before exposing the server. ≥ 4 printable chars, no whitespace.",
+                     bundle: .l10n,
                      comment: "Sublabel below the API key field when no key is configured")
     }
 
     var body: some View {
         Row(label: String(localized: "security.api_key.row_label",
                           defaultValue: "API Key",
+                          bundle: .l10n,
                           comment: "Row label for the API key editor"),
             sublabel: sublabel, isLast: true) {
             HStack(spacing: 6) {
@@ -109,15 +114,18 @@ private struct APIKeyEditorRow: View {
                            help: showKey
                                 ? String(localized: "security.api_key.hide",
                                           defaultValue: "Hide key",
+                                          bundle: .l10n,
                                           comment: "Tooltip on the eye button when the API key is visible")
                                 : String(localized: "security.api_key.show",
                                           defaultValue: "Show key",
+                                          bundle: .l10n,
                                           comment: "Tooltip on the eye button when the API key is masked")) {
                     showKey.toggle()
                 }
                 iconButton(systemName: "arrow.triangle.2.circlepath",
                            help: String(localized: "security.api_key.generate",
                                         defaultValue: "Generate a random key",
+                                        bundle: .l10n,
                                         comment: "Tooltip on the API key regenerate button")) {
                     draft = APIKeyGenerator.random()
                     showKey = true
@@ -125,6 +133,7 @@ private struct APIKeyEditorRow: View {
                 iconButton(systemName: copied ? "checkmark" : "document.on.document",
                            help: String(localized: "security.api_key.copy",
                                         defaultValue: "Copy to clipboard",
+                                        bundle: .l10n,
                                         comment: "Tooltip on the API key copy button"),
                            tint: copied ? theme.successText : theme.textSecondary,
                            disabled: draft.isEmpty) {
@@ -134,9 +143,11 @@ private struct APIKeyEditorRow: View {
                     Button(saving
                            ? String(localized: "security.api_key.saving",
                                     defaultValue: "Saving…",
+                                    bundle: .l10n,
                                     comment: "API key save button label while a save is in progress")
                            : String(localized: "security.api_key.save",
                                     defaultValue: "Save",
+                                    bundle: .l10n,
                                     comment: "API key save button label when changes are pending")) {
                         Task { await save() }
                     }
@@ -204,15 +215,18 @@ private struct AuthenticationSection: View {
     var body: some View {
         SectionHeader(String(localized: "security.section.authentication",
                               defaultValue: "Authentication",
+                              bundle: .l10n,
                               comment: "Section header for the authentication settings"))
 
         ListGroup {
             Row(
                 label: String(localized: "security.auth.disable_verify",
                               defaultValue: "Disable API Key Verification",
+                              bundle: .l10n,
                               comment: "Row label for the toggle that disables API key verification"),
                 sublabel: String(localized: "security.auth.disable_verify.sub",
                                  defaultValue: "Allow unauthenticated /v1 and admin requests. Use for development only.",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the disable API key verification toggle"),
                 isLast: true
             ) {
@@ -241,9 +255,11 @@ private struct SubKeysSection: View {
         SectionHeader(
             String(localized: "security.section.sub_keys",
                    defaultValue: "Sub Keys",
+                   bundle: .l10n,
                    comment: "Section header for the sub-keys list"),
             subtitle: String(localized: "security.section.sub_keys.sub",
                              defaultValue: "Issue scoped keys for individual apps or users. Sub keys cannot grant admin access.",
+                             bundle: .l10n,
                              comment: "Subtitle for the Sub Keys section")
         ) {
             Button {
@@ -251,6 +267,7 @@ private struct SubKeysSection: View {
             } label: {
                 Label(String(localized: "security.sub_keys.new",
                              defaultValue: "New",
+                             bundle: .l10n,
                              comment: "Button to open the sub-key create form"),
                       systemImage: "plus")
                     .labelStyle(.titleAndIcon)
@@ -262,22 +279,27 @@ private struct SubKeysSection: View {
             if showCreate {
                 Row(label: String(localized: "security.sub_keys.name_label",
                                   defaultValue: "Name",
+                                  bundle: .l10n,
                                   comment: "Row label for sub-key name input"),
                     sublabel: String(localized: "security.sub_keys.name_sub",
                                      defaultValue: "Optional human-readable label",
+                                     bundle: .l10n,
                                      comment: "Sublabel for sub-key name input")) {
                     TextInput(text: $newName,
                               placeholder: String(localized: "security.sub_keys.name_placeholder",
                                                   defaultValue: "Claude Code on laptop",
+                                                  bundle: .l10n,
                                                   comment: "Placeholder text for sub-key name input"),
                               width: 220)
                 }
                 Row(label: String(localized: "security.sub_keys.key_label",
                                   defaultValue: "Key",
+                                  bundle: .l10n,
                                   comment: "Row label for sub-key value input")) {
                     TextInput(text: $newKey,
                               placeholder: String(localized: "security.sub_keys.key_placeholder",
                                                   defaultValue: "sk-fusion-sub-…",
+                                                  bundle: .l10n,
                                                   comment: "Placeholder text inside the sub-key value input"),
                               mono: true, width: 220)
                 }
@@ -286,6 +308,7 @@ private struct SubKeysSection: View {
                         Spacer()
                         Button(String(localized: "common.cancel",
                                       defaultValue: "Cancel",
+                                      bundle: .l10n,
                                       comment: "Common cancel button label")) {
                             showCreate = false
                             newName = ""
@@ -294,6 +317,7 @@ private struct SubKeysSection: View {
                         .buttonStyle(.fusion(.plain, size: .small))
                         Button(String(localized: "common.create",
                                       defaultValue: "Create",
+                                      bundle: .l10n,
                                       comment: "Common create button label")) {
                             Task {
                                 let ok = await vm.createSubKey(
@@ -316,6 +340,7 @@ private struct SubKeysSection: View {
                 FreeRow(isLast: true) {
                     Text(String(localized: "security.sub_keys.empty",
                                 defaultValue: "No sub keys yet.",
+                                bundle: .l10n,
                                 comment: "Empty-state text shown when there are no sub-keys"))
                         .font(.fusionText(12))
                         .foregroundStyle(theme.textTertiary)
@@ -331,6 +356,7 @@ private struct SubKeysSection: View {
                                 Text(sub.name.isEmpty
                                      ? String(localized: "security.sub_keys.unnamed",
                                               defaultValue: "(unnamed)",
+                                              bundle: .l10n,
                                               comment: "Fallback display name for a sub-key with no name set")
                                      : sub.name)
                                     .font(.fusionText(13, weight: .medium))
@@ -353,6 +379,7 @@ private struct SubKeysSection: View {
                             .buttonStyle(.fusion(.plain, size: .small))
                             .help(String(localized: "security.sub_keys.revoke",
                                          defaultValue: "Revoke",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the sub-key delete button"))
                         }
                     }
@@ -365,6 +392,7 @@ private struct SubKeysSection: View {
         guard !iso.isEmpty else {
             return String(localized: "security.sub_keys.created_unknown",
                           defaultValue: "Created · unknown",
+                          bundle: .l10n,
                           comment: "Sub-key created-at text when the timestamp is unavailable")
         }
         let isoFormatter = ISO8601DateFormatter()
@@ -373,6 +401,7 @@ private struct SubKeysSection: View {
         guard let date else {
             return String(localized: "security.sub_keys.created_raw",
                           defaultValue: "Created · \(iso)",
+                          bundle: .l10n,
                           comment: "Sub-key created-at text when the timestamp can't be parsed; placeholder is the raw ISO string")
         }
         let f = DateFormatter()
@@ -380,6 +409,7 @@ private struct SubKeysSection: View {
         f.timeStyle = .short
         return String(localized: "security.sub_keys.created_at",
                       defaultValue: "Created · \(f.string(from: date))",
+                      bundle: .l10n,
                       comment: "Sub-key created-at text; placeholder is the formatted date and time")
     }
 }

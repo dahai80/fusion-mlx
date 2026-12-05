@@ -16,6 +16,14 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Changed
+- **macOS app: bilingual UI with live switching + out-of-box onboarding.** The app now ships full Simplified Chinese alongside English (1,074 strings) and switches instantly from the window toolbar, the Welcome window or the menubar's Language submenu — no relaunch, so the managed server keeps serving. Sidebar reordered by frequency of use (Overview → Models → Server → Tools → General). Welcome flow trimmed to intro → setup (now with download source) → your Mac → starter model → done; the last step opens the app on Downloads/Models instead of sending users to the web dashboard.
+
+### Fixed
+- **macOS app onboarding:** the chosen model download source was never saved; recommended-model downloads were fired before the server existed and always failed; the "Server & Performance" / "Advanced Features" fields on the recommendation step were never applied (removed); recommendations pointed at GGUF and full-precision repos (now verified MLX 4-bit / MXFP4 repos); the Agent use-case card had no icon.
+- **macOS app copy:** 39 stale English catalog values overrode the code (e.g. "Default 8000", "Welcome to oMLX", "Install & Restart" on a button that opens a review sheet); the Chinese catalog leaked raw keys such as `downloads.card.view_upstream`.
+- **macOS app:** Start/Restart failures in the server card are shown instead of being silently dropped; the empty model library and idle Overview now link to Downloads/Models; the library no longer repeats each model id twice and the delete icon stays quiet until hovered.
+
 ## [0.10.84] - 2026-12-04 — doctor native-kernel visibility + restart-stable distributed model resolution
 
 ### Behavior changes this release

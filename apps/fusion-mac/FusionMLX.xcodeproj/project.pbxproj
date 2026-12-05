@@ -41,6 +41,7 @@
 		4A618D628E1742FE88C4803D /* Row.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2D419BF0DFC285AF78FE05 /* Row.swift */; };
 		4CB169C49B7322D5FF9A57F9 /* HFUploadDTO.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32499262B6298FB589DABE46 /* HFUploadDTO.swift */; };
 		4CBF232D37F8E3DCAC1A5C04 /* ModelSettingsScreenVMTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFAAB01DD42A4D8E31F65B9D /* ModelSettingsScreenVMTests.swift */; };
+		4CC3F24B255EE4BF5340ED48 /* LanguageMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A80E9F8A8656FA3E75A19C /* LanguageMenu.swift */; };
 		4CCB4D75CAFDB5B2B2DEB2E6 /* AboutScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85B26739C55A038F8C9C4215 /* AboutScreen.swift */; };
 		4D4E964169B9715864D7FFA1 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = E8623DC40E20515FCCCD2909 /* Localizable.xcstrings */; };
 		4E24C790BDEE9FBEA5CE963D /* MigrationWizardVM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D150542A1330D4FF294700D /* MigrationWizardVM.swift */; };
@@ -54,6 +55,7 @@
 		5E6706AFADC772B86B5D322E /* ServerProcessIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97A864709CB7E69DDF4176BC /* ServerProcessIntegrationTests.swift */; };
 		62CAEF63C7976E7D053A90C2 /* APIKeyGeneratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9052969AE266F566CC4511 /* APIKeyGeneratorTests.swift */; };
 		6469C30F5FFB715DA588ACC1 /* ProfileDTO.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FFA1A10E5CE5F054E03FC5 /* ProfileDTO.swift */; };
+		6479A10BD027393AF87A19FD /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EB5DD3371A54449FF6BE2A1 /* AppLanguage.swift */; };
 		686A385B60609C0912F09A5A /* SignalHandlers.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA218187BE8C2EC1F1FADFF /* SignalHandlers.swift */; };
 		68E56A474BA17385EB21FA9A /* ModelsScreenSortingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A78D0D863615CB990040656 /* ModelsScreenSortingTests.swift */; };
 		694E514E165A4973FF0CCE2E /* PerformanceScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 893622AB7297D1634F51E99F /* PerformanceScreen.swift */; };
@@ -196,6 +198,7 @@
 		668576C3C1A17286316C0CE7 /* AccuracyBenchScreenVM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccuracyBenchScreenVM.swift; sourceTree = "<group>"; };
 		6B397A5CAF1B5E7BB99F14AD /* APIKeyGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIKeyGenerator.swift; sourceTree = "<group>"; };
 		6C382EB88A00A39C9CC19CD1 /* FusionTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FusionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		6EB5DD3371A54449FF6BE2A1 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
 		704F5EB188B3DE3765031599 /* ServerInfoDTO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerInfoDTO.swift; sourceTree = "<group>"; };
 		709D766F3B2D93F8B92595C0 /* AgentCanvasScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCanvasScreen.swift; sourceTree = "<group>"; };
 		7280267D8795B8947B15E003 /* ModelsDTO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsDTO.swift; sourceTree = "<group>"; };
@@ -235,6 +238,7 @@
 		BF1956864E08B4EB0BFCD3D1 /* FusionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FusionClient.swift; sourceTree = "<group>"; };
 		C48DA3681E97C270812C733E /* SecurityScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecurityScreen.swift; sourceTree = "<group>"; };
 		C4CF9274500B32609B4C8AC1 /* stats-session.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "stats-session.json"; sourceTree = "<group>"; };
+		C8A80E9F8A8656FA3E75A19C /* LanguageMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageMenu.swift; sourceTree = "<group>"; };
 		C94DA67D8DB168B10010221B /* ChatTemplateKwargs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTemplateKwargs.swift; sourceTree = "<group>"; };
 		CABB422F9146D21957D87B0E /* global-settings.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "global-settings.json"; sourceTree = "<group>"; };
 		CB3D3278D34980B36A677E77 /* QuantizationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuantizationScreen.swift; sourceTree = "<group>"; };
@@ -443,6 +447,7 @@
 			children = (
 				6208C5BDCBA52F4CE37346BE /* Button.swift */,
 				29D9BC617390CF7251D9885E /* CodeChip.swift */,
+				C8A80E9F8A8656FA3E75A19C /* LanguageMenu.swift */,
 				F541D618E9073F8BEA00FBFC /* ListGroup.swift */,
 				DA0B3C27488D864E22E09797 /* Popup.swift */,
 				39A1F48AE34EBE513699C0DD /* ProgressBar.swift */,
@@ -469,6 +474,7 @@
 			children = (
 				6B397A5CAF1B5E7BB99F14AD /* APIKeyGenerator.swift */,
 				F8ECB94574B2E5F7D203F619 /* AppConfig.swift */,
+				6EB5DD3371A54449FF6BE2A1 /* AppLanguage.swift */,
 				39CE36C47417968300A3033A /* ShellEnvWriter.swift */,
 			);
 			path = Config;
@@ -724,6 +730,7 @@
 				22DD0E4B78CEF0A9A6665610 /* AppConfig.swift in Sources */,
 				E4EC02DA62B08183AD216E2B /* AppControlServer.swift in Sources */,
 				6D842163B82A0DA66E7772BB /* AppDelegate.swift in Sources */,
+				6479A10BD027393AF87A19FD /* AppLanguage.swift in Sources */,
 				A61A4255C0F80565CAD4CA55 /* AppSection.swift in Sources */,
 				FBD50B3234AE73B8D2BFC415 /* AppServices.swift in Sources */,
 				D3F6D4989AD7794856F6970A /* AppUpdater.swift in Sources */,
@@ -747,6 +754,7 @@
 				4CB169C49B7322D5FF9A57F9 /* HFUploadDTO.swift in Sources */,
 				ADE405C48E62C320D1165429 /* IntegrationsScreen.swift in Sources */,
 				A4A7ACB2C93FBFE422A6DE1E /* IntegrationsScreenVM.swift in Sources */,
+				4CC3F24B255EE4BF5340ED48 /* LanguageMenu.swift in Sources */,
 				C6192C9DA0F33742687B900C /* ListGroup.swift in Sources */,
 				FC3D29A381B72394EA13989F /* LogsDTO.swift in Sources */,
 				1622DA94763B7B49434EC6FD /* LogsScreen.swift in Sources */,

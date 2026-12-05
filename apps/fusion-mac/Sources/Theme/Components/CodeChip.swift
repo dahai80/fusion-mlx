@@ -31,7 +31,7 @@ struct CodeChip: View {
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help("Click to copy")
+        .help(String(localized: "common.click_to_copy", defaultValue: "Click to copy", bundle: .l10n, comment: "Tooltip on copyable code chips"))
     }
 
     private func copy() {
@@ -54,6 +54,7 @@ struct CopyIconButton: View {
     private var helpText: String {
         String(localized: "common.copy_model_id",
                defaultValue: "Copy model ID",
+               bundle: .l10n,
                comment: "Tooltip and accessibility label for a button that copies a model identifier")
     }
 

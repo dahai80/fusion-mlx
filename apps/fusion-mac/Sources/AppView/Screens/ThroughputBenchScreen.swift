@@ -46,12 +46,15 @@ struct ThroughputBenchScreen: View {
             ScreenHeader(
                 eyebrow: String(localized: "bench.throughput.header.eyebrow",
                                 defaultValue: "Throughput Benchmark",
+                                bundle: .l10n,
                                 comment: "Eyebrow label above the Throughput Bench screen header"),
                 title: String(localized: "bench.throughput.header.title",
                               defaultValue: "Measure inference speed",
+                              bundle: .l10n,
                               comment: "Throughput Bench screen primary header"),
                 subtitle: String(localized: "bench.throughput.header.subtitle",
                                  defaultValue: "Single-request TTFT/TPOT + continuous-batching TPS, swept across context lengths and batch sizes. Results stay in memory until the screen unloads.",
+                                 bundle: .l10n,
                                  comment: "Throughput Bench screen subtitle describing the measurement sweep")
             )
 
@@ -140,11 +143,13 @@ private struct DeviceChip: View {
         if let mem = device.memoryGb, mem > 0 {
             parts.append(String(localized: "bench.throughput.device.memory",
                                 defaultValue: "\(mem) GB",
+                                bundle: .l10n,
                                 comment: "Device chip memory fragment; placeholder is the GB count"))
         }
         if let cores = device.gpuCores, cores > 0 {
             parts.append(String(localized: "bench.throughput.device.gpu_cores",
                                 defaultValue: "\(cores) GPU cores",
+                                bundle: .l10n,
                                 comment: "Device chip GPU-cores fragment; placeholder is the core count"))
         }
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
@@ -168,22 +173,27 @@ private struct ConfigurationSection: View {
         SectionHeader(
             String(localized: "bench.throughput.section.configuration",
                    defaultValue: "Configuration",
+                   bundle: .l10n,
                    comment: "Section header for the Throughput Bench configuration block"),
             subtitle: models.isEmpty
                 ? String(localized: "bench.throughput.subtitle.loading_models",
                          defaultValue: "Loading models…",
+                         bundle: .l10n,
                          comment: "Throughput Bench section subtitle while models are loading")
                 : String(localized: "bench.throughput.subtitle.model_count",
                          defaultValue: "\(models.count) model\(models.count == 1 ? "" : "s") available",
+                         bundle: .l10n,
                          comment: "Throughput Bench section subtitle showing how many models are available; placeholder is the count with pluralization")
         )
 
         ListGroup {
             Row(label: String(localized: "bench.throughput.row.model.label",
                               defaultValue: "Model",
+                              bundle: .l10n,
                               comment: "Row label for the Throughput Bench model picker"),
                 sublabel: String(localized: "bench.throughput.row.model.sub",
                                  defaultValue: "Loaded or unloaded — server will load on demand",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Throughput Bench model picker")) {
                 Popup(
                     selection: $selectedModelId,
@@ -196,9 +206,11 @@ private struct ConfigurationSection: View {
                 ChipRow(
                     title: String(localized: "bench.throughput.row.context_lengths.title",
                                   defaultValue: "Context lengths",
+                                  bundle: .l10n,
                                   comment: "Inline title above the prompt-length chip row"),
                     sublabel: String(localized: "bench.throughput.row.context_lengths.sub",
                                      defaultValue: "Prompt tokens to feed for each single-request trial",
+                                     bundle: .l10n,
                                      comment: "Sublabel under the prompt-length chip row"),
                     options: Self.promptLengthOptions,
                     selection: $promptLengths,
@@ -208,9 +220,11 @@ private struct ConfigurationSection: View {
 
             Row(label: String(localized: "bench.throughput.row.gen_length.label",
                               defaultValue: "Generation length",
+                              bundle: .l10n,
                               comment: "Row label for the Throughput Bench generation-length field"),
                 sublabel: String(localized: "bench.throughput.row.gen_length.sub",
                                  defaultValue: "Output tokens per single-request trial",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Throughput Bench generation-length field")) {
                 TextInput(
                     text: $genLength,
@@ -224,9 +238,11 @@ private struct ConfigurationSection: View {
                 ChipRow(
                     title: String(localized: "bench.throughput.row.batch_sizes.title",
                                   defaultValue: "Batch sizes",
+                                  bundle: .l10n,
                                   comment: "Inline title above the batch-size chip row"),
                     sublabel: String(localized: "bench.throughput.row.batch_sizes.sub",
                                      defaultValue: "Concurrent requests per batch in the continuous-batching phase",
+                                     bundle: .l10n,
                                      comment: "Sublabel under the batch-size chip row"),
                     options: Self.batchSizeOptions,
                     selection: $batchSizes,
@@ -243,6 +259,7 @@ private struct ConfigurationSection: View {
                         } label: {
                             Label(String(localized: "common.cancel",
                                          defaultValue: "Cancel",
+                                         bundle: .l10n,
                                          comment: "Generic Cancel button label"),
                                   systemImage: "stop.fill")
                                 .labelStyle(.titleAndIcon)
@@ -254,6 +271,7 @@ private struct ConfigurationSection: View {
                         } label: {
                             Label(String(localized: "bench.throughput.button.run",
                                          defaultValue: "Run Benchmark",
+                                         bundle: .l10n,
                                          comment: "Throughput Bench primary button that starts a sweep"),
                                   systemImage: "play.fill")
                                 .labelStyle(.titleAndIcon)
@@ -269,6 +287,7 @@ private struct ConfigurationSection: View {
     private var modelOptions: [PopupOption<String>] {
         var opts = [PopupOption(value: "", label: String(localized: "bench.throughput.model.placeholder",
                                                          defaultValue: "Select a model…",
+                                                         bundle: .l10n,
                                                          comment: "Placeholder option in the Throughput Bench model picker"))]
         opts += models.map { m in
             PopupOption(value: m.id, label: m.id)
@@ -381,12 +400,14 @@ private struct LiveProgressCard: View {
                     if resultCount == 0 {
                         Text(String(localized: "bench.throughput.progress.warming_up",
                                     defaultValue: "Warming up…",
+                                    bundle: .l10n,
                                     comment: "Throughput Bench progress label before the first result arrives"))
                             .font(.fusionText(12))
                             .foregroundStyle(theme.textSecondary)
                     } else {
                         Text(String(localized: "bench.throughput.progress.running",
                                     defaultValue: "Running… (\(resultCount) result\(resultCount == 1 ? "" : "s") so far)",
+                                    bundle: .l10n,
                                     comment: "Throughput Bench progress label with how many results have arrived; placeholder is the count with pluralization"))
                             .font(.fusionText(12))
                             .foregroundStyle(theme.textSecondary)
@@ -410,27 +431,35 @@ private struct SingleResultsTable: View {
     private let columnHeaders: [String] = [
         String(localized: "bench.throughput.single.col.test",
                defaultValue: "Test",
+               bundle: .l10n,
                comment: "Single-request results column header: test descriptor"),
         String(localized: "bench.throughput.single.col.ttft",
                defaultValue: "TTFT (ms)",
+               bundle: .l10n,
                comment: "Single-request results column header: time-to-first-token in ms"),
         String(localized: "bench.throughput.single.col.tpot",
                defaultValue: "TPOT (ms)",
+               bundle: .l10n,
                comment: "Single-request results column header: time-per-output-token in ms"),
         String(localized: "bench.throughput.single.col.pp_tps",
                defaultValue: "pp TPS",
+               bundle: .l10n,
                comment: "Single-request results column header: prompt-processing tokens-per-second"),
         String(localized: "bench.throughput.single.col.tg_tps",
                defaultValue: "tg TPS",
+               bundle: .l10n,
                comment: "Single-request results column header: token-generation tokens-per-second"),
         String(localized: "bench.throughput.single.col.e2e",
                defaultValue: "E2E (s)",
+               bundle: .l10n,
                comment: "Single-request results column header: end-to-end latency in seconds"),
         String(localized: "bench.throughput.single.col.throughput",
                defaultValue: "Throughput",
+               bundle: .l10n,
                comment: "Single-request results column header: total throughput"),
         String(localized: "bench.throughput.single.col.peak_mem",
                defaultValue: "Peak Mem",
+               bundle: .l10n,
                comment: "Single-request results column header: peak memory usage"),
     ]
 
@@ -438,9 +467,11 @@ private struct SingleResultsTable: View {
         SectionHeader(
             String(localized: "bench.throughput.section.single_results",
                    defaultValue: "Single Request Results",
+                   bundle: .l10n,
                    comment: "Section header for the Throughput Bench single-request results table"),
             subtitle: String(localized: "bench.throughput.single.subtitle",
                              defaultValue: "\(results.count) trial\(results.count == 1 ? "" : "s")",
+                             bundle: .l10n,
                              comment: "Subtitle for the single-request results table; placeholder is the count with pluralization")
         )
 
@@ -487,6 +518,7 @@ private struct SingleResultsTable: View {
         let tg = r.tg ?? 0
         return String(localized: "bench.throughput.single.test_label",
                       defaultValue: "pp \(pp) / tg \(tg)",
+                      bundle: .l10n,
                       comment: "Single-request row identifier showing prompt-processing and token-generation counts; placeholders are pp and tg integer counts")
     }
 }
@@ -502,21 +534,27 @@ private struct BatchResultsTable: View {
     private let columnHeaders: [String] = [
         String(localized: "bench.throughput.batch.col.batch",
                defaultValue: "Batch",
+               bundle: .l10n,
                comment: "Batch results column header: batch size"),
         String(localized: "bench.throughput.batch.col.tg_tps",
                defaultValue: "tg TPS",
+               bundle: .l10n,
                comment: "Batch results column header: token-generation tokens-per-second"),
         String(localized: "bench.throughput.batch.col.pp_tps",
                defaultValue: "pp TPS",
+               bundle: .l10n,
                comment: "Batch results column header: prompt-processing tokens-per-second"),
         String(localized: "bench.throughput.batch.col.avg_ttft",
                defaultValue: "avg TTFT (ms)",
+               bundle: .l10n,
                comment: "Batch results column header: average time-to-first-token in ms"),
         String(localized: "bench.throughput.batch.col.e2e",
                defaultValue: "E2E (s)",
+               bundle: .l10n,
                comment: "Batch results column header: end-to-end latency in seconds"),
         String(localized: "bench.throughput.batch.col.speedup",
                defaultValue: "Speedup",
+               bundle: .l10n,
                comment: "Batch results column header: speedup vs 1x baseline"),
     ]
 
@@ -524,9 +562,11 @@ private struct BatchResultsTable: View {
         SectionHeader(
             String(localized: "bench.throughput.section.batch_results",
                    defaultValue: "Batch Results",
+                   bundle: .l10n,
                    comment: "Section header for the Throughput Bench continuous-batching results table"),
             subtitle: String(localized: "bench.throughput.batch.subtitle",
                              defaultValue: "Continuous batching vs 1× baseline",
+                             bundle: .l10n,
                              comment: "Subtitle under the Batch Results section header")
         )
 
@@ -548,6 +588,7 @@ private struct BatchResultsTable: View {
                     HStack(spacing: 10) {
                         cell(String(localized: "bench.throughput.batch.baseline_label",
                                     defaultValue: "1× baseline",
+                                    bundle: .l10n,
                                     comment: "Row label for the synthetic 1x baseline in the batch results table"),
                              mono: true)
                         cell(format1(baseline.genTps))
@@ -609,6 +650,7 @@ private struct TextExportSection: View {
                             .foregroundStyle(theme.textSecondary)
                         Text(String(localized: "bench.throughput.text_export.title",
                                     defaultValue: "Text export",
+                                    bundle: .l10n,
                                     comment: "Disclosure header for the Throughput Bench text export block"))
                             .font(.fusionText(11, weight: .semibold))
                             .foregroundStyle(theme.textSecondary)
@@ -624,6 +666,7 @@ private struct TextExportSection: View {
                 if isOpen {
                     Button(String(localized: "common.copy",
                                   defaultValue: "Copy",
+                                  bundle: .l10n,
                                   comment: "Generic Copy button label")) { copyToPasteboard() }
                         .buttonStyle(.fusion(.normal, size: .small))
                 }
@@ -675,6 +718,7 @@ private struct UploadSection: View {
         SectionHeader(
             String(localized: "bench.throughput.section.leaderboard",
                    defaultValue: "Community Leaderboard",
+                   bundle: .l10n,
                    comment: "Section header for the Throughput Bench community-upload block"),
             subtitle: subtitle
         )
@@ -687,6 +731,7 @@ private struct UploadSection: View {
                         ProgressView().controlSize(.small)
                         Text(String(localized: "bench.throughput.upload.uploading",
                                     defaultValue: "Uploading to fusion.ai…",
+                                    bundle: .l10n,
                                     comment: "Status label while bench results are being uploaded to the community leaderboard"))
                             .font(.fusionText(11.5))
                             .foregroundStyle(theme.textSecondary)
@@ -694,6 +739,7 @@ private struct UploadSection: View {
                         if !state.results.isEmpty {
                             Text(String(localized: "bench.throughput.upload.count_submitted",
                                         defaultValue: "\(state.results.count) submitted",
+                                        bundle: .l10n,
                                         comment: "Inline counter shown during community upload; placeholder is the submitted count"))
                                 .font(.fusionMono(11))
                                 .foregroundStyle(theme.textTertiary)
@@ -727,18 +773,22 @@ private struct UploadSection: View {
         switch state.phase {
         case "uploading": return String(localized: "bench.throughput.upload.subtitle.uploading",
                                         defaultValue: "Submitting results…",
+                                        bundle: .l10n,
                                         comment: "Community-leaderboard subtitle while results are uploading")
         case "skipped":   return String(localized: "bench.throughput.upload.subtitle.skipped",
                                         defaultValue: "Skipped",
+                                        bundle: .l10n,
                                         comment: "Community-leaderboard subtitle when the server skipped uploading")
         case "done":
             if state.failedCount == 0 {
                 return String(localized: "bench.throughput.upload.subtitle.done_all",
                               defaultValue: "\(state.successCount) of \(state.total) submitted",
+                              bundle: .l10n,
                               comment: "Community-leaderboard subtitle on success; placeholders are success count and total")
             }
             return String(localized: "bench.throughput.upload.subtitle.done_partial",
                           defaultValue: "\(state.successCount) ok · \(state.failedCount) failed",
+                          bundle: .l10n,
                           comment: "Community-leaderboard subtitle when some uploads failed; placeholders are success and failure counts")
         default: return nil
         }
@@ -754,6 +804,7 @@ private struct UploadRow: View {
         HStack(spacing: 10) {
             Text(String(localized: "bench.throughput.upload.row.context_length",
                         defaultValue: "pp \(result.contextLength)",
+                        bundle: .l10n,
                         comment: "Per-row label showing prompt-processing context length in the upload list; placeholder is the integer length"))
                 .font(.fusionMono(12))
                 .foregroundStyle(theme.text)
@@ -778,9 +829,11 @@ private struct UploadRow: View {
                 Text(result.duplicate == true
                      ? String(localized: "bench.throughput.upload.row.already",
                               defaultValue: "Already submitted",
+                              bundle: .l10n,
                               comment: "Upload row label when the leaderboard already has this result")
                      : String(localized: "bench.throughput.upload.row.submitted",
                               defaultValue: "Submitted",
+                              bundle: .l10n,
                               comment: "Upload row label after a successful submission"))
                     .font(.fusionText(11))
                     .foregroundStyle(theme.textSecondary)
@@ -790,6 +843,7 @@ private struct UploadRow: View {
                 } label: {
                     Label(String(localized: "common.open",
                                  defaultValue: "Open",
+                                 bundle: .l10n,
                                  comment: "Generic Open button label"),
                           systemImage: "arrow.up.right.square")
                         .labelStyle(.titleAndIcon)
@@ -801,6 +855,7 @@ private struct UploadRow: View {
                     .foregroundStyle(theme.textTertiary)
                 Text(String(localized: "bench.throughput.upload.row.no_url",
                             defaultValue: "No URL returned",
+                            bundle: .l10n,
                             comment: "Upload row label when the server returned no leaderboard URL"))
                     .font(.fusionText(11))
                     .foregroundStyle(theme.textTertiary)
@@ -824,6 +879,7 @@ private struct OwnerHashRow: View {
                 .foregroundStyle(theme.textTertiary)
             Text(String(localized: "bench.throughput.upload.owner_hash.label",
                         defaultValue: "Owner hash",
+                        bundle: .l10n,
                         comment: "Label next to the leaderboard owner-hash identifier"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textTertiary)
@@ -834,6 +890,7 @@ private struct OwnerHashRow: View {
             Spacer(minLength: 0)
             Button(String(localized: "common.copy",
                           defaultValue: "Copy",
+                          bundle: .l10n,
                           comment: "Generic Copy button label")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(ownerHash, forType: .string)
@@ -861,6 +918,7 @@ private struct SkippedBanner: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(String(localized: "bench.throughput.upload.skipped.title",
                             defaultValue: "Skipped community upload",
+                            bundle: .l10n,
                             comment: "Banner heading shown when the server skipped uploading bench results"))
                     .font(.fusionText(12, weight: .semibold))
                     .foregroundStyle(theme.text)
@@ -884,14 +942,17 @@ private struct SkippedBanner: View {
             let list = features.isEmpty
                 ? String(localized: "bench.throughput.upload.skipped.experimental_default",
                          defaultValue: "experimental features",
+                         bundle: .l10n,
                          comment: "Fallback noun phrase listed in the skipped-upload reason when the server returned no feature names")
                 : features.joined(separator: ", ")
             return String(localized: "bench.throughput.upload.skipped.experimental",
                           defaultValue: "Results were not submitted because \(list) were active during the run. These features skew throughput and would pollute the leaderboard.",
+                          bundle: .l10n,
                           comment: "Skipped-upload reason when experimental features were active; placeholder is the comma-joined feature list")
         default:
             return String(localized: "bench.throughput.upload.skipped.default",
                           defaultValue: "The server skipped uploading these results.",
+                          bundle: .l10n,
                           comment: "Fallback skipped-upload reason when the server didn't provide one")
         }
     }

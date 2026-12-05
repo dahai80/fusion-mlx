@@ -29,6 +29,7 @@ struct NetworkScreen: View {
                 Spacer()
                 Button(String(localized: "network.button.apply",
                               defaultValue: "Apply",
+                              bundle: .l10n,
                               comment: "Footer button on the Network screen that commits the edited proxy/TLS values to the server")) {
                     Task { await vm.save(client: services.client) }
                 }
@@ -53,15 +54,18 @@ private struct ProxiesSection: View {
         SectionHeader(
             String(localized: "network.section.proxies.title",
                    defaultValue: "Proxies",
+                   bundle: .l10n,
                    comment: "Section header above the outbound proxy fields on the Network screen"),
             subtitle: String(localized: "network.section.proxies.subtitle",
                              defaultValue: "Outbound HTTP routing. Empty = no proxy. Applied via HTTP_PROXY / HTTPS_PROXY / NO_PROXY env vars.",
+                             bundle: .l10n,
                              comment: "Subtitle under the Proxies section header explaining how the values are applied")
         )
 
         ListGroup {
             Row(label: String(localized: "network.row.http_proxy.label",
                               defaultValue: "HTTP proxy",
+                              bundle: .l10n,
                               comment: "Row label for the HTTP_PROXY field on the Network screen")) {
                 TextInput(
                     text: $vm.httpProxy,
@@ -72,6 +76,7 @@ private struct ProxiesSection: View {
             }
             Row(label: String(localized: "network.row.https_proxy.label",
                               defaultValue: "HTTPS proxy",
+                              bundle: .l10n,
                               comment: "Row label for the HTTPS_PROXY field on the Network screen")) {
                 TextInput(
                     text: $vm.httpsProxy,
@@ -83,9 +88,11 @@ private struct ProxiesSection: View {
             Row(
                 label: String(localized: "network.row.no_proxy.label",
                               defaultValue: "No proxy",
+                              bundle: .l10n,
                               comment: "Row label for the NO_PROXY field on the Network screen"),
                 sublabel: String(localized: "network.row.no_proxy.sub",
                                  defaultValue: "Comma-separated host/CIDR list to bypass the proxy.",
+                                 bundle: .l10n,
                                  comment: "Sublabel explaining the No proxy field format on the Network screen"),
                 isLast: true
             ) {
@@ -109,9 +116,11 @@ private struct TLSSection: View {
         SectionHeader(
             String(localized: "network.section.tls.title",
                    defaultValue: "TLS",
+                   bundle: .l10n,
                    comment: "Section header above the TLS / custom CA fields on the Network screen"),
             subtitle: String(localized: "network.section.tls.subtitle",
                              defaultValue: "Custom root CA for environments with TLS-inspecting proxies.",
+                             bundle: .l10n,
                              comment: "Subtitle under the TLS section header on the Network screen")
         )
 
@@ -119,9 +128,11 @@ private struct TLSSection: View {
             Row(
                 label: String(localized: "network.row.ca_bundle.label",
                               defaultValue: "CA bundle",
+                              bundle: .l10n,
                               comment: "Row label for the custom CA bundle path field on the Network screen"),
                 sublabel: String(localized: "network.row.ca_bundle.sub",
                                  defaultValue: "Absolute path to a PEM-encoded CA bundle. Empty = system trust store.",
+                                 bundle: .l10n,
                                  comment: "Sublabel explaining the CA bundle field on the Network screen"),
                 isLast: true
             ) {

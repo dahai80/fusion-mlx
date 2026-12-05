@@ -415,6 +415,11 @@ def maybe_apply_pre_load_patches(
         if apply_moe_fused_router_patch():
             logger.info("Fused MoE router pre-load patch applied for %s", model_name)
 
+        from ..patches.moe_ffn_native import apply_moe_ffn_native_patch
+
+        if apply_moe_ffn_native_patch():
+            logger.info("Native MoE FFN pre-load patch applied for %s", model_name)
+
     if model_type == "qwen3_5":
         # LSA arms only when the model settings carry lsa_enabled; the map is
         # validated here so a bad --lsa-map fails the boot, not the first decode

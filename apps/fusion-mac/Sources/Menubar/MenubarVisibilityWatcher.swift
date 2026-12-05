@@ -97,33 +97,18 @@ final class MenubarVisibilityWatcher {
         didAlertOnce = true
 
         let alert = NSAlert()
-        alert.messageText = "FusionMLX Menubar Icon Hidden"
+        alert.messageText = String(localized: "alert.menubar_hidden.title", defaultValue: "FusionMLX Menubar Icon Hidden", bundle: .l10n, comment: "Alert title when the menubar icon is hidden by macOS")
 
         if isTahoeOrNewer {
-            alert.informativeText = """
-            The FusionMLX menubar icon isn't showing up.
-
-            On macOS Tahoe this is usually caused by the StatusKit approval \
-            flag being false in system preferences. Auto-Fix will approve \
-            FusionMLX and restart ControlCenter. It needs Full Disk Access.
-
-            You can also enable FusionMLX manually in System Settings > Menu Bar.
-            """
-            alert.addButton(withTitle: "Auto-Fix")
-            alert.addButton(withTitle: "Open Menu Bar Settings…")
-            alert.addButton(withTitle: "View Log")
-            alert.addButton(withTitle: "Dismiss")
+            alert.informativeText = String(localized: "alert.menubar_hidden.body.tahoe", defaultValue: "The FusionMLX menubar icon isn't showing up.\n\nOn macOS Tahoe this is usually caused by the StatusKit approval flag being false in system preferences. Auto-Fix will approve FusionMLX and restart ControlCenter. It needs Full Disk Access.\n\nYou can also enable FusionMLX manually in System Settings > Menu Bar.", bundle: .l10n, comment: "Alert body when the menubar icon is hidden on macOS 26+")
+            alert.addButton(withTitle: String(localized: "alert.menubar_hidden.autofix", defaultValue: "Auto-Fix", bundle: .l10n, comment: "Menubar-hidden alert button: fix automatically"))
+            alert.addButton(withTitle: String(localized: "alert.menubar_hidden.open_settings", defaultValue: "Open Menu Bar Settings…", bundle: .l10n, comment: "Menubar-hidden alert button: open System Settings"))
+            alert.addButton(withTitle: String(localized: "alert.common.view_log", defaultValue: "View Log", bundle: .l10n, comment: "Alert button that opens the log file"))
+            alert.addButton(withTitle: String(localized: "alert.common.dismiss", defaultValue: "Dismiss", bundle: .l10n, comment: "Alert dismiss button"))
         } else {
-            alert.informativeText = """
-            The FusionMLX menubar icon isn't showing up.
-
-            macOS before Tahoe doesn't offer a System Settings toggle for \
-            third-party menubar apps. Try quitting and relaunching FusionMLX, \
-            and check menubar manager tools like Bartender or Ice if you \
-            use them.
-            """
-            alert.addButton(withTitle: "View Log")
-            alert.addButton(withTitle: "Dismiss")
+            alert.informativeText = String(localized: "alert.menubar_hidden.body.legacy", defaultValue: "The FusionMLX menubar icon isn't showing up.\n\nmacOS before Tahoe doesn't offer a System Settings toggle for third-party menubar apps. Try quitting and relaunching FusionMLX, and check menubar manager tools like Bartender or Ice if you use them.", bundle: .l10n, comment: "Alert body when the menubar icon is hidden before macOS 26")
+            alert.addButton(withTitle: String(localized: "alert.common.view_log", defaultValue: "View Log", bundle: .l10n, comment: "Alert button that opens the log file"))
+            alert.addButton(withTitle: String(localized: "alert.common.dismiss", defaultValue: "Dismiss", bundle: .l10n, comment: "Alert dismiss button"))
         }
 
         alert.window.level = .floating
@@ -567,16 +552,10 @@ final class MenubarVisibilityWatcher {
         NSApp.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()
-        alert.messageText = "Full Disk Access Required"
-        alert.informativeText = """
-        Auto-Fix needs macOS permission to edit the StatusKit approval file \
-        in your Group Containers folder.
-
-        Enable FusionMLX in System Settings > Privacy & Security > Full Disk \
-        Access, then run Auto-Fix again.
-        """
-        alert.addButton(withTitle: "Open Full Disk Access")
-        alert.addButton(withTitle: "Dismiss")
+        alert.messageText = String(localized: "alert.full_disk.title", defaultValue: "Full Disk Access Required", bundle: .l10n, comment: "Alert title when Auto-Fix lacks Full Disk Access")
+        alert.informativeText = String(localized: "alert.full_disk.body", defaultValue: "Auto-Fix needs macOS permission to edit the StatusKit approval file in your Group Containers folder.\n\nEnable FusionMLX in System Settings > Privacy & Security > Full Disk Access, then run Auto-Fix again.", bundle: .l10n, comment: "Alert body when Auto-Fix lacks Full Disk Access")
+        alert.addButton(withTitle: String(localized: "alert.full_disk.open", defaultValue: "Open Full Disk Access", bundle: .l10n, comment: "Alert button that opens the Full Disk Access settings pane"))
+        alert.addButton(withTitle: String(localized: "alert.common.dismiss", defaultValue: "Dismiss", bundle: .l10n, comment: "Alert dismiss button"))
         alert.window.level = .floating
 
         if alert.runModal() == .alertFirstButtonReturn {

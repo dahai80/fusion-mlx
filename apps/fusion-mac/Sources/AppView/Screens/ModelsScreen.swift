@@ -46,6 +46,7 @@ struct ModelsScreen: View {
         .confirmationDialog(
             String(localized: "models.delete.confirm_title",
                    defaultValue: "Delete this model from disk?",
+                   bundle: .l10n,
                    comment: "Confirmation dialog title shown before deleting a model from disk"),
             isPresented: Binding(
                 get: { vm.pendingRemoveID != nil },
@@ -56,17 +57,20 @@ struct ModelsScreen: View {
         ) { id in
             Button(String(localized: "models.delete.confirm_button",
                           defaultValue: "Delete \(id)",
+                          bundle: .l10n,
                           comment: "Destructive button label inside the delete-model confirmation dialog; placeholder is the model id"),
                    role: .destructive) {
                 vm.remove(id: id, client: services.client)
             }
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Generic cancel button"),
                    role: .cancel) { vm.pendingRemoveID = nil }
         } message: { id in
             Text(String(localized: "models.delete.confirm_message",
                         defaultValue: "The model files will be permanently removed from disk and unloaded if currently running.",
+                        bundle: .l10n,
                         comment: "Body text inside the delete-model confirmation dialog explaining the impact"))
         }
     }
@@ -87,16 +91,19 @@ private struct ActiveModelsSection: View {
     var body: some View {
         SectionHeader(String(localized: "models.active.title",
                                     defaultValue: "Active Models",
+                                    bundle: .l10n,
                                     comment: "Section heading for the list of currently-loaded models"),
                       subtitle: String(localized: "models.active.subtitle",
                                        defaultValue: "\(models.count) loaded · \(formatBytes(memoryFootprint))",
+                                       bundle: .l10n,
                                        comment: "Subtitle for the Active Models section. Placeholders: count of loaded models, total memory footprint"))
 
         ListGroup {
             if models.isEmpty {
-                FreeRow(isLast: true) {
+                FreeRow(isLast: false) {
                     Text(String(localized: "models.active.empty",
                                 defaultValue: "No models loaded",
+                                bundle: .l10n,
                                 comment: "Empty-state message shown when no models are currently loaded"))
                         .font(.fusionText(12))
                         .foregroundStyle(theme.textTertiary)
@@ -132,6 +139,7 @@ private struct ActiveModelsSection: View {
                             .buttonStyle(.fusion(.plain, size: .small))
                             .help(String(localized: "models.active.unload.help",
                                          defaultValue: "Unload model",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the eject button that unloads an active model"))
                         }
                     }
@@ -152,12 +160,14 @@ private struct ActiveBadge: View {
             StatusPill(status: .custom(color: theme.greenDot,
                                        label: String(localized: "models.active.badge.loaded",
                                                      defaultValue: "Loaded",
+                                                     bundle: .l10n,
                                                      comment: "Status pill label for a model that is currently loaded in memory"),
                                        fillBg: true))
         } else {
             StatusPill(status: .custom(color: theme.textTertiary,
                                        label: String(localized: "models.active.badge.idle",
                                                      defaultValue: "Idle",
+                                                     bundle: .l10n,
                                                      comment: "Status pill label for a model that is not currently loaded"),
                                        fillBg: true))
         }
@@ -176,6 +186,7 @@ private struct LibrarySection: View {
     let onRequestRemove: (String) -> Void
 
     @Environment(\.fusionTheme) private var theme
+    @Environment(AppServices.self) private var services
 
     private var totalSize: Int64 {
         models.reduce(0) { $0 + $1.estimatedSize }
@@ -184,9 +195,11 @@ private struct LibrarySection: View {
     var body: some View {
         SectionHeader(String(localized: "models.library.title",
                                     defaultValue: "Model Library",
+                                    bundle: .l10n,
                                     comment: "Section heading for the on-disk model library"),
                       subtitle: String(localized: "models.library.subtitle",
                                        defaultValue: "\(models.count) models · \(formatBytes(totalSize)) on disk",
+                                       bundle: .l10n,
                                        comment: "Subtitle for the Model Library section. Placeholders: model count, total bytes on disk"))
 
         ListGroup {
@@ -195,17 +208,33 @@ private struct LibrarySection: View {
                     VStack(spacing: 6) {
                         Text(String(localized: "models.library.empty.title",
                                     defaultValue: "No models discovered",
+                                    bundle: .l10n,
                                     comment: "Empty-state title shown when no models have been discovered on disk"))
                             .font(.fusionText(12))
                             .foregroundStyle(theme.textTertiary)
                         Text(String(localized: "models.library.empty.sub",
                                     defaultValue: "Use the Downloads screen to fetch a model from Hugging Face.",
+                                    bundle: .l10n,
                                     comment: "Empty-state subtitle directing the user to the Downloads screen"))
                             .font(.fusionText(11))
                             .foregroundStyle(theme.textTertiary)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 16)
+                }
+                FreeRow(isLast: true) {
+                    Button {
+                        services.requestedSection = .downloads
+                    } label: {
+                        Label(String(localized: "models.library.empty.cta",
+                                     defaultValue: "Download a Model",
+                                     bundle: .l10n,
+                                     comment: "Button in the empty model library that opens the Downloads screen"),
+                              systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(.fusion(.primary, size: .small))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.bottom, 12)
                 }
             } else {
                 ForEach(Array(models.enumerated()), id: \.element.id) { idx, m in
@@ -223,7 +252,10 @@ private struct LibrarySection: View {
                                         .truncationMode(.tail)
                                     CopyIconButton(value: m.id)
                                 }
-                                Text("\(m.id) · \(m.estimatedSizeFormatted ?? formatBytes(m.estimatedSize))")
+                                // The id only adds information when a display name hides it.
+                                Text(m.displayTitle == m.id
+                                     ? (m.estimatedSizeFormatted ?? formatBytes(m.estimatedSize))
+                                     : "\(m.id) · \(m.estimatedSizeFormatted ?? formatBytes(m.estimatedSize))")
                                     .font(.fusionMono(11))
                                     .foregroundStyle(theme.textSecondary)
                                     .lineLimit(1)
@@ -234,11 +266,13 @@ private struct LibrarySection: View {
                             if isModelLoaded(m.id) {
                                 Button(String(localized: "models.library.unload",
                                               defaultValue: "Unload",
+                                              bundle: .l10n,
                                               comment: "Button label that unloads a library model from memory")) { onUnload(m.id) }
                                     .buttonStyle(.fusion(.plain, size: .small))
                             } else {
                                 Button(String(localized: "models.library.load",
                                               defaultValue: "Load",
+                                              bundle: .l10n,
                                               comment: "Button label that loads a library model into memory")) { onLoad(m.id) }
                                     .buttonStyle(.fusion(.normal, size: .small))
                                     .disabled(m.isLoading)
@@ -252,6 +286,7 @@ private struct LibrarySection: View {
                             .buttonStyle(.fusion(.plain, size: .small))
                             .help(String(localized: "models.library.settings.help",
                                          defaultValue: "Settings",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the chevron that opens a model's settings screen"))
                             Button {
                                 onRequestRemove(m.id)
@@ -260,15 +295,14 @@ private struct LibrarySection: View {
                                     ProgressView()
                                         .controlSize(.mini)
                                 } else {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(theme.redDot)
+                                    RemoveIcon()
                                 }
                             }
                             .buttonStyle(.fusion(.plain, size: .small))
                             .disabled(deletingID != nil)
                             .help(String(localized: "models.library.remove.help",
                                          defaultValue: "Remove from disk",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the trash button that deletes a model from local storage"))
                         }
                     }
@@ -294,6 +328,21 @@ private struct LibrarySection: View {
         case "vlm":     return "eye"
         default:        return "cpu"
         }
+    }
+}
+
+/// Quiet until hovered, so a long library doesn't read as a column of
+/// red warnings.
+private struct RemoveIcon: View {
+    @State private var hovering = false
+    @Environment(\.fusionTheme) private var theme
+
+    var body: some View {
+        Image(systemName: "trash")
+            .font(.system(size: 11))
+            .foregroundStyle(hovering ? theme.redDot : theme.textTertiary)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 

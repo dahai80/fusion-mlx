@@ -47,15 +47,18 @@ private struct ClaudeCodeSection: View {
         SectionHeader(
             String(localized: "integrations.section.claude_code",
                    defaultValue: "Claude Code",
+                   bundle: .l10n,
                    comment: "Section header for the Claude Code integration"),
             subtitle: String(localized: "integrations.section.claude_code.sub",
                              defaultValue: "Route Claude Code requests to local models or the cloud",
+                             bundle: .l10n,
                              comment: "Subtitle for the Claude Code section")
         )
 
         ListGroup {
             Row(label: String(localized: "integrations.claude.mode",
                               defaultValue: "Mode",
+                              bundle: .l10n,
                               comment: "Row label for the Claude Code mode segmented control")) {
                 Segmented(
                     selection: vm.bind($vm.claudeMode, save: {
@@ -64,9 +67,11 @@ private struct ClaudeCodeSection: View {
                     options: [
                         ("cloud", String(localized: "integrations.claude.mode.cloud",
                                           defaultValue: "Cloud",
+                                          bundle: .l10n,
                                           comment: "Claude Code mode option: route to cloud")),
                         ("local", String(localized: "integrations.claude.mode.local",
                                           defaultValue: "Local",
+                                          bundle: .l10n,
                                           comment: "Claude Code mode option: route to local server")),
                     ]
                 )
@@ -74,6 +79,7 @@ private struct ClaudeCodeSection: View {
             if vm.claudeMode == "local" {
                 Row(label: String(localized: "integrations.claude.opus",
                                   defaultValue: "Opus tier",
+                                  bundle: .l10n,
                                   comment: "Row label for the Opus model picker")) {
                     Popup(
                         selection: vm.bind($vm.opusModel, save: {
@@ -85,6 +91,7 @@ private struct ClaudeCodeSection: View {
                 }
                 Row(label: String(localized: "integrations.claude.sonnet",
                                   defaultValue: "Sonnet tier",
+                                  bundle: .l10n,
                                   comment: "Row label for the Sonnet model picker")) {
                     Popup(
                         selection: vm.bind($vm.sonnetModel, save: {
@@ -97,9 +104,11 @@ private struct ClaudeCodeSection: View {
                 Row(
                     label: String(localized: "integrations.claude.haiku",
                                   defaultValue: "Haiku tier",
+                                  bundle: .l10n,
                                   comment: "Row label for the Haiku model picker"),
                     sublabel: String(localized: "integrations.claude.haiku.sub",
                                      defaultValue: "Used for background tasks and tool calls",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the Haiku tier picker")
                 ) {
                     Popup(
@@ -114,9 +123,11 @@ private struct ClaudeCodeSection: View {
             Row(
                 label: String(localized: "integrations.claude.context_scaling",
                               defaultValue: "Context scaling",
+                              bundle: .l10n,
                               comment: "Row label for the Claude Code context scaling toggle"),
                 sublabel: String(localized: "integrations.claude.context_scaling.sub",
                                  defaultValue: "Stretch context windows for long agentic sessions",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the context scaling toggle"),
                 isLast: !vm.contextScaling
             ) {
@@ -129,9 +140,11 @@ private struct ClaudeCodeSection: View {
                 Row(
                     label: String(localized: "integrations.claude.target_context",
                                   defaultValue: "Target context size",
+                                  bundle: .l10n,
                                   comment: "Row label for the Claude Code target context size field"),
                     sublabel: String(localized: "integrations.claude.target_context.sub",
                                      defaultValue: "Per-request context window Claude Code will scale toward",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the target context size field"),
                     isLast: true
                 ) {
@@ -149,6 +162,7 @@ private struct ClaudeCodeSection: View {
                 Spacer()
                 Button(String(localized: "integrations.target_context.apply",
                               defaultValue: "Apply",
+                              bundle: .l10n,
                               comment: "Apply button for the Claude Code target context size field")) {
                     Task { await vm.save(.targetContextSize, client: client) }
                 }
@@ -174,6 +188,7 @@ private struct ClaudeSetupCommandSection: View {
     var body: some View {
         SectionHeader(String(localized: "integrations.section.setup_command",
                               defaultValue: "Setup Command",
+                              bundle: .l10n,
                               comment: "Section header for the Claude Code setup command block"))
 
         VStack(alignment: .leading, spacing: 10) {
@@ -184,9 +199,11 @@ private struct ClaudeSetupCommandSection: View {
                     Text(vm.claudeMode == "cloud"
                          ? String(localized: "integrations.setup.advanced.cloud",
                                   defaultValue: "Resets Anthropic env vars so the real `claude` binary talks to the cloud.",
+                                  bundle: .l10n,
                                   comment: "Explanation of the advanced env recipe in cloud mode")
                          : String(localized: "integrations.setup.advanced.local",
                                   defaultValue: "Points the real `claude` binary at your local FusionMLX server.",
+                                  bundle: .l10n,
                                   comment: "Explanation of the advanced env recipe in local mode"))
                         .font(.fusionText(11.5))
                         .foregroundStyle(theme.textSecondary)
@@ -196,6 +213,7 @@ private struct ClaudeSetupCommandSection: View {
             } label: {
                 Text(String(localized: "integrations.setup.advanced.label",
                             defaultValue: "Advanced — run `claude` directly",
+                            bundle: .l10n,
                             comment: "Disclosure label revealing the advanced env-var recipe for running claude directly"))
                     .font(.fusionText(12, weight: .medium))
                     .foregroundStyle(theme.textSecondary)
@@ -218,6 +236,7 @@ private struct CommandBlock: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(caption ?? String(localized: "integrations.command.terminal_caption",
                                        defaultValue: "$ Terminal",
+                                       bundle: .l10n,
                                        comment: "Caption above each shell command block"))
                     .font(.fusionText(10, weight: .semibold))
                     .foregroundStyle(theme.textTertiary)
@@ -280,9 +299,11 @@ private struct OtherIntegrationsSection: View {
         SectionHeader(
             String(localized: "integrations.section.other",
                    defaultValue: "Other Integrations",
+                   bundle: .l10n,
                    comment: "Section header for the additional integrations list"),
             subtitle: String(localized: "integrations.section.other.sub",
                              defaultValue: "Default model + launcher command for each named integration",
+                             bundle: .l10n,
                              comment: "Subtitle for the Other Integrations section")
         )
 
@@ -290,6 +311,7 @@ private struct OtherIntegrationsSection: View {
             IntegrationRow(
                 name: String(localized: "integrations.tool.codex",
                              defaultValue: "Codex",
+                             bundle: .l10n,
                              comment: "Display name for the Codex integration"),
                 modelBinding: vm.bind($vm.codexModel, save: {
                     Task { await vm.save(.codexModel, client: client) }
@@ -298,15 +320,18 @@ private struct OtherIntegrationsSection: View {
                 command: vm.codexCommand,
                 commandLabel: String(localized: "integrations.codex.cli",
                                      defaultValue: "CLI",
+                                     bundle: .l10n,
                                      comment: "Label for the Codex CLI launcher command"),
                 secondaryCommand: vm.codexAppCommand,
                 secondaryCommandLabel: String(localized: "integrations.codex.app",
                                              defaultValue: "Desktop App",
+                                             bundle: .l10n,
                                              comment: "Label for the Codex desktop app launcher command")
             )
             IntegrationRow(
                 name: String(localized: "integrations.tool.opencode",
                              defaultValue: "OpenCode",
+                             bundle: .l10n,
                              comment: "Display name for the OpenCode integration"),
                 modelBinding: vm.bind($vm.opencodeModel, save: {
                     Task { await vm.save(.opencodeModel, client: client) }
@@ -317,6 +342,7 @@ private struct OtherIntegrationsSection: View {
             IntegrationRow(
                 name: String(localized: "integrations.tool.openclaw",
                              defaultValue: "OpenClaw",
+                             bundle: .l10n,
                              comment: "Display name for the OpenClaw integration"),
                 modelBinding: vm.bind($vm.openclawModel, save: {
                     Task { await vm.save(.openclawModel, client: client) }
@@ -328,11 +354,13 @@ private struct OtherIntegrationsSection: View {
                 }),
                 profileSublabel: String(localized: "integrations.openclaw.profile_sub",
                                          defaultValue: "Built-in MCP tools the OpenClaw launcher exposes",
+                                         bundle: .l10n,
                                          comment: "Sublabel for the OpenClaw tools-profile picker")
             )
             IntegrationRow(
                 name: String(localized: "integrations.tool.hermes",
                              defaultValue: "Hermes Agent",
+                             bundle: .l10n,
                              comment: "Display name for the Hermes Agent integration"),
                 modelBinding: vm.bind($vm.hermesModel, save: {
                     Task { await vm.save(.hermesModel, client: client) }
@@ -343,6 +371,7 @@ private struct OtherIntegrationsSection: View {
             IntegrationRow(
                 name: String(localized: "integrations.tool.pi",
                              defaultValue: "Pi",
+                             bundle: .l10n,
                              comment: "Display name for the Pi integration"),
                 modelBinding: vm.bind($vm.piModel, save: {
                     Task { await vm.save(.piModel, client: client) }
@@ -353,6 +382,7 @@ private struct OtherIntegrationsSection: View {
             IntegrationRow(
                 name: String(localized: "integrations.tool.copilot",
                              defaultValue: "Copilot CLI",
+                             bundle: .l10n,
                              comment: "Display name for the Copilot CLI integration"),
                 modelBinding: vm.bind($vm.copilotModel, save: {
                     Task { await vm.save(.copilotModel, client: client) }
@@ -401,6 +431,7 @@ private struct IntegrationRow: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(String(localized: "integrations.openclaw.profile_label",
                                         defaultValue: "Tools profile",
+                                        bundle: .l10n,
                                         comment: "Row label for the OpenClaw tools-profile picker"))
                                 .font(.fusionText(12))
                                 .foregroundStyle(theme.textSecondary)
@@ -417,15 +448,19 @@ private struct IntegrationRow: View {
                             options: [
                                 ("minimal",   String(localized: "integrations.openclaw.profile.minimal",
                                                      defaultValue: "Minimal",
+                                                     bundle: .l10n,
                                                      comment: "OpenClaw tools profile option: minimal")),
                                 ("coding",    String(localized: "integrations.openclaw.profile.coding",
                                                      defaultValue: "Coding",
+                                                     bundle: .l10n,
                                                      comment: "OpenClaw tools profile option: coding")),
                                 ("messaging", String(localized: "integrations.openclaw.profile.messaging",
                                                      defaultValue: "Messaging",
+                                                     bundle: .l10n,
                                                      comment: "OpenClaw tools profile option: messaging")),
                                 ("full",      String(localized: "integrations.openclaw.profile.full",
                                                      defaultValue: "Full",
+                                                     bundle: .l10n,
                                                      comment: "OpenClaw tools profile option: full")),
                             ]
                         )
@@ -458,9 +493,11 @@ private struct MCPSection: View {
         SectionHeader(
             String(localized: "integrations.section.mcp",
                    defaultValue: "MCP",
+                   bundle: .l10n,
                    comment: "Section header for the MCP config path row"),
             subtitle: String(localized: "integrations.section.mcp.sub",
                              defaultValue: "Path to an MCP server config file. Shared across all integration launchers.",
+                             bundle: .l10n,
                              comment: "Subtitle for the MCP section")
         )
 
@@ -468,9 +505,11 @@ private struct MCPSection: View {
             Row(
                 label: String(localized: "integrations.mcp.config_path",
                               defaultValue: "Config Path",
+                              bundle: .l10n,
                               comment: "Row label for the MCP config path input"),
                 sublabel: String(localized: "integrations.mcp.config_path.sub",
                                  defaultValue: "Absolute path to an MCP config JSON. Leave blank to disable.",
+                                 bundle: .l10n,
                                  comment: "Sublabel describing the MCP config path field"),
                 isLast: true
             ) {
@@ -486,6 +525,7 @@ private struct MCPSection: View {
             Spacer()
             Button(String(localized: "integrations.mcp.apply",
                           defaultValue: "Apply",
+                          bundle: .l10n,
                           comment: "Apply button for the MCP config path")) {
                 Task { await vm.save(.mcpConfig, client: client) }
             }

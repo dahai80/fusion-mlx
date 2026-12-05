@@ -27,12 +27,15 @@ enum ProfileScopeMeta {
         switch scope {
         case .preset: return String(localized: "profile.scope.preset",
                                     defaultValue: "Preset",
+                                    bundle: .l10n,
                                     comment: "Scope label for shipped preset profiles in Profiles tab")
         case .global: return String(localized: "profile.scope.global",
                                     defaultValue: "Global",
+                                    bundle: .l10n,
                                     comment: "Scope label for user-defined global profiles")
         case .model:  return String(localized: "profile.scope.model",
                                     defaultValue: "Model",
+                                    bundle: .l10n,
                                     comment: "Scope label for per-model profiles")
         }
     }
@@ -112,6 +115,7 @@ struct ProfileGroup: View {
                 .buttonStyle(.fusion(.plain, size: .small))
                 .help(String(localized: "profile.group.refresh.help",
                              defaultValue: "Refresh presets from fusion.ai",
+                             bundle: .l10n,
                              comment: "Tooltip on the refresh button in the preset chip group header"))
                 .disabled(isRefreshing)
             }
@@ -121,6 +125,7 @@ struct ProfileGroup: View {
                 } label: {
                     Label(String(localized: "profile.group.save_current_as_new",
                                  defaultValue: "Save current as new",
+                                 bundle: .l10n,
                                  comment: "Button in profile chip-group header that saves the working profile as a new named profile"),
                           systemImage: "plus")
                         .labelStyle(.titleAndIcon)
@@ -145,6 +150,7 @@ struct ProfileGroup: View {
             if names.isEmpty {
                 Text(String(localized: "profile.group.empty",
                             defaultValue: "No \(ProfileScopeMeta.label(scope).lowercased()) profiles yet.",
+                            bundle: .l10n,
                             comment: "Placeholder text in an empty profile chip group; placeholder is the lowercased scope name"))
                     .font(.fusionText(11.5))
                     .foregroundStyle(theme.textTertiary)
@@ -349,10 +355,12 @@ struct ActiveProfileBanner: View {
         switch state {
         case .working:                   return String(localized: "profile.banner.working.title",
                                                        defaultValue: "Working profile",
+                                                       bundle: .l10n,
                                                        comment: "Profile banner title when the user has unsaved edits")
         case .named(_, let name):        return name
         case .defaults:                  return String(localized: "profile.banner.defaults.title",
                                                        defaultValue: "No profile",
+                                                       bundle: .l10n,
                                                        comment: "Profile banner title when the model uses server defaults")
         }
     }
@@ -364,12 +372,14 @@ struct ActiveProfileBanner: View {
             if let basedOn {
                 Text(String(localized: "profile.banner.working.subtitle.based_on",
                             defaultValue: "Unsaved · based on \(basedOn.name) (\(ProfileScopeMeta.label(basedOn.scope)))",
+                            bundle: .l10n,
                             comment: "Profile banner subtitle for working state with a base profile; placeholders are profile name and scope label"))
                     .font(.fusionText(11.5))
                     .foregroundStyle(theme.textSecondary)
             } else {
                 Text(String(localized: "profile.banner.working.subtitle.defaults",
                             defaultValue: "Unsaved · based on server defaults",
+                            bundle: .l10n,
                             comment: "Profile banner subtitle when working profile has no named base"))
                     .font(.fusionText(11.5))
                     .foregroundStyle(theme.textSecondary)
@@ -377,12 +387,14 @@ struct ActiveProfileBanner: View {
         case .named(let scope, _):
             Text(String(localized: "profile.banner.named.subtitle",
                         defaultValue: "\(ProfileScopeMeta.label(scope)) profile · active on this model",
+                        bundle: .l10n,
                         comment: "Profile banner subtitle when a named profile is active; placeholder is scope label"))
                 .font(.fusionText(11.5))
                 .foregroundStyle(theme.textSecondary)
         case .defaults:
             Text(String(localized: "profile.banner.defaults.subtitle",
                         defaultValue: "Using server defaults · edit any field to start a working profile",
+                        bundle: .l10n,
                         comment: "Profile banner subtitle when no profile is assigned"))
                 .font(.fusionText(11.5))
                 .foregroundStyle(theme.textSecondary)
@@ -397,12 +409,14 @@ struct ActiveProfileBanner: View {
                 if let basedOn, basedOn.scope != .preset, let onUpdateBasedOn {
                     Button(String(localized: "profile.banner.action.update_based_on",
                                   defaultValue: "Update \(basedOn.name)",
+                                  bundle: .l10n,
                                   comment: "Profile banner action to overwrite the base profile with working edits; placeholder is the base profile's name")) { onUpdateBasedOn() }
                         .buttonStyle(.fusion(.normal, size: .small))
                 }
                 if let onSaveAsNew {
                     Button(String(localized: "profile.banner.action.save_as_new",
                                   defaultValue: "Save as new",
+                                  bundle: .l10n,
                                   comment: "Profile banner action that saves working edits as a new profile")) { onSaveAsNew() }
                         .buttonStyle(.fusion(.primary, size: .small))
                 }
@@ -410,9 +424,11 @@ struct ActiveProfileBanner: View {
                     Button(basedOn == nil
                            ? String(localized: "profile.banner.action.discard",
                                     defaultValue: "Discard",
+                                    bundle: .l10n,
                                     comment: "Profile banner action that discards working edits when there's no base profile")
                            : String(localized: "profile.banner.action.revert",
                                     defaultValue: "Revert",
+                                    bundle: .l10n,
                                     comment: "Profile banner action that reverts working edits back to the base profile")) { onRevert() }
                         .buttonStyle(.fusion(.plain, size: .small))
                 }
@@ -456,6 +472,7 @@ struct SaveAsPopover: View {
         HStack(spacing: 10) {
             Text(String(localized: "profile.save_as.title",
                         defaultValue: "Save current profile as",
+                        bundle: .l10n,
                         comment: "Lead label inside the Save-as popover for naming a new profile"))
                 .font(.fusionText(12, weight: .medium))
                 .foregroundStyle(theme.textSecondary)
@@ -464,15 +481,18 @@ struct SaveAsPopover: View {
                 options: [
                     (.global, String(localized: "profile.scope.global",
                                      defaultValue: "Global",
+                                     bundle: .l10n,
                                      comment: "Scope label for user-defined global profiles")),
                     (.model,  String(localized: "profile.scope.model",
                                      defaultValue: "Model",
+                                     bundle: .l10n,
                                      comment: "Scope label for per-model profiles")),
                 ]
             )
             TextInput(text: $name,
                       placeholder: String(localized: "profile.save_as.name.placeholder",
                                           defaultValue: "profile-name",
+                                          bundle: .l10n,
                                           comment: "Placeholder text inside the new-profile name field"),
                       mono: true)
                 .frame(maxWidth: .infinity)
@@ -480,10 +500,12 @@ struct SaveAsPopover: View {
                 .onSubmit { onCommit() }
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Generic Cancel button label")) { onCancel() }
                 .buttonStyle(.fusion(.normal, size: .small))
             Button(String(localized: "common.save",
                           defaultValue: "Save",
+                          bundle: .l10n,
                           comment: "Generic Save button label")) { onCommit() }
                 .buttonStyle(.fusion(.primary, size: .small))
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -584,18 +606,21 @@ struct ProfileDetailCard: View {
                     if isActive && !isWorking {
                         badge(text: String(localized: "profile.detail.badge.active",
                                            defaultValue: "ACTIVE",
+                                           bundle: .l10n,
                                            comment: "Badge shown on the profile detail card when this profile is active on the model"),
                               fg: .white, bg: theme.greenDot)
                     }
                     if isWorking {
                         badge(text: String(localized: "profile.detail.badge.unsaved",
                                            defaultValue: "UNSAVED",
+                                           bundle: .l10n,
                                            comment: "Badge on the profile detail card indicating unsaved working-state edits"),
                               fg: Color(rgb24: 0x1A1407), bg: theme.amberDot)
                     }
                     if isWorkingBase && !isWorking {
                         badge(text: String(localized: "profile.detail.badge.base_of_working",
                                            defaultValue: "BASE OF WORKING",
+                                           bundle: .l10n,
                                            comment: "Badge on the profile detail card marking the profile the working profile forked from"),
                               fg: theme.textSecondary, bg: .clear,
                               border: theme.inputBorder)
@@ -615,18 +640,21 @@ struct ProfileDetailCard: View {
                 if let onClosePreview {
                     Button(String(localized: "profile.detail.action.done",
                                   defaultValue: "Done",
+                                  bundle: .l10n,
                                   comment: "Profile detail card button that closes the preview overlay")) { onClosePreview() }
                         .buttonStyle(.fusion(.plain, size: .small))
                 }
                 if showUpdate, let onUpdateFromWorking {
                     Button(String(localized: "profile.detail.action.update_with_working",
                                   defaultValue: "Update with working",
+                                  bundle: .l10n,
                                   comment: "Profile detail card button that writes the current working edits into this named profile")) { onUpdateFromWorking() }
                         .buttonStyle(.fusion(.normal, size: .small))
                 }
                 if showApply, let onApply {
                     Button(String(localized: "profile.detail.action.apply",
                                   defaultValue: "Apply",
+                                  bundle: .l10n,
                                   comment: "Profile detail card button that activates this profile on the model")) { onApply() }
                         .buttonStyle(.fusion(.primary, size: .small))
                 }
@@ -671,24 +699,29 @@ struct ProfileDetailCard: View {
         if isWorking, let basedOn {
             return String(localized: "profile.detail.subtitle.working_based_on",
                           defaultValue: "Working profile · based on \(basedOn.name) (\(ProfileScopeMeta.label(basedOn.scope)))",
+                          bundle: .l10n,
                           comment: "Profile detail card subtitle in working state with a base profile; placeholders are name and scope label")
         }
         if isWorking {
             return String(localized: "profile.detail.subtitle.working_defaults",
                           defaultValue: "Working profile · based on server defaults",
+                          bundle: .l10n,
                           comment: "Profile detail card subtitle in working state without a base profile")
         }
         if scope == nil {
             return String(localized: "profile.detail.subtitle.defaults",
                           defaultValue: "Falls back here when no profile is set, or when a profile leaves a field empty",
+                          bundle: .l10n,
                           comment: "Profile detail card subtitle for the Server Defaults card")
         }
         let count = settings.keys.filter { !isEmptyValue(settings[$0]) }.count
         let scopeLabel = scope.map { ProfileScopeMeta.label($0) } ?? String(localized: "profile.detail.subtitle.scope.profile",
                                                                             defaultValue: "Profile",
+                                                                            bundle: .l10n,
                                                                             comment: "Fallback scope label in the profile detail subtitle when scope is unknown")
         return String(localized: "profile.detail.subtitle.named",
                       defaultValue: "\(scopeLabel) profile · \(count) setting\(count == 1 ? "" : "s")",
+                      bundle: .l10n,
                       comment: "Profile detail card subtitle for a named profile; placeholders are scope label and a setting count with pluralization")
     }
 
@@ -730,6 +763,7 @@ struct ProfileDetailCard: View {
                 && !hasAcceleration && !hasTemplates {
                 Text(String(localized: "profile.detail.empty",
                             defaultValue: "This profile doesn't override any settings.",
+                            bundle: .l10n,
                             comment: "Placeholder text in the profile detail card when no settings are set"))
                     .font(.fusionText(12))
                     .foregroundStyle(theme.textTertiary)
@@ -743,22 +777,27 @@ struct ProfileDetailCard: View {
     private func samplingSection(_ s: [String: AnyCodable]) -> some View {
         sectionTitle(String(localized: "profile.detail.section.sampling",
                             defaultValue: "Sampling",
+                            bundle: .l10n,
                             comment: "Profile detail card section header for sampler-related fields"))
         let entries: [(String, Double?, Double, Double, String)] = [
             (String(localized: "profile.detail.sampling.temperature",
                     defaultValue: "Temperature",
+                    bundle: .l10n,
                     comment: "Sampling meter label: temperature"),
              doubleOf(s["temperature"]), 0, 2, "%.2f"),
             (String(localized: "profile.detail.sampling.top_p",
                     defaultValue: "Top P",
+                    bundle: .l10n,
                     comment: "Sampling meter label: top-p"),
              doubleOf(s["top_p"]),       0, 1, "%.2f"),
             (String(localized: "profile.detail.sampling.top_k",
                     defaultValue: "Top K",
+                    bundle: .l10n,
                     comment: "Sampling meter label: top-k"),
              doubleOf(s["top_k"]),       0, 100, "%.0f"),
             (String(localized: "profile.detail.sampling.min_p",
                     defaultValue: "Min P",
+                    bundle: .l10n,
                     comment: "Sampling meter label: min-p"),
              doubleOf(s["min_p"]),       0, 1, "%.2f"),
         ].filter { $0.1 != nil }
@@ -773,37 +812,46 @@ struct ProfileDetailCard: View {
     private func capacitySection(_ s: [String: AnyCodable]) -> some View {
         sectionTitle(String(localized: "profile.detail.section.capacity",
                             defaultValue: "Capacity",
+                            bundle: .l10n,
                             comment: "Profile detail card section header for capacity-related fields"))
         let entries: [(String, String)] = [
             (String(localized: "profile.detail.capacity.type",
                     defaultValue: "Type",
+                    bundle: .l10n,
                     comment: "Capacity stat label: model type override"),
              s["model_type_override"].flatMap { ($0.value as? String) }
                 .flatMap { capacityType(value: $0) }),
             (String(localized: "profile.detail.capacity.context",
                     defaultValue: "Context",
+                    bundle: .l10n,
                     comment: "Capacity stat label: max context window"),
              s["max_context_window"].flatMap { intOf($0) }
                 .map { String(localized: "profile.detail.capacity.tokens",
                               defaultValue: "\(fmtCtx(Double($0))) tk",
+                              bundle: .l10n,
                               comment: "Token count rendered next to a Capacity stat; placeholder is the formatted count") }),
             (String(localized: "profile.detail.capacity.max_tokens",
                     defaultValue: "Max Tokens",
+                    bundle: .l10n,
                     comment: "Capacity stat label: max output tokens"),
              s["max_tokens"].flatMap { intOf($0) }
                 .map { String(localized: "profile.detail.capacity.tokens.raw",
                               defaultValue: "\($0) tk",
+                              bundle: .l10n,
                               comment: "Raw token count for max tokens; placeholder is the integer count") }),
             (String(localized: "profile.detail.capacity.ttl",
                     defaultValue: "TTL",
+                    bundle: .l10n,
                     comment: "Capacity stat label: time-to-live for the model in memory"),
              s["ttl_seconds"].flatMap { intOf($0) }
                 .map { $0 == 0
                        ? String(localized: "profile.detail.capacity.ttl.persistent",
                                 defaultValue: "Persistent",
+                                bundle: .l10n,
                                 comment: "TTL value rendered when the model is pinned indefinitely")
                        : String(localized: "profile.detail.capacity.ttl.seconds",
                                 defaultValue: "\($0)s",
+                                bundle: .l10n,
                                 comment: "TTL value in seconds; placeholder is the integer seconds") }),
         ].compactMap { (label, value) in value.map { (label, $0) } }
         HStack(alignment: .top, spacing: 18) {
@@ -817,14 +865,17 @@ struct ProfileDetailCard: View {
     private func penaltySection(_ s: [String: AnyCodable]) -> some View {
         sectionTitle(String(localized: "profile.detail.section.penalties",
                             defaultValue: "Penalties",
+                            bundle: .l10n,
                             comment: "Profile detail card section header for repetition/presence penalty fields"))
         let entries: [(String, Double?, Double, Double)] = [
             (String(localized: "profile.detail.penalty.repetition",
                     defaultValue: "Repetition",
+                    bundle: .l10n,
                     comment: "Penalty meter label: repetition"),
              doubleOf(s["repetition_penalty"]), 0, 2),
             (String(localized: "profile.detail.penalty.presence",
                     defaultValue: "Presence",
+                    bundle: .l10n,
                     comment: "Penalty meter label: presence"),
              doubleOf(s["presence_penalty"]), -2, 2),
         ].filter { $0.1 != nil }
@@ -839,11 +890,13 @@ struct ProfileDetailCard: View {
     private func behaviorSection(_ s: [String: AnyCodable]) -> some View {
         sectionTitle(String(localized: "profile.detail.section.behavior",
                             defaultValue: "Behavior",
+                            bundle: .l10n,
                             comment: "Profile detail card section header for behavior-flag chips"))
         FlowLayout(spacing: 6) {
             if let v = s["enable_thinking"].flatMap({ boolOf($0) }) {
                 flagChip(label: String(localized: "profile.detail.behavior.thinking",
                                        defaultValue: "Thinking",
+                                       bundle: .l10n,
                                        comment: "Behavior chip: extended-thinking flag"),
                          on: v)
             }
@@ -852,27 +905,32 @@ struct ProfileDetailCard: View {
                 flagChip(label: v
                          ? String(localized: "profile.detail.behavior.thinking_budget.on",
                                   defaultValue: "Budget · \(fmtCtx(Double(n))) tk",
+                                  bundle: .l10n,
                                   comment: "Behavior chip when thinking budget is enabled; placeholder is the formatted token count")
                          : String(localized: "profile.detail.behavior.thinking_budget.off",
                                   defaultValue: "Thinking budget",
+                                  bundle: .l10n,
                                   comment: "Behavior chip label when thinking budget is disabled"),
                          on: v)
             }
             if let v = s["max_tool_result_tokens"].flatMap({ intOf($0) }) {
                 flagChip(label: String(localized: "profile.detail.behavior.limit_tool_output",
                                        defaultValue: "Limit tool output",
+                                       bundle: .l10n,
                                        comment: "Behavior chip: cap on tool result tokens"),
                          on: v > 0)
             }
             if let v = s["force_sampling"].flatMap({ boolOf($0) }) {
                 flagChip(label: String(localized: "profile.detail.behavior.force_sampling",
                                        defaultValue: "Force sampling",
+                                       bundle: .l10n,
                                        comment: "Behavior chip: force sampling flag"),
                          on: v)
             }
             if let v = s["is_pinned"].flatMap({ boolOf($0) }) {
                 flagChip(label: String(localized: "profile.detail.behavior.pinned",
                                        defaultValue: "Pinned in memory",
+                                       bundle: .l10n,
                                        comment: "Behavior chip: pin-in-memory flag"),
                          on: v)
             }
@@ -888,6 +946,7 @@ struct ProfileDetailCard: View {
     private func accelerationSection(_ s: [String: AnyCodable]) -> some View {
         sectionTitle(String(localized: "profile.detail.section.acceleration",
                             defaultValue: "Acceleration",
+                            bundle: .l10n,
                             comment: "Profile detail card section header for experimental acceleration knobs"))
         FlowLayout(spacing: 6) {
             if let on = s["turboquant_kv_enabled"].flatMap({ boolOf($0) }) {
@@ -902,12 +961,14 @@ struct ProfileDetailCard: View {
             if let on = s["mtp_enabled"].flatMap({ boolOf($0) }) {
                 flagChip(label: String(localized: "profile.detail.acceleration.mtp",
                                        defaultValue: "Native MTP",
+                                       bundle: .l10n,
                                        comment: "Acceleration chip: native multi-token prediction"),
                          on: on)
             }
             if let on = s["vlm_mtp_enabled"].flatMap({ boolOf($0) }) {
                 flagChip(label: String(localized: "profile.detail.acceleration.vlm_mtp",
                                        defaultValue: "VLM MTP",
+                                       bundle: .l10n,
                                        comment: "Acceleration chip: VLM multi-token prediction"),
                          on: on)
             }
@@ -917,6 +978,7 @@ struct ProfileDetailCard: View {
             if let freq = intOf(s["index_cache_freq"]), freq > 0 {
                 flagChip(label: String(localized: "profile.detail.acceleration.index_cache",
                                        defaultValue: "IndexCache · every \(freq)",
+                                       bundle: .l10n,
                                        comment: "Acceleration chip describing IndexCache frequency; placeholder is the integer frequency"),
                          on: true)
             }
@@ -931,12 +993,14 @@ struct ProfileDetailCard: View {
     private func templatesSection(_ s: [String: AnyCodable]) -> some View {
         sectionTitle(String(localized: "profile.detail.section.templates",
                             defaultValue: "Templates",
+                            bundle: .l10n,
                             comment: "Profile detail card section header for tokenizer/chat-template fields"))
         FlowLayout(spacing: 6) {
             if let parser = (s["reasoning_parser"]?.value as? String)?
                 .trimmingCharacters(in: .whitespaces), !parser.isEmpty {
                 flagChip(label: String(localized: "profile.detail.templates.reasoning_parser",
                                        defaultValue: "Reasoning · \(parser)",
+                                       bundle: .l10n,
                                        comment: "Templates chip naming the active reasoning parser; placeholder is the parser identifier"),
                          on: true)
             }
@@ -944,6 +1008,7 @@ struct ProfileDetailCard: View {
                 flagChip(
                     label: String(localized: "profile.detail.templates.chat_template",
                                   defaultValue: "Chat template · \(count) override\(count == 1 ? "" : "s")",
+                                  bundle: .l10n,
                                   comment: "Templates chip describing chat-template kwarg override count; placeholder is the count with pluralization"),
                     on: true
                 )
@@ -952,6 +1017,7 @@ struct ProfileDetailCard: View {
                 flagChip(
                     label: String(localized: "profile.detail.templates.forced_ct",
                                   defaultValue: "Forced CT · \(count) key\(count == 1 ? "" : "s")",
+                                  bundle: .l10n,
                                   comment: "Templates chip describing forced chat-template key count; placeholder is the count with pluralization"),
                     on: true
                 )
@@ -962,6 +1028,7 @@ struct ProfileDetailCard: View {
     private func turboquantLabel(_ s: [String: AnyCodable], on: Bool) -> String {
         let baseName = String(localized: "profile.detail.acceleration.turboquant",
                               defaultValue: "TurboQuant KV",
+                              bundle: .l10n,
                               comment: "Acceleration chip base name for TurboQuant KV-cache compression")
         guard on else { return baseName }
         let bits = doubleOf(s["turboquant_kv_bits"])
@@ -970,14 +1037,17 @@ struct ProfileDetailCard: View {
             v.truncatingRemainder(dividingBy: 1) == 0
                 ? String(localized: "profile.detail.acceleration.turboquant.bits_int",
                          defaultValue: "\(Int(v))bit",
+                         bundle: .l10n,
                          comment: "TurboQuant bit-width suffix when the value is an integer; placeholder is the int")
                 : String(format: String(localized: "profile.detail.acceleration.turboquant.bits_decimal",
                                         defaultValue: "%.1fbit",
+                                        bundle: .l10n,
                                         comment: "TurboQuant bit-width suffix when fractional; %.1f gets the decimal width"), v)
         }
         let skipText = skip > 0
             ? String(localized: "profile.detail.acceleration.turboquant.skip",
                      defaultValue: "skip \(skip)",
+                     bundle: .l10n,
                      comment: "TurboQuant skip-last-N suffix; placeholder is the layer count")
             : nil
         let parts = [bitsText, skipText].compactMap { $0 }
@@ -985,12 +1055,14 @@ struct ProfileDetailCard: View {
             ? baseName
             : String(localized: "profile.detail.acceleration.turboquant.with_parts",
                      defaultValue: "TurboQuant KV · \(parts.joined(separator: " / "))",
+                     bundle: .l10n,
                      comment: "TurboQuant chip with detail suffix; placeholder is the joined detail parts")
     }
 
     private func dflashLabel(_ s: [String: AnyCodable], on: Bool) -> String {
         let baseName = String(localized: "profile.detail.acceleration.dflash",
                               defaultValue: "DFlash",
+                              bundle: .l10n,
                               comment: "Acceleration chip base name for DFlash drafter")
         guard on else { return baseName }
         let drafter = (s["dflash_draft_model"]?.value as? String)?
@@ -998,6 +1070,7 @@ struct ProfileDetailCard: View {
         if let d = drafter, !d.isEmpty {
             return String(localized: "profile.detail.acceleration.dflash.with_drafter",
                           defaultValue: "DFlash · \(d)",
+                          bundle: .l10n,
                           comment: "DFlash chip with drafter model id; placeholder is the model identifier")
         }
         return baseName
@@ -1009,12 +1082,14 @@ struct ProfileDetailCard: View {
         let g = intOf(s["dflash_draft_quant_group_size"]) ?? 64
         return String(localized: "profile.detail.acceleration.dflash_quant",
                       defaultValue: "Drafter quant · W\(w)/A\(a) G\(g)",
+                      bundle: .l10n,
                       comment: "DFlash drafter quantization chip; placeholders are weight bits, activation bits, group size")
     }
 
     private func specprefillLabel(_ s: [String: AnyCodable], on: Bool) -> String {
         let baseName = String(localized: "profile.detail.acceleration.specprefill",
                               defaultValue: "SpecPrefill",
+                              bundle: .l10n,
                               comment: "Acceleration chip base name for SpecPrefill")
         guard on else { return baseName }
         // `specprefill_keep_pct` is a fraction (0.1–0.5 per
@@ -1025,12 +1100,14 @@ struct ProfileDetailCard: View {
         let thresh = intOf(s["specprefill_threshold"])
             .map { String(localized: "profile.detail.acceleration.specprefill.threshold",
                           defaultValue: "≥\(fmtCtx(Double($0))) tk",
+                          bundle: .l10n,
                           comment: "SpecPrefill threshold suffix; placeholder is the formatted token count") }
         let parts = [keep, thresh].compactMap { $0 }
         return parts.isEmpty
             ? baseName
             : String(localized: "profile.detail.acceleration.specprefill.with_parts",
                      defaultValue: "SpecPrefill · \(parts.joined(separator: " / "))",
+                     bundle: .l10n,
                      comment: "SpecPrefill chip with detail suffix; placeholder is the joined detail parts")
     }
 
@@ -1062,6 +1139,7 @@ struct ProfileDetailCard: View {
                     )) {
                         Text(String(localized: "profile.detail.expose_as_model",
                                     defaultValue: "Expose as model",
+                                    bundle: .l10n,
                                     comment: "Toggle on the profile detail card that publishes the profile as its own model ID"))
                             .font(.fusionText(11.5, weight: .medium))
                             .foregroundStyle(theme.textSecondary)
@@ -1079,10 +1157,12 @@ struct ProfileDetailCard: View {
                 }
                 .help(String(localized: "profile.detail.expose_as_model.help",
                              defaultValue: "Serve this profile as its own model ID on /v1/models, sharing the base model's engine",
+                             bundle: .l10n,
                              comment: "Tooltip on the expose-as-model toggle"))
                 if exposeAsModel && hasEngineFields {
                     Text(String(localized: "profile.detail.expose_as_model.engine_fields_hint",
                                 defaultValue: "Engine-level settings in this profile only take effect when it is applied to the base model — they don't change the exposed model.",
+                                bundle: .l10n,
                                 comment: "Warning under the expose-as-model toggle when the profile carries engine-construction settings"))
                         .font(.fusionText(10.5))
                         .foregroundStyle(theme.amberDot)

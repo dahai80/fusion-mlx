@@ -1466,6 +1466,13 @@ def shutdown(self) -> None:
     """
     self._closing = True
     logger.info("Scheduler shutdown initiated...")
+    # Stop the TP step watchdog before any join/drain (it os._exit()s on
+    # a stale heartbeat — shutdown housekeeping must not trip it).
+    if (
+        getattr(self, "tp_driver", None) is not None
+        and self.tp_driver.watchdog is not None
+    ):
+        self.tp_driver.watchdog.stop()
     # The store-cache gate is a non-blocking counter (#1496), so there is
     # no step-thread caller to wake here. Inflight futures are drained
     # below before the executor is joined.

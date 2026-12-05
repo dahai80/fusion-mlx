@@ -83,22 +83,22 @@ struct MigrationWizardScreen: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("HuggingFace ID:")
+                        Text(String(localized: "migration.hf_id.label", defaultValue: "HuggingFace ID:", bundle: .l10n, comment: "Migration wizard field label"))
                             .font(.fusionText(13))
                             .foregroundStyle(theme.textSecondary)
-                        TextField("e.g. openpangu/OpenPangu-Embedded-7B", text: $vm.hfId)
+                        TextField(String(localized: "migration.hf_id.placeholder", defaultValue: "e.g. openpangu/OpenPangu-Embedded-7B", bundle: .l10n, comment: "Migration wizard HF ID placeholder"), text: $vm.hfId)
                             .textFieldStyle(.roundedBorder)
                             .font(.fusionText(13))
                     }
                     HStack {
-                        Text("HF Token (optional):")
+                        Text(String(localized: "migration.hf_token.label", defaultValue: "HF Token (optional):", bundle: .l10n, comment: "Migration wizard field label"))
                             .font(.fusionText(13))
                             .foregroundStyle(theme.textSecondary)
                         SecureField("hf_xxxx...", text: $vm.hfToken)
                             .textFieldStyle(.roundedBorder)
                             .font(.fusionText(13))
                     }
-                    Toggle("Use hf-mirror.com (China)", isOn: $vm.mirror)
+                    Toggle(String(localized: "migration.mirror.toggle", defaultValue: "Use hf-mirror.com (China)", bundle: .l10n, comment: "Migration wizard mirror toggle"), isOn: $vm.mirror)
                         .font(.fusionText(13))
                         .toggleStyle(.checkbox)
                 }
@@ -124,7 +124,7 @@ struct MigrationWizardScreen: View {
                         infoRow("Compatible", value: analysis.compatible ? "✓ Yes" : "✗ No")
                         if !analysis.warnings.isEmpty {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Warnings:")
+                                Text(String(localized: "migration.warnings", defaultValue: "Warnings:", bundle: .l10n, comment: "Migration wizard warnings heading"))
                                     .font(.fusionText(12, weight: .semibold))
                                     .foregroundStyle(theme.textSecondary)
                                 ForEach(analysis.warnings, id: \.self) { w in
@@ -138,7 +138,7 @@ struct MigrationWizardScreen: View {
                     .padding(12)
                 }
             } else {
-                Text("Click Run to analyze the model architecture.")
+                Text(String(localized: "migration.analyze.hint", defaultValue: "Click Run to analyze the model architecture.", bundle: .l10n, comment: "Migration wizard analyze step hint"))
                     .font(.fusionText(13))
                     .foregroundStyle(theme.textTertiary)
             }
@@ -165,13 +165,13 @@ struct MigrationWizardScreen: View {
                     HStack {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        Text("Download complete — Migration ID: \(vm.migrationId)")
+                        Text(String(localized: "migration.download.done", defaultValue: "Download complete — Migration ID: \(vm.migrationId)", bundle: .l10n, comment: "Migration wizard download finished; placeholder is the migration id"))
                             .font(.fusionText(13))
                     }
                     .padding(12)
                 }
             } else {
-                Text("Click Run to download model weights from HuggingFace.")
+                Text(String(localized: "migration.download.hint", defaultValue: "Click Run to download model weights from HuggingFace.", bundle: .l10n, comment: "Migration wizard download step hint"))
                     .font(.fusionText(13))
                     .foregroundStyle(theme.textTertiary)
             }
@@ -197,7 +197,7 @@ struct MigrationWizardScreen: View {
                     .padding(12)
                 }
             } else {
-                Text("Click Run to convert HF weights to MLX format.")
+                Text(String(localized: "migration.convert.hint", defaultValue: "Click Run to convert HF weights to MLX format.", bundle: .l10n, comment: "Migration wizard convert step hint"))
                     .font(.fusionText(13))
                     .foregroundStyle(theme.textTertiary)
             }
@@ -218,7 +218,7 @@ struct MigrationWizardScreen: View {
                     .padding(12)
                 }
             } else {
-                Text("Click Run to generate MLX model class code.")
+                Text(String(localized: "migration.codegen.hint", defaultValue: "Click Run to generate MLX model class code.", bundle: .l10n, comment: "Migration wizard codegen step hint"))
                     .font(.fusionText(13))
                     .foregroundStyle(theme.textTertiary)
             }
@@ -231,11 +231,11 @@ struct MigrationWizardScreen: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Quantization Bits:")
+                        Text(String(localized: "migration.quant.bits", defaultValue: "Quantization Bits:", bundle: .l10n, comment: "Migration wizard quant bits label"))
                             .font(.fusionText(13))
                             .foregroundStyle(theme.textSecondary)
                         Picker("", selection: $vm.quantBits) {
-                            Text("None (BF16)").tag(0)
+                            Text(String(localized: "migration.quant.none", defaultValue: "None (BF16)", bundle: .l10n, comment: "Migration wizard: no quantization option")).tag(0)
                             Text("4-bit").tag(4)
                             Text("8-bit").tag(8)
                         }
@@ -244,7 +244,7 @@ struct MigrationWizardScreen: View {
                     }
                     if vm.quantBits > 0 {
                         HStack {
-                            Text("Group Size:")
+                            Text(String(localized: "migration.quant.group_size", defaultValue: "Group Size:", bundle: .l10n, comment: "Migration wizard quant group size label"))
                                 .font(.fusionText(13))
                                 .foregroundStyle(theme.textSecondary)
                             Picker("", selection: $vm.quantGroupSize) {
@@ -259,7 +259,7 @@ struct MigrationWizardScreen: View {
                 }
                 .padding(12)
             }
-            Text("Quantization is applied during conversion. Click Next to proceed.")
+            Text(String(localized: "migration.quant.hint", defaultValue: "Quantization is applied during conversion. Click Next to proceed.", bundle: .l10n, comment: "Migration wizard quant step hint"))
                 .font(.fusionText(12))
                 .foregroundStyle(theme.textTertiary)
         }
@@ -281,14 +281,14 @@ struct MigrationWizardScreen: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Model Name:")
+                        Text(String(localized: "migration.register.name", defaultValue: "Model Name:", bundle: .l10n, comment: "Migration wizard register model name label"))
                             .font(.fusionText(13))
                             .foregroundStyle(theme.textSecondary)
                         TextField("model-name", text: $vm.modelName)
                             .textFieldStyle(.roundedBorder)
                             .font(.fusionText(13))
                     }
-                    Button("Register Model") {
+                    Button(String(localized: "migration.register.button", defaultValue: "Register Model", bundle: .l10n, comment: "Migration wizard register button")) {
                         Task { await vm.runRegister(client: services.client) }
                     }
                     .buttonStyle(.fusion(.primary))
@@ -327,13 +327,13 @@ struct MigrationWizardScreen: View {
 
     private var actionBar: some View {
         HStack {
-            Button("Reset") { vm.reset() }
+            Button(String(localized: "migration.reset", defaultValue: "Reset", bundle: .l10n, comment: "Migration wizard reset button")) { vm.reset() }
                 .buttonStyle(.fusion(.normal))
 
             Spacer()
 
             if vm.currentStep != .source {
-                Button("Back") {
+                Button(String(localized: "common.back", defaultValue: "Back", bundle: .l10n, comment: "Back button label")) {
                     let all = MigrationStep.allCases
                     if let idx = all.firstIndex(of: vm.currentStep), idx > 0 {
                         vm.currentStep = all[idx - 1]
@@ -342,14 +342,14 @@ struct MigrationWizardScreen: View {
                 .buttonStyle(.fusion(.normal))
             }
 
-            Button("Run") {
+            Button(String(localized: "migration.run", defaultValue: "Run", bundle: .l10n, comment: "Migration wizard run-step button")) {
                 Task { await runCurrentStep() }
             }
             .buttonStyle(.fusion(.primary))
             .disabled(vm.isLoading)
 
             if vm.canProceed && vm.currentStep != .validate {
-                Button("Next") { vm.advance() }
+                Button(String(localized: "migration.next", defaultValue: "Next", bundle: .l10n, comment: "Migration wizard next-step button")) { vm.advance() }
                     .buttonStyle(.fusion(.primary))
             }
         }

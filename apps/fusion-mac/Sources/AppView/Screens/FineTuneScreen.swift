@@ -15,12 +15,15 @@ struct FineTuneScreen: View {
             ScreenHeader(
                 eyebrow: String(localized: "finetune.header.eyebrow",
                                 defaultValue: "Fine-Tune",
+                                bundle: .l10n,
                                 comment: "Eyebrow above the Fine-Tune screen header"),
                 title: String(localized: "finetune.header.title",
                               defaultValue: "Train LoRA / DORA adapters",
+                              bundle: .l10n,
                               comment: "Fine-Tune screen primary header"),
                 subtitle: String(localized: "finetune.header.subtitle",
                                  defaultValue: "Fine-tune loaded models with mlx_lm. Training evicts the inference model; it reloads after completion. Adapters are saved to ~/.fusion-mlx/adapters/.",
+                                 bundle: .l10n,
                                  comment: "Fine-Tune screen subtitle")
             )
 
@@ -66,10 +69,12 @@ private struct ConfigSection: View {
         SectionHeader(
             String(localized: "finetune.section.config",
                    defaultValue: "Configuration",
+                   bundle: .l10n,
                    comment: "Section header for the Fine-Tune configuration block"),
             subtitle: vm.hasActiveJob
                 ? String(localized: "finetune.config.busy",
                          defaultValue: "A job is already running",
+                         bundle: .l10n,
                          comment: "Subtitle when a fine-tune job is active")
                 : nil
         )
@@ -78,9 +83,11 @@ private struct ConfigSection: View {
             Row(
                 label: String(localized: "finetune.config.model",
                               defaultValue: "Model",
+                              bundle: .l10n,
                               comment: "Label for the model picker"),
                 sublabel: String(localized: "finetune.config.model.sub",
                                  defaultValue: "Models available in the engine pool",
+                                 bundle: .l10n,
                                  comment: "Sublabel for model picker")
             ) {
                 Popup(
@@ -93,9 +100,11 @@ private struct ConfigSection: View {
             Row(
                 label: String(localized: "finetune.config.dataset",
                               defaultValue: "Dataset path",
+                              bundle: .l10n,
                               comment: "Label for the dataset path input"),
                 sublabel: String(localized: "finetune.config.dataset.sub",
                                  defaultValue: "Local path or HuggingFace repo ID",
+                                 bundle: .l10n,
                                  comment: "Sublabel for dataset path")
             ) {
                 HStack(spacing: 6) {
@@ -130,9 +139,11 @@ private struct ConfigSection: View {
             Row(
                 label: String(localized: "finetune.config.adapter",
                               defaultValue: "Adapter name",
+                              bundle: .l10n,
                               comment: "Label for adapter name input"),
                 sublabel: String(localized: "finetune.config.adapter.sub",
                                  defaultValue: "Optional; auto-generated if blank",
+                                 bundle: .l10n,
                                  comment: "Sublabel for adapter name")
             ) {
                 TextField("", text: $vm.adapterName)
@@ -143,6 +154,7 @@ private struct ConfigSection: View {
             Row(
                 label: String(localized: "finetune.config.type",
                               defaultValue: "Type",
+                              bundle: .l10n,
                               comment: "Label for LoRA/DORA type picker"),
                 sublabel: nil
             ) {
@@ -165,6 +177,7 @@ private struct ConfigSection: View {
                     .font(.system(size: 9, weight: .semibold))
                 Text(String(localized: "finetune.config.advanced",
                             defaultValue: "Advanced",
+                            bundle: .l10n,
                             comment: "Toggle label for advanced config"))
                     .font(.fusionText(11.5, weight: .medium))
             }
@@ -192,9 +205,11 @@ private struct ConfigSection: View {
                     Text(vm.isSubmitting
                          ? String(localized: "finetune.submit.running",
                                   defaultValue: "Submitting…",
+                                  bundle: .l10n,
                                   comment: "Button label while submitting")
                          : String(localized: "finetune.submit.start",
                                   defaultValue: "Start Training",
+                                  bundle: .l10n,
                                   comment: "Button label to start training"))
                         .font(.fusionText(12, weight: .semibold))
                 }
@@ -334,6 +349,7 @@ private struct ActiveJobSection: View {
         SectionHeader(
             String(localized: "finetune.section.progress",
                    defaultValue: "Training Progress",
+                   bundle: .l10n,
                    comment: "Section header for the live training progress"),
             subtitle: String(
                 localized: "finetune.progress.step",
@@ -395,9 +411,11 @@ private struct JobsSection: View {
         SectionHeader(
             String(localized: "finetune.section.jobs",
                    defaultValue: "Jobs",
+                   bundle: .l10n,
                    comment: "Section header for the jobs list"),
             subtitle: String(localized: "finetune.jobs.count",
                              defaultValue: "\(jobs.count) job(s)",
+                             bundle: .l10n,
                              comment: "Job count subtitle")
         )
 
@@ -466,6 +484,7 @@ private struct JobRow: View {
                 } label: {
                     Text(String(localized: "finetune.job.cancel",
                                 defaultValue: "Cancel",
+                                bundle: .l10n,
                                 comment: "Cancel job button"))
                         .font(.fusionText(10.5, weight: .medium))
                 }
@@ -502,9 +521,11 @@ private struct AdaptersSection: View {
         SectionHeader(
             String(localized: "finetune.section.adapters",
                    defaultValue: "Saved Adapters",
+                   bundle: .l10n,
                    comment: "Section header for the adapters list"),
             subtitle: String(localized: "finetune.adapters.count",
                              defaultValue: "\(adapters.count) adapter(s)",
+                             bundle: .l10n,
                              comment: "Adapter count subtitle")
         )
 

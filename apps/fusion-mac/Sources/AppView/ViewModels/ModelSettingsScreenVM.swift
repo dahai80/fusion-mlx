@@ -11,14 +11,17 @@ final class ModelSettingsScreenVM {
             case .profiles:
                 return String(localized: "settings.section.profiles",
                               defaultValue: "Profiles",
+                              bundle: .l10n,
                               comment: "Segmented control label for the Profiles tab")
             case .basic:
                 return String(localized: "settings.section.basic",
                               defaultValue: "Basic",
+                              bundle: .l10n,
                               comment: "Segmented control label for the Basic tab")
             case .advanced:
                 return String(localized: "settings.section.advanced",
                               defaultValue: "Advanced",
+                              bundle: .l10n,
                               comment: "Segmented control label for the Advanced tab")
             }
         }
@@ -52,27 +55,35 @@ final class ModelSettingsScreenVM {
         [
             ("", String(localized: "settings.model_type.auto_detect",
                         defaultValue: "Auto-detect",
+                        bundle: .l10n,
                         comment: "Model type option meaning the server should auto-detect")),
             ("llm", String(localized: "settings.model_type.llm",
                            defaultValue: "LLM",
+                           bundle: .l10n,
                            comment: "Model type option label for text language models")),
             ("vlm", String(localized: "settings.model_type.vlm",
                            defaultValue: "VLM",
+                           bundle: .l10n,
                            comment: "Model type option label for vision-language models")),
             ("embed", String(localized: "settings.model_type.embed",
                              defaultValue: "Embedding",
+                             bundle: .l10n,
                              comment: "Model type option label for embedding models")),
             ("rerank", String(localized: "settings.model_type.rerank",
                               defaultValue: "Reranker",
+                              bundle: .l10n,
                               comment: "Model type option label for reranker models")),
             ("audio-stt", String(localized: "settings.model_type.audio_stt",
                                  defaultValue: "Audio STT",
+                                 bundle: .l10n,
                                  comment: "Model type option label for speech-to-text models")),
             ("audio-tts", String(localized: "settings.model_type.audio_tts",
                                  defaultValue: "Audio TTS",
+                                 bundle: .l10n,
                                  comment: "Model type option label for text-to-speech models")),
             ("audio-sts", String(localized: "settings.model_type.audio_sts",
                                  defaultValue: "Audio STS",
+                                 bundle: .l10n,
                                  comment: "Model type option label for speech-to-speech models")),
         ]
     }
@@ -81,24 +92,31 @@ final class ModelSettingsScreenVM {
         [
             ("2", String(localized: "settings.turboquant.bits.2",
                          defaultValue: "2-bit",
+                         bundle: .l10n,
                          comment: "TurboQuant KV bit-width option")),
             ("2.5", String(localized: "settings.turboquant.bits.2_5",
                            defaultValue: "2.5-bit",
+                           bundle: .l10n,
                            comment: "TurboQuant KV bit-width option")),
             ("3", String(localized: "settings.turboquant.bits.3",
                          defaultValue: "3-bit",
+                         bundle: .l10n,
                          comment: "TurboQuant KV bit-width option")),
             ("3.5", String(localized: "settings.turboquant.bits.3_5",
                            defaultValue: "3.5-bit",
+                           bundle: .l10n,
                            comment: "TurboQuant KV bit-width option")),
             ("4", String(localized: "settings.turboquant.bits.4",
                          defaultValue: "4-bit",
+                         bundle: .l10n,
                          comment: "TurboQuant KV bit-width option")),
             ("6", String(localized: "settings.turboquant.bits.6",
                          defaultValue: "6-bit",
+                         bundle: .l10n,
                          comment: "TurboQuant KV bit-width option")),
             ("8", String(localized: "settings.turboquant.bits.8",
                          defaultValue: "8-bit",
+                         bundle: .l10n,
                          comment: "TurboQuant KV bit-width option")),
         ]
     }
@@ -109,21 +127,27 @@ final class ModelSettingsScreenVM {
         [
             ("0.1", String(localized: "settings.specprefill.keep.10",
                            defaultValue: "10% — Aggressive (~5-7x, some quality loss)",
+                           bundle: .l10n,
                            comment: "SpecPrefill keep-rate dropdown option")),
             ("0.2", String(localized: "settings.specprefill.keep.20",
                            defaultValue: "20% — Balanced (~3x, recommended)",
+                           bundle: .l10n,
                            comment: "SpecPrefill keep-rate dropdown option")),
             ("0.25", String(localized: "settings.specprefill.keep.25",
                             defaultValue: "25% — Conservative+ (~2.5x)",
+                            bundle: .l10n,
                             comment: "SpecPrefill keep-rate dropdown option")),
             ("0.3", String(localized: "settings.specprefill.keep.30",
                            defaultValue: "30% — Conservative (~2.2x)",
+                           bundle: .l10n,
                            comment: "SpecPrefill keep-rate dropdown option")),
             ("0.4", String(localized: "settings.specprefill.keep.40",
                            defaultValue: "40% — Mild (~1.8x)",
+                           bundle: .l10n,
                            comment: "SpecPrefill keep-rate dropdown option")),
             ("0.5", String(localized: "settings.specprefill.keep.50",
                            defaultValue: "50% — Minimal (~1.5x)",
+                           bundle: .l10n,
                            comment: "SpecPrefill keep-rate dropdown option")),
         ]
     }
@@ -132,12 +156,15 @@ final class ModelSettingsScreenVM {
         [
             ("2", String(localized: "settings.dflash.quant.weight.2",
                          defaultValue: "2-bit",
+                         bundle: .l10n,
                          comment: "DFlash draft quantization weight bits option")),
             ("4", String(localized: "settings.dflash.quant.weight.4",
                          defaultValue: "4-bit",
+                         bundle: .l10n,
                          comment: "DFlash draft quantization weight bits option")),
             ("8", String(localized: "settings.dflash.quant.weight.8",
                          defaultValue: "8-bit",
+                         bundle: .l10n,
                          comment: "DFlash draft quantization weight bits option")),
         ]
     }
@@ -146,12 +173,15 @@ final class ModelSettingsScreenVM {
         [
             ("", String(localized: "settings.dflash.quant.activation.default",
                         defaultValue: "default",
+                        bundle: .l10n,
                         comment: "DFlash draft quantization activation bits — use server default")),
             ("16", String(localized: "settings.dflash.quant.activation.16",
                           defaultValue: "16-bit",
+                          bundle: .l10n,
                           comment: "DFlash draft quantization activation bits option")),
             ("32", String(localized: "settings.dflash.quant.activation.32",
                           defaultValue: "32-bit",
+                          bundle: .l10n,
                           comment: "DFlash draft quantization activation bits option")),
         ]
     }
@@ -160,6 +190,7 @@ final class ModelSettingsScreenVM {
         [
             ("", String(localized: "settings.dflash.quant.group.default",
                         defaultValue: "default",
+                        bundle: .l10n,
                         comment: "DFlash draft quantization group size — use server default")),
             ("32", "32"),
             ("64", "64"),
@@ -171,18 +202,23 @@ final class ModelSettingsScreenVM {
         [
             ("", String(localized: "settings.dflash.verify_mode.default",
                         defaultValue: "default (adaptive)",
+                        bundle: .l10n,
                         comment: "DFlash verify mode option meaning the server default is used")),
             ("adaptive", String(localized: "settings.dflash.verify_mode.adaptive",
                                 defaultValue: "adaptive",
+                                bundle: .l10n,
                                 comment: "DFlash verify mode: shrinks block size when acceptance drops")),
             ("dflash", String(localized: "settings.dflash.verify_mode.dflash",
                               defaultValue: "dflash",
+                              bundle: .l10n,
                               comment: "DFlash verify mode: standard dflash verifier")),
             ("ddtree", String(localized: "settings.dflash.verify_mode.ddtree",
                               defaultValue: "ddtree",
+                              bundle: .l10n,
                               comment: "DFlash verify mode: DDTree verifier")),
             ("off", String(localized: "settings.dflash.verify_mode.off",
                            defaultValue: "off",
+                           bundle: .l10n,
                            comment: "DFlash verify mode: disable speculative verify")),
         ]
     }
@@ -558,6 +594,7 @@ final class ModelSettingsScreenVM {
             switch SamplingValidator.penalty(repetitionPenalty,
                                              name: String(localized: "settings.validator.repetition_penalty.name",
                                                           defaultValue: "Repetition Penalty",
+                                                          bundle: .l10n,
                                                           comment: "Field name embedded in validation errors for repetition penalty")) {
             case .success(let v): patch.repetitionPenalty = v
             case .failure(let e): self.lastError = e.message; return
@@ -566,6 +603,7 @@ final class ModelSettingsScreenVM {
             switch SamplingValidator.penalty(presencePenalty,
                                              name: String(localized: "settings.validator.presence_penalty.name",
                                                           defaultValue: "Presence Penalty",
+                                                          bundle: .l10n,
                                                           comment: "Field name embedded in validation errors for presence penalty")) {
             case .success(let v): patch.presencePenalty = v
             case .failure(let e): self.lastError = e.message; return
@@ -695,6 +733,7 @@ final class ModelSettingsScreenVM {
         var out: [(String, String)] = [
             ("", String(localized: "settings.draft_model.placeholder",
                         defaultValue: "Select draft model…",
+                        bundle: .l10n,
                         comment: "Initial placeholder option in the SpecPrefill/DFlash draft-model picker")),
         ]
         for m in allModels where m.id != modelID {
@@ -716,6 +755,7 @@ final class ModelSettingsScreenVM {
         var out: [(String, String)] = [
             ("", String(localized: "settings.vlm_mtp.draft.placeholder",
                         defaultValue: "Select assistant drafter…",
+                        bundle: .l10n,
                         comment: "Initial placeholder option in the VLM MTP draft-model picker")),
         ]
         for m in allModels
@@ -756,16 +796,19 @@ final class ModelSettingsScreenVM {
         if dflashEnabled {
             return String(localized: "settings.mtp.conflict.dflash",
                           defaultValue: "Disable DFlash before enabling MTP.",
+                          bundle: .l10n,
                           comment: "Tooltip / sublabel shown when MTP can't be enabled because DFlash is on")
         }
         if turboquantKvEnabled {
             return String(localized: "settings.mtp.conflict.turboquant",
                           defaultValue: "Disable TurboQuant KV before enabling MTP.",
+                          bundle: .l10n,
                           comment: "Tooltip / sublabel shown when MTP can't be enabled because TurboQuant KV is on")
         }
         if vlmMtpEnabled {
             return String(localized: "settings.mtp.conflict.vlm_mtp",
                           defaultValue: "Disable VLM MTP before enabling Native MTP.",
+                          bundle: .l10n,
                           comment: "Tooltip / sublabel shown when native MTP can't be enabled because VLM MTP is on")
         }
         return nil
@@ -778,21 +821,25 @@ final class ModelSettingsScreenVM {
         if dflashEnabled {
             return String(localized: "settings.vlm_mtp.conflict.dflash",
                           defaultValue: "Disable DFlash before enabling VLM MTP.",
+                          bundle: .l10n,
                           comment: "Tooltip / sublabel shown when VLM MTP can't be enabled because DFlash is on")
         }
         if specprefillEnabled {
             return String(localized: "settings.vlm_mtp.conflict.specprefill",
                           defaultValue: "Disable SpecPrefill before enabling VLM MTP.",
+                          bundle: .l10n,
                           comment: "Tooltip / sublabel shown when VLM MTP can't be enabled because SpecPrefill is on")
         }
         if mtpEnabled {
             return String(localized: "settings.vlm_mtp.conflict.mtp",
                           defaultValue: "Disable Native MTP before enabling VLM MTP.",
+                          bundle: .l10n,
                           comment: "Tooltip / sublabel shown when VLM MTP can't be enabled because native MTP is on")
         }
         if turboquantKvEnabled {
             return String(localized: "settings.vlm_mtp.conflict.turboquant",
                           defaultValue: "Disable TurboQuant KV before enabling VLM MTP.",
+                          bundle: .l10n,
                           comment: "Tooltip / sublabel shown when VLM MTP can't be enabled because TurboQuant KV is on")
         }
         return nil

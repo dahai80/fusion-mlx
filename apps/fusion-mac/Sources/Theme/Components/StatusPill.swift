@@ -42,16 +42,16 @@ struct StatusPill: View {
     private var config: (dot: Color, text: Color, bg: Color, label: String) {
         switch status {
         case .running:
-            return (theme.greenDot, theme.successText, theme.successBg, "Running")
+            return (theme.greenDot, theme.successText, theme.successBg, String(localized: "status_pill.running", defaultValue: "Running", bundle: .l10n, comment: "Server status pill label"))
         case .starting:
-            return (theme.blueDot, theme.blueDot, theme.accentSoft, "Starting")
+            return (theme.blueDot, theme.blueDot, theme.accentSoft, String(localized: "status_pill.starting", defaultValue: "Starting", bundle: .l10n, comment: "Server status pill label"))
         case .stopping:
-            return (theme.amberDot, theme.warningText, theme.warningBg, "Stopping")
+            return (theme.amberDot, theme.warningText, theme.warningBg, String(localized: "status_pill.stopping", defaultValue: "Stopping", bundle: .l10n, comment: "Server status pill label"))
         case .stopped:
             return (theme.textTertiary, theme.textSecondary,
-                    theme.controlBg, "Stopped")
+                    theme.controlBg, String(localized: "status_pill.stopped", defaultValue: "Stopped", bundle: .l10n, comment: "Server status pill label"))
         case .error:
-            return (theme.redDot, theme.redDot, theme.warningBg, "Error")
+            return (theme.redDot, theme.redDot, theme.warningBg, String(localized: "status_pill.error", defaultValue: "Error", bundle: .l10n, comment: "Server status pill label"))
         case .custom(let color, let label, let fillBg):
             return (color, color, fillBg ? color.opacity(0.16) : .clear, label)
         }

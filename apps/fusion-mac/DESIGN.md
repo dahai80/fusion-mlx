@@ -21,7 +21,10 @@ components change.
    curves, `NavigationSplitView` + grouped `List(.sidebar)`, Settings.app
    large-title pattern.
 5. **Localize everything.** All user strings go through
-   `String(localized:defaultValue:comment:)`.
+   `String(localized:defaultValue:bundle: .l10n, comment:)`. `.l10n` is the
+   bundle of the language picked in-app (English / 简体中文 / follow System,
+   `Sources/Config/AppLanguage.swift`), so switching applies live without a
+   relaunch. Every key needs a `zh-Hans` entry in `Localizable.xcstrings`.
 
 ## Color tokens
 
@@ -128,9 +131,12 @@ containers with `SquircleGradient` presets: models/downloads/integrations/update
 ## Layout system
 
 - Shell: `NavigationSplitView { SettingsSidebar } detail: { ContentScaffold { screen } }`.
-- Sidebar: 4 groups - **Server** (status/server/network/performance/logs),
-  **Models** (models/downloads/integrations/quantization),
-  **Benchmark** (throughput/accuracy), **General** (security/about).
+- Sidebar, ordered by frequency of use: **Overview** (status) on top, then
+  **Models** (models/downloads/integrations), **Server**
+  (server/network/performance/logs), **Tools** (quantization/fine-tune/
+  throughput/accuracy/migration), **General** (security/about).
+- Language: globe menu in the window toolbar, the Welcome window's top-right
+  corner, and the menubar's Language submenu.
   Width 180-215pt. `List(.sidebar)` + `NavigationLink`.
 - Detail: `ContentScaffold` centers content in a 720pt column, scrolls,
   42pt nav title. `.logs` screen opts into `fillsContentArea` (grows with window).

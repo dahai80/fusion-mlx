@@ -104,18 +104,22 @@ final class SystemMetricsPoller {
         case .nominal:
             return String(localized: "metrics.thermal.nominal",
                           defaultValue: "Nominal",
+                          bundle: .l10n,
                           comment: "Thermal severity label shown in the Status screen's System block")
         case .fair:
             return String(localized: "metrics.thermal.fair",
                           defaultValue: "Fair",
+                          bundle: .l10n,
                           comment: "Thermal severity label shown in the Status screen's System block")
         case .serious:
             return String(localized: "metrics.thermal.serious",
                           defaultValue: "Serious",
+                          bundle: .l10n,
                           comment: "Thermal severity label shown in the Status screen's System block")
         case .critical:
             return String(localized: "metrics.thermal.critical",
                           defaultValue: "Critical",
+                          bundle: .l10n,
                           comment: "Thermal severity label shown in the Status screen's System block")
         }
     }

@@ -13,10 +13,12 @@ struct LogsScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(String(localized: "logs.section.title",
                                   defaultValue: "Server Logs",
+                                  bundle: .l10n,
                                   comment: "Section header above the log tail pane on the Logs screen"),
                           subtitle: vm.subtitle) {
                 Button(String(localized: "common.copy",
                               defaultValue: "Copy",
+                              bundle: .l10n,
                               comment: "Button label to copy the visible log text to the pasteboard")) {
                     vm.copyToPasteboard()
                 }
@@ -28,6 +30,7 @@ struct LogsScreen: View {
                 ListGroup {
                     Row(label: String(localized: "logs.row.file.label",
                                       defaultValue: "Log file",
+                                      bundle: .l10n,
                                       comment: "Row label for the log file selector popup on the Logs screen"),
                         isLast: true) {
                         Popup(
@@ -74,22 +77,27 @@ struct LogsScreen: View {
             (100,
              String(localized: "logs.lines.100",
                     defaultValue: "Last 100",
+                    bundle: .l10n,
                     comment: "Popup option to show the most recent 100 log lines")),
             (500,
              String(localized: "logs.lines.500",
                     defaultValue: "Last 500",
+                    bundle: .l10n,
                     comment: "Popup option to show the most recent 500 log lines")),
             (1000,
              String(localized: "logs.lines.1000",
                     defaultValue: "Last 1,000",
+                    bundle: .l10n,
                     comment: "Popup option to show the most recent 1,000 log lines")),
             (5000,
              String(localized: "logs.lines.5000",
                     defaultValue: "Last 5,000",
+                    bundle: .l10n,
                     comment: "Popup option to show the most recent 5,000 log lines")),
             (20000,
              String(localized: "logs.lines.20000",
                     defaultValue: "Last 20,000",
+                    bundle: .l10n,
                     comment: "Popup option to show the most recent 20,000 log lines")),
         ]
 
@@ -134,6 +142,7 @@ private struct LogPane: View {
             if isEmpty && !isLoading {
                 Text(String(localized: "logs.empty",
                             defaultValue: "No log entries.",
+                            bundle: .l10n,
                             comment: "Empty-state text shown inside the log pane when the server has no log entries"))
                     .font(.fusionText(12))
                     .foregroundStyle(theme.textTertiary)
