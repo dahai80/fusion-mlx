@@ -1645,15 +1645,35 @@ class TestEnginePoolTTL:
         assert pool._entries["model-a"].engine is not None
 
     @pytest.mark.asyncio
-    async def test_ttl_skips_no_ttl_model(self, pool_with_loaded_model):
-        """Test that models without TTL are not unloaded."""
+    async def test_ttl_no_ttl_model_falls_back_to_default(self, pool_with_loaded_model):
+        """Test that a None TTL falls back to the #1815 default sweep TTL."""
         pool = pool_with_loaded_model
         settings_manager = MagicMock()
         settings = MagicMock()
         settings.ttl_seconds = None
         settings_manager.get_settings.return_value = settings
 
+        # Default TTL (600s) applies when neither per-model nor global TTL is
+        # set: idle time 99999 - ~100 far exceeds it, so the model expires.
         with patch("time.time", return_value=99999.0):
+            expired = await pool.check_ttl_expirations(settings_manager)
+
+        assert "model-a" in expired
+        assert pool._entries["model-a"].engine is None
+
+    @pytest.mark.asyncio
+    async def test_ttl_no_ttl_model_survives_within_default(
+        self, pool_with_loaded_model
+    ):
+        """Test that a None-TTL model is not unloaded while inside the default TTL."""
+        pool = pool_with_loaded_model
+        settings_manager = MagicMock()
+        settings = MagicMock()
+        settings.ttl_seconds = None
+        settings_manager.get_settings.return_value = settings
+
+        # ~100s idle is well inside the 600s default TTL window.
+        with patch("time.time", return_value=200.0):
             expired = await pool.check_ttl_expirations(settings_manager)
 
         assert expired == []
@@ -1759,23 +1779,6 @@ class TestEnginePoolTTL:
 
         assert "model-a" in expired
         assert pool._entries["model-a"].engine is None
-
-    @pytest.mark.asyncio
-    async def test_ttl_global_disabled_when_none(self, pool_with_loaded_model):
-        """Per-model None + global None keeps model loaded."""
-        pool = pool_with_loaded_model
-        settings_manager = MagicMock()
-        settings = MagicMock()
-        settings.ttl_seconds = None
-        settings_manager.get_settings.return_value = settings
-
-        with patch("time.time", return_value=99999.0):
-            expired = await pool.check_ttl_expirations(
-                settings_manager, global_idle_timeout_seconds=None
-            )
-
-        assert expired == []
-        assert pool._entries["model-a"].engine is not None
 
     @pytest.mark.asyncio
     async def test_per_model_ttl_overrides_global(self, pool_with_loaded_model):
