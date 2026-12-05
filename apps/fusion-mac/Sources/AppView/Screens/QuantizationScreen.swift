@@ -49,12 +49,15 @@ struct QuantizationScreen: View {
             ScreenHeader(
                 eyebrow: String(localized: "quant.header.eyebrow",
                                 defaultValue: "oQ Quantization",
+                                bundle: .l10n,
                                 comment: "Eyebrow text above the Quantization screen header"),
                 title: String(localized: "quant.header.title",
                               defaultValue: "Quantize on device",
+                              bundle: .l10n,
                               comment: "Main title for the Quantization screen header"),
                 subtitle: String(localized: "quant.header.subtitle",
                                  defaultValue: "Pick a full-precision model, choose an oQ level or MLX recipe, and FusionMLX builds a mixed-precision plan tuned to that model's per-layer sensitivity. Output is standard mlx-lm safetensors — usable in any MLX runtime.",
+                                 bundle: .l10n,
                                  comment: "Subtitle paragraph describing what the Quantization screen does")
             )
 
@@ -161,13 +164,16 @@ private struct SourceModelSection: View {
         SectionHeader(
             String(localized: "quant.source.title",
                    defaultValue: "Source Model",
+                   bundle: .l10n,
                    comment: "Section heading for the source-model picker on the Quantization screen"),
             subtitle: modelsLoaded
                 ? String(localized: "quant.source.subtitle.available",
                          defaultValue: "\(models.count) full-precision model\(models.count == 1 ? "" : "s") available",
+                         bundle: .l10n,
                          comment: "Subtitle for Source Model section. Placeholders: model count, plural suffix")
                 : String(localized: "quant.source.subtitle.loading",
                          defaultValue: "Loading…",
+                         bundle: .l10n,
                          comment: "Subtitle while the source model list is loading")
         )
 
@@ -175,9 +181,11 @@ private struct SourceModelSection: View {
             Row(
                 label: String(localized: "quant.source.row.source.label",
                               defaultValue: "Source",
+                              bundle: .l10n,
                               comment: "Row label for the source-model picker"),
                 sublabel: String(localized: "quant.source.row.source.sub",
                                  defaultValue: "Only full-precision models can be quantized",
+                                 bundle: .l10n,
                                  comment: "Row sublabel explaining the source-model picker constraint")
             ) {
                 Popup(
@@ -191,9 +199,11 @@ private struct SourceModelSection: View {
                 Row(
                     label: String(localized: "quant.source.row.sensitivity.label",
                                   defaultValue: "Sensitivity model",
+                                  bundle: .l10n,
                                   comment: "Row label for the optional sensitivity-model picker"),
                     sublabel: String(localized: "quant.source.row.sensitivity.sub",
                                      defaultValue: "Use a quantized variant to analyze layer sensitivity with ~4× less memory",
+                                     bundle: .l10n,
                                      comment: "Row sublabel for the sensitivity-model picker")
                 ) {
                     Popup(
@@ -207,9 +217,11 @@ private struct SourceModelSection: View {
             if quantMode == .oq {
                 Row(label: String(localized: "quant.source.row.level.label",
                                   defaultValue: "oQ level",
+                                  bundle: .l10n,
                                   comment: "Row label for the oQ level picker"),
                     sublabel: String(localized: "quant.source.row.level.sub",
                                      defaultValue: "Lower bits = smaller, faster, less accurate",
+                                     bundle: .l10n,
                                      comment: "Row sublabel explaining the oQ level tradeoff")) {
                     Popup(
                         selection: $oqLevel,
@@ -220,9 +232,11 @@ private struct SourceModelSection: View {
             } else {
                 Row(label: String(localized: "quant.source.row.recipe.label",
                                   defaultValue: "Recipe",
+                                  bundle: .l10n,
                                   comment: "Row label for the MLX recipe picker"),
                     sublabel: String(localized: "quant.source.row.recipe.sub",
                                      defaultValue: "Pre-tuned mixed-bit quantization plan",
+                                     bundle: .l10n,
                                      comment: "Row sublabel explaining the recipe picker")) {
                     Popup(
                         selection: $selectedRecipe,
@@ -244,10 +258,12 @@ private struct SourceModelSection: View {
                                 .padding(.trailing, 2)
                             Text(String(localized: "quant.button.starting",
                                         defaultValue: "Starting…",
+                                        bundle: .l10n,
                                         comment: "Button label shown while a quantization start request is in flight"))
                         } else {
                             Label(String(localized: "quant.button.start",
                                          defaultValue: "Start Quantization",
+                                         bundle: .l10n,
                                          comment: "Primary button label that submits a quantization job"),
                                   systemImage: "sparkles")
                                 .labelStyle(.titleAndIcon)
@@ -264,6 +280,7 @@ private struct SourceModelSection: View {
         var opts = [PopupOption(value: "",
                                 label: String(localized: "quant.source.option.select",
                                               defaultValue: "Select a model…",
+                                              bundle: .l10n,
                                               comment: "Placeholder option in the source-model dropdown"))]
         opts += models.map { m in
             PopupOption(value: m.path, label: "\(m.name) (\(m.sizeFormatted))")
@@ -275,6 +292,7 @@ private struct SourceModelSection: View {
         var opts = [PopupOption(value: "",
                                 label: String(localized: "quant.source.option.no_sensitivity",
                                               defaultValue: "None (use source model)",
+                                              bundle: .l10n,
                                               comment: "Sentinel option meaning no sensitivity-model override"))]
         opts += sensitivityCandidates.map { m in
             PopupOption(value: m.path, label: "\(m.name) (\(m.sizeFormatted))")
@@ -297,6 +315,7 @@ private struct SourceModelSection: View {
         var opts = [PopupOption(value: "",
                                 label: String(localized: "quant.source.option.select_recipe",
                                               defaultValue: "Select a recipe…",
+                                              bundle: .l10n,
                                               comment: "Placeholder option in the recipe dropdown"))]
         for r in recipes {
             let speedTag = r.relativeSpeed == "baseline" ? "" : " (\(r.relativeSpeed))"
@@ -321,9 +340,11 @@ private struct ModePicker: View {
                     Text(mode == .oq
                          ? String(localized: "quant.mode.oq",
                                   defaultValue: "oQ Online",
+                                  bundle: .l10n,
                                   comment: "Mode tab label for oQ sensitivity-based quantization")
                          : String(localized: "quant.mode.recipe",
                                   defaultValue: "MLX Recipe",
+                                  bundle: .l10n,
                                   comment: "Mode tab label for MLX recipe quantization"))
                         .font(.fusionText(12, weight: .medium))
                         .foregroundStyle(quantMode == mode ? theme.text : theme.textTertiary)
@@ -391,22 +412,27 @@ private struct EstimateStrip: View {
             pill(icon: "memorychip",
                  text: String(localized: "quant.estimate.memory",
                               defaultValue: "Est. memory: ~\(memoryText.isEmpty ? "—" : memoryText)",
+                              bundle: .l10n,
                               comment: "Estimate pill: peak memory required to quantize. Placeholder is the formatted byte string"))
             pill(icon: "gauge.with.dots.needle.50percent",
                  text: bpwText.isEmpty
                     ? String(localized: "quant.estimate.calculating",
                              defaultValue: "Calculating…",
+                             bundle: .l10n,
                              comment: "Estimate pill placeholder shown while values are being computed")
                     : String(localized: "quant.estimate.bpw",
                              defaultValue: "Effective \(bpwText) bpw",
+                             bundle: .l10n,
                              comment: "Estimate pill: effective bits-per-weight. Placeholder is the formatted bpw value"))
             pill(icon: "shippingbox",
                  text: outputSizeText.isEmpty
                     ? String(localized: "quant.estimate.calculating",
                              defaultValue: "Calculating…",
+                             bundle: .l10n,
                              comment: "Estimate pill placeholder shown while values are being computed")
                     : String(localized: "quant.estimate.output_size",
                              defaultValue: "Output size: ~\(outputSizeText)",
+                             bundle: .l10n,
                              comment: "Estimate pill: predicted on-disk size of the quantized output. Placeholder is the formatted byte string"))
         }
         .padding(.horizontal, 18)
@@ -449,6 +475,7 @@ private struct AdvancedSection: View {
                         .foregroundStyle(theme.textSecondary)
                     Text(String(localized: "quant.advanced.title",
                                 defaultValue: "Advanced settings",
+                                bundle: .l10n,
                                 comment: "Collapsible header for the Quantization advanced-settings block"))
                         .font(.fusionText(11, weight: .semibold))
                         .foregroundStyle(theme.textSecondary)
@@ -469,9 +496,11 @@ private struct AdvancedSection: View {
                         Row(
                             label: String(localized: "quant.advanced.text_only.label",
                                           defaultValue: "Text only",
+                                          bundle: .l10n,
                                           comment: "Toggle row label: drop vision encoder weights when quantizing a VLM"),
                             sublabel: String(localized: "quant.advanced.text_only.sub",
                                              defaultValue: "Exclude vision encoder weights (~2-3% smaller, text-only output)",
+                                             bundle: .l10n,
                                              comment: "Toggle row sublabel: text-only quantization effect")
                         ) {
                             Toggle("", isOn: $textOnly).labelsHidden().toggleStyle(.switch)
@@ -481,13 +510,16 @@ private struct AdvancedSection: View {
                     Row(
                         label: String(localized: "quant.advanced.preserve_mtp.label",
                                       defaultValue: "Preserve MTP",
+                                      bundle: .l10n,
                                       comment: "Toggle row label: keep multi-token prediction heads"),
                         sublabel: selectedHasMTP
                             ? String(localized: "quant.advanced.preserve_mtp.sub.available",
                                      defaultValue: "Keep multi-token prediction heads in the quantized output",
+                                     bundle: .l10n,
                                      comment: "Toggle row sublabel when MTP is available")
                             : String(localized: "quant.advanced.preserve_mtp.sub.unavailable",
                                      defaultValue: "Unavailable — source model has no MTP heads",
+                                     bundle: .l10n,
                                      comment: "Toggle row sublabel when MTP isn't supported by the chosen source")
                     ) {
                         Toggle("", isOn: $preserveMtp)
@@ -499,9 +531,11 @@ private struct AdvancedSection: View {
                     Row(
                         label: String(localized: "quant.advanced.dtype.label",
                                       defaultValue: "Non-quant dtype",
+                                      bundle: .l10n,
                                       comment: "Segmented row label: precision for tensors not getting quantized"),
                         sublabel: String(localized: "quant.advanced.dtype.sub",
                                          defaultValue: "Precision for tensors that stay un-quantized (norms, scales)",
+                                         bundle: .l10n,
                                          comment: "Segmented row sublabel explaining what dtype controls"),
                         isLast: true
                     ) {
@@ -526,6 +560,7 @@ private struct EmptyModelsBanner: View {
                 .foregroundStyle(theme.textTertiary)
             Text(String(localized: "quant.empty_models",
                         defaultValue: "No full-precision models found on disk. Download one from the Downloads tab first.",
+                        bundle: .l10n,
                         comment: "Banner shown when no full-precision models are available to quantize"))
                 .font(.fusionText(11.5))
                 .foregroundStyle(theme.textSecondary)
@@ -555,9 +590,11 @@ private struct QueueSection: View {
         } else {
             SectionHeader(String(localized: "quant.queue.title",
                                   defaultValue: "Queue",
+                                  bundle: .l10n,
                                   comment: "Section heading for the quantization task queue"),
                           subtitle: String(localized: "quant.queue.subtitle",
                                            defaultValue: "\(tasks.count) task\(tasks.count == 1 ? "" : "s")",
+                                           bundle: .l10n,
                                            comment: "Subtitle for the Queue section. Placeholders: count, plural suffix"))
 
             ListGroup {
@@ -606,6 +643,7 @@ private struct QueueRow: View {
                     } label: {
                         Label(String(localized: "quant.queue.upload",
                                      defaultValue: "Upload to HF",
+                                     bundle: .l10n,
                                      comment: "Button label on a completed quant task that opens the HF upload sheet"),
                               systemImage: "arrow.up.circle")
                             .labelStyle(.titleAndIcon)
@@ -613,6 +651,7 @@ private struct QueueRow: View {
                     .buttonStyle(.fusion(.normal, size: .small))
                     .help(String(localized: "quant.queue.upload.help",
                                  defaultValue: "Upload to Hugging Face Hub",
+                                 bundle: .l10n,
                                  comment: "Tooltip on the Upload to HF button"))
                 }
                 Button {
@@ -625,9 +664,11 @@ private struct QueueRow: View {
                 .help(task.isActive
                       ? String(localized: "quant.queue.cancel.help",
                                defaultValue: "Cancel",
+                               bundle: .l10n,
                                comment: "Tooltip on the X button for an active quant task")
                       : String(localized: "quant.queue.remove.help",
                                defaultValue: "Remove",
+                               bundle: .l10n,
                                comment: "Tooltip on the X button for a terminal quant task"))
             }
             if task.isActive {
@@ -680,30 +721,37 @@ private struct StatusChip: View {
             case .pending:    return (theme.textTertiary,
                                        String(localized: "quant.status.pending",
                                               defaultValue: "Pending",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a queued quantization task"))
             case .loading:    return (theme.blueDot,
                                        String(localized: "quant.status.loading",
                                               defaultValue: "Loading",
+                                              bundle: .l10n,
                                               comment: "Status chip label while the source model is being loaded"))
             case .quantizing: return (theme.blueDot,
                                        String(localized: "quant.status.quantizing",
                                               defaultValue: "Quantizing",
+                                              bundle: .l10n,
                                               comment: "Status chip label while quantization is running"))
             case .saving:     return (theme.blueDot,
                                        String(localized: "quant.status.saving",
                                               defaultValue: "Saving",
+                                              bundle: .l10n,
                                               comment: "Status chip label while the quantized output is being written"))
             case .completed:  return (theme.greenDot,
                                        String(localized: "quant.status.completed",
                                               defaultValue: "Completed",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a finished quantization"))
             case .failed:     return (theme.redDot,
                                        String(localized: "quant.status.failed",
                                               defaultValue: "Failed",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a failed quantization"))
             case .cancelled:  return (theme.textTertiary,
                                        String(localized: "quant.status.cancelled",
                                               defaultValue: "Cancelled",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a quantization cancelled by the user"))
             case .none:       return (theme.textTertiary, "—")
             }
@@ -740,9 +788,11 @@ private struct UploadTasksSection: View {
             SectionHeader(
                 String(localized: "quant.uploads.title",
                        defaultValue: "Uploads",
+                       bundle: .l10n,
                        comment: "Section heading for the HF upload task list"),
                 subtitle: String(localized: "quant.uploads.subtitle",
                                  defaultValue: "\(activeCount) active / \(completedCount) completed",
+                                 bundle: .l10n,
                                  comment: "Subtitle for Uploads section. Placeholders: active count, completed count")
             )
 
@@ -788,6 +838,7 @@ private struct UploadRow: View {
                     } label: {
                         Label(String(localized: "quant.uploads.open",
                                      defaultValue: "Open",
+                                     bundle: .l10n,
                                      comment: "Button label that opens the published HF repo URL in a browser"),
                               systemImage: "arrow.up.right.square")
                             .labelStyle(.titleAndIcon)
@@ -805,9 +856,11 @@ private struct UploadRow: View {
                 .help(task.isActive
                       ? String(localized: "quant.uploads.cancel.help",
                                defaultValue: "Cancel",
+                               bundle: .l10n,
                                comment: "Tooltip on the X button for an active upload task")
                       : String(localized: "quant.uploads.remove.help",
                                defaultValue: "Remove",
+                               bundle: .l10n,
                                comment: "Tooltip on the X button for a terminal upload task"))
             }
             if task.isActive {
@@ -850,22 +903,27 @@ private struct UploadStatusChip: View {
             case .pending:   return (theme.textTertiary,
                                       String(localized: "quant.upload_status.pending",
                                              defaultValue: "Pending",
+                                             bundle: .l10n,
                                              comment: "Status chip label for a queued upload"))
             case .uploading: return (theme.blueDot,
                                       String(localized: "quant.upload_status.uploading",
                                              defaultValue: "Uploading",
+                                             bundle: .l10n,
                                              comment: "Status chip label while an upload is in progress"))
             case .completed: return (theme.greenDot,
                                       String(localized: "quant.upload_status.completed",
                                              defaultValue: "Completed",
+                                             bundle: .l10n,
                                              comment: "Status chip label for a finished upload"))
             case .failed:    return (theme.redDot,
                                       String(localized: "quant.upload_status.failed",
                                              defaultValue: "Failed",
+                                             bundle: .l10n,
                                              comment: "Status chip label for a failed upload"))
             case .cancelled: return (theme.textTertiary,
                                       String(localized: "quant.upload_status.cancelled",
                                              defaultValue: "Cancelled",
+                                             bundle: .l10n,
                                              comment: "Status chip label for an upload cancelled by the user"))
             case .none:      return (theme.textTertiary, "—")
             }
@@ -912,6 +970,7 @@ private struct UploadModalView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(String(localized: "quant.upload_modal.title",
                             defaultValue: "Upload to Hugging Face",
+                            bundle: .l10n,
                             comment: "Title of the upload-to-HF sheet"))
                     .font(.fusionText(15, weight: .semibold))
                     .foregroundStyle(theme.text)
@@ -968,14 +1027,17 @@ private struct UploadModalView: View {
             SectionHeader(
                 String(localized: "quant.upload_modal.credentials.title",
                        defaultValue: "Credentials",
+                       bundle: .l10n,
                        comment: "Section heading inside the upload sheet for the HF token row"),
                 subtitle: vm.uploadValidatedUsername.map {
                     String(localized: "quant.upload_modal.credentials.subtitle.logged_in",
                            defaultValue: "Logged in as @\($0)",
+                           bundle: .l10n,
                            comment: "Subtitle when a token has been validated. Placeholder is the HF username")
                 }
                     ?? String(localized: "quant.upload_modal.credentials.subtitle.needs_validate",
                               defaultValue: "Validate a token to enable upload",
+                              bundle: .l10n,
                               comment: "Subtitle when no token has been validated yet")
             )
 
@@ -983,9 +1045,11 @@ private struct UploadModalView: View {
                 Row(
                     label: String(localized: "quant.upload_modal.token.label",
                                   defaultValue: "HF token",
+                                  bundle: .l10n,
                                   comment: "Row label for the HF token input"),
                     sublabel: String(localized: "quant.upload_modal.token.sub",
                                      defaultValue: "Stored in macOS Keychain. Needs write access to your account.",
+                                     bundle: .l10n,
                                      comment: "Row sublabel explaining where the HF token is stored")
                 ) {
                     HStack(spacing: 6) {
@@ -1003,14 +1067,17 @@ private struct UploadModalView: View {
                                 ProgressView().controlSize(.small)
                                 Text(String(localized: "quant.upload_modal.token.validating",
                                             defaultValue: "Validating…",
+                                            bundle: .l10n,
                                             comment: "Button label while the HF token validation request is in flight"))
                             } else {
                                 Text(vm.uploadValidatedUsername == nil
                                      ? String(localized: "quant.upload_modal.token.validate",
                                               defaultValue: "Validate",
+                                              bundle: .l10n,
                                               comment: "Button label that triggers HF token validation")
                                      : String(localized: "quant.upload_modal.token.revalidate",
                                               defaultValue: "Re-validate",
+                                              bundle: .l10n,
                                               comment: "Button label that re-runs HF token validation after a successful one"))
                             }
                         }
@@ -1023,9 +1090,11 @@ private struct UploadModalView: View {
                     Row(
                         label: String(localized: "quant.upload_modal.namespace.label",
                                       defaultValue: "Target namespace",
+                                      bundle: .l10n,
                                       comment: "Row label for the HF namespace picker (user or org)"),
                         sublabel: String(localized: "quant.upload_modal.namespace.sub.with_orgs",
                                          defaultValue: "Publish under your account or one of your orgs",
+                                         bundle: .l10n,
                                          comment: "Row sublabel when orgs are available to publish under"),
                         isLast: true
                     ) {
@@ -1041,13 +1110,16 @@ private struct UploadModalView: View {
                     Row(
                         label: String(localized: "quant.upload_modal.namespace.label",
                                       defaultValue: "Target namespace",
+                                      bundle: .l10n,
                                       comment: "Row label for the HF namespace picker (user or org)"),
                         sublabel: vm.uploadValidatedUsername == nil
                             ? String(localized: "quant.upload_modal.namespace.sub.unvalidated",
                                      defaultValue: "Available after validation",
+                                     bundle: .l10n,
                                      comment: "Row sublabel before any token has been validated")
                             : String(localized: "quant.upload_modal.namespace.sub.user_only",
                                      defaultValue: "Your account is the only available namespace",
+                                     bundle: .l10n,
                                      comment: "Row sublabel when the validated user has no orgs"),
                         isLast: true
                     ) {
@@ -1066,14 +1138,17 @@ private struct UploadModalView: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(String(localized: "quant.upload_modal.repo.title",
                                   defaultValue: "Repository",
+                                  bundle: .l10n,
                                   comment: "Section heading for the repo-config rows inside the upload sheet"))
             ListGroup {
                 Row(
                     label: String(localized: "quant.upload_modal.repo_name.label",
                                   defaultValue: "Repo name",
+                                  bundle: .l10n,
                                   comment: "Row label for the editable HF repo name"),
                     sublabel: String(localized: "quant.upload_modal.repo_name.sub",
                                      defaultValue: "Full repo id will be \(vm.uploadNamespace.isEmpty ? "<namespace>" : vm.uploadNamespace)/<repo-name>",
+                                     bundle: .l10n,
                                      comment: "Row sublabel previewing the full repo id. Placeholder is namespace or <namespace> sentinel")
                 ) {
                     HStack(spacing: 6) {
@@ -1092,9 +1167,11 @@ private struct UploadModalView: View {
                 Row(
                     label: String(localized: "quant.upload_modal.private.label",
                                   defaultValue: "Private repo",
+                                  bundle: .l10n,
                                   comment: "Toggle row label: publish as private"),
                     sublabel: String(localized: "quant.upload_modal.private.sub",
                                      defaultValue: "Only you and your org will see this model",
+                                     bundle: .l10n,
                                      comment: "Toggle row sublabel explaining the private flag"),
                     isLast: true
                 ) {
@@ -1110,14 +1187,17 @@ private struct UploadModalView: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(String(localized: "quant.upload_modal.readme.title",
                                   defaultValue: "README",
+                                  bundle: .l10n,
                                   comment: "Section heading for the README configuration inside the upload sheet"))
             ListGroup {
                 Row(
                     label: String(localized: "quant.upload_modal.readme_source.label",
                                   defaultValue: "Source",
+                                  bundle: .l10n,
                                   comment: "Row label for the README source picker"),
                     sublabel: String(localized: "quant.upload_modal.readme_source.sub",
                                      defaultValue: "Generate a default card or copy from another local model",
+                                     bundle: .l10n,
                                      comment: "Row sublabel explaining the README source options")
                 ) {
                     Popup(
@@ -1130,9 +1210,11 @@ private struct UploadModalView: View {
                     Row(
                         label: String(localized: "quant.upload_modal.notice.label.add",
                                       defaultValue: "Add re-download notice",
+                                      bundle: .l10n,
                                       comment: "Toggle row label: append a re-download banner to the auto-generated README"),
                         sublabel: String(localized: "quant.upload_modal.notice.sub.add",
                                          defaultValue: "Append a banner reminding downstream users to re-pull",
+                                         bundle: .l10n,
                                          comment: "Toggle row sublabel for the re-download notice"),
                         isLast: true
                     ) {
@@ -1143,14 +1225,17 @@ private struct UploadModalView: View {
                     Row(
                         label: String(localized: "quant.upload_modal.notice.label.copied",
                                       defaultValue: "Re-download notice",
+                                      bundle: .l10n,
                                       comment: "Row label when README is copied — notice toggle is disabled"),
                         sublabel: String(localized: "quant.upload_modal.notice.sub.copied",
                                          defaultValue: "Disabled when copying an existing README",
+                                         bundle: .l10n,
                                          comment: "Row sublabel explaining why the notice toggle is off"),
                         isLast: true
                     ) {
                         Text(String(localized: "quant.upload_modal.notice.off",
                                     defaultValue: "Off",
+                                    bundle: .l10n,
                                     comment: "Value text displayed when the re-download notice is unavailable"))
                             .font(.fusionText(13, weight: .medium))
                             .foregroundStyle(theme.textTertiary)
@@ -1167,6 +1252,7 @@ private struct UploadModalView: View {
             Spacer()
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Generic cancel button")) { vm.uploadTarget = nil }
                 .buttonStyle(.fusion(.normal, size: .regular))
                 .keyboardShortcut(.cancelAction)
@@ -1177,10 +1263,12 @@ private struct UploadModalView: View {
                     ProgressView().controlSize(.small)
                     Text(String(localized: "quant.upload_modal.uploading",
                                 defaultValue: "Uploading…",
+                                bundle: .l10n,
                                 comment: "Footer button label shown while the upload start request is in flight"))
                 } else {
                     Label(String(localized: "quant.upload_modal.upload",
                                  defaultValue: "Upload",
+                                 bundle: .l10n,
                                  comment: "Primary footer button label that starts the HF upload"),
                           systemImage: "arrow.up.circle.fill")
                         .labelStyle(.titleAndIcon)
@@ -1217,11 +1305,13 @@ private struct UploadModalView: View {
         var opts = [PopupOption(value: "",
                                 label: String(localized: "quant.upload_modal.readme_source.auto",
                                               defaultValue: "Auto-generate",
+                                              bundle: .l10n,
                                               comment: "Default option in the README source picker meaning generate a default card"))]
         opts += vm.uploadCandidateModels.map { m in
             PopupOption(value: m.path,
                         label: String(localized: "quant.upload_modal.readme_source.copy_from",
                                       defaultValue: "Copy from \(m.name)",
+                                      bundle: .l10n,
                                       comment: "README source option that copies an existing model's README. Placeholder is the source model name"))
         }
         return opts
@@ -1261,6 +1351,7 @@ private struct AboutSection: View {
     var body: some View {
         SectionHeader(String(localized: "quant.about.title",
                               defaultValue: "About oQ Quantization",
+                              bundle: .l10n,
                               comment: "Section heading for the static About card on the Quantization screen"))
 
         ListGroup {
@@ -1268,17 +1359,20 @@ private struct AboutSection: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(String(localized: "quant.about.headline",
                                 defaultValue: "FusionMLX Universal Dynamic Quantization",
+                                bundle: .l10n,
                                 comment: "Headline inside the About oQ card"))
                         .font(.fusionText(13, weight: .semibold))
                         .foregroundStyle(theme.text)
                     Text(String(localized: "quant.about.body1",
                                 defaultValue: "Quantization should not be exclusive to any particular inference server. oQ produces standard mlx-lm models that work everywhere — FusionMLX, mlx-lm, LM Studio, and any app that supports MLX safetensors format. No custom loader required.",
+                                bundle: .l10n,
                                 comment: "First body paragraph of the About oQ card"))
                         .font(.fusionText(11.5))
                         .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(String(localized: "quant.about.body2",
                                 defaultValue: "oQ measures each layer's quantization sensitivity through calibration (relative MSE vs float16) and builds a byte-budgeted mixed-precision plan that allocates bits where the data says they matter most. Every model gets a unique bit allocation tuned to its architecture.",
+                                bundle: .l10n,
                                 comment: "Second body paragraph of the About oQ card"))
                         .font(.fusionText(11.5))
                         .foregroundStyle(theme.textSecondary)

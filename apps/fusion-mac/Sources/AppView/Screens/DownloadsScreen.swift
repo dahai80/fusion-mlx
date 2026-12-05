@@ -20,9 +20,11 @@ enum DownloadSource: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .hf: return String(localized: "downloads.source.hf",
                                 defaultValue: "Hugging Face",
+                                bundle: .l10n,
                                 comment: "Source selector option label for Hugging Face")
         case .ms: return String(localized: "downloads.source.ms",
                                 defaultValue: "ModelScope",
+                                bundle: .l10n,
                                 comment: "Source selector option label for ModelScope")
         }
     }
@@ -152,6 +154,7 @@ private struct SourceSwitcher: View {
             if !msAvailable {
                 Text(String(localized: "downloads.source.ms_unavailable",
                             defaultValue: "ModelScope SDK unavailable in this build",
+                            bundle: .l10n,
                             comment: "Inline note shown beside the source switcher when the ModelScope SDK isn't installed"))
                     .font(.fusionText(10.5))
                     .foregroundStyle(.secondary)
@@ -194,6 +197,7 @@ private struct AddFromHFSection: View {
     var body: some View {
         SectionHeader(String(localized: "downloads.hf.section.title",
                               defaultValue: "Add Model from Hugging Face",
+                              bundle: .l10n,
                               comment: "Section heading above the Hugging Face download form"))
 
         ListGroup {
@@ -217,6 +221,7 @@ private struct AddFromHFSection: View {
                         } label: {
                             Label(String(localized: "downloads.button.download",
                                          defaultValue: "Download",
+                                         bundle: .l10n,
                                          comment: "Primary button that starts downloading the entered repo"),
                                   systemImage: "icloud.and.arrow.down")
                                 .labelStyle(.titleAndIcon)
@@ -250,6 +255,7 @@ private struct AddFromHFSection: View {
                 .foregroundStyle(theme.textTertiary)
             Text(String(localized: "downloads.mirror.label",
                         defaultValue: "Mirror:",
+                        bundle: .l10n,
                         comment: "Inline label preceding the mirror host on the Downloads screen"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textTertiary)
@@ -259,6 +265,7 @@ private struct AddFromHFSection: View {
             if mirrorIsCustom {
                 Text(String(localized: "downloads.mirror.custom",
                             defaultValue: "custom",
+                            bundle: .l10n,
                             comment: "Badge shown next to the mirror host when the user has configured a custom endpoint"))
                     .font(.fusionText(10, weight: .medium))
                     .foregroundStyle(theme.blueDot)
@@ -270,6 +277,7 @@ private struct AddFromHFSection: View {
             Spacer(minLength: 8)
             Button(String(localized: "downloads.mirror.configure",
                           defaultValue: "Configure mirror…",
+                          bundle: .l10n,
                           comment: "Button that opens the inline mirror editor")) {
                 mirrorDraft = mirrorIsCustom ? mirrorHost : ""
                 isEditingMirror = true
@@ -285,6 +293,7 @@ private struct AddFromHFSection: View {
                 text: $mirrorDraft,
                 placeholder: String(localized: "downloads.hf.mirror.placeholder",
                                     defaultValue: "https://hf-mirror.com  (empty = huggingface.co)",
+                                    bundle: .l10n,
                                     comment: "Placeholder for the HF mirror endpoint input"),
                 mono: true
             )
@@ -293,6 +302,7 @@ private struct AddFromHFSection: View {
             .onSubmit { onSaveMirror() }
             Button(String(localized: "downloads.mirror.reset",
                           defaultValue: "Reset",
+                          bundle: .l10n,
                           comment: "Button that clears the mirror endpoint back to the default")) {
                 mirrorDraft = ""
                 onResetMirror()
@@ -301,6 +311,7 @@ private struct AddFromHFSection: View {
             .disabled(mirrorBusy || (!mirrorIsCustom && mirrorDraft.isEmpty))
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Generic cancel button")) {
                 isEditingMirror = false
                 mirrorDraft = ""
@@ -309,6 +320,7 @@ private struct AddFromHFSection: View {
             .disabled(mirrorBusy)
             Button(String(localized: "common.save",
                           defaultValue: "Save",
+                          bundle: .l10n,
                           comment: "Generic save button")) { onSaveMirror() }
                 .buttonStyle(.fusion(.primary, size: .small))
                 .disabled(mirrorBusy)
@@ -350,6 +362,7 @@ private struct AddFromMSSection: View {
     var body: some View {
         SectionHeader(String(localized: "downloads.ms.section.title",
                               defaultValue: "Add Model from ModelScope",
+                              bundle: .l10n,
                               comment: "Section heading above the ModelScope download form"))
 
         ListGroup {
@@ -373,6 +386,7 @@ private struct AddFromMSSection: View {
                         } label: {
                             Label(String(localized: "downloads.button.download",
                                          defaultValue: "Download",
+                                         bundle: .l10n,
                                          comment: "Primary button that starts downloading the entered repo"),
                                   systemImage: "icloud.and.arrow.down")
                                 .labelStyle(.titleAndIcon)
@@ -406,6 +420,7 @@ private struct AddFromMSSection: View {
                 .foregroundStyle(theme.textTertiary)
             Text(String(localized: "downloads.mirror.label",
                         defaultValue: "Mirror:",
+                        bundle: .l10n,
                         comment: "Inline label preceding the mirror host on the Downloads screen"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textTertiary)
@@ -415,6 +430,7 @@ private struct AddFromMSSection: View {
             if mirrorIsCustom {
                 Text(String(localized: "downloads.mirror.custom",
                             defaultValue: "custom",
+                            bundle: .l10n,
                             comment: "Badge shown next to the mirror host when the user has configured a custom endpoint"))
                     .font(.fusionText(10, weight: .medium))
                     .foregroundStyle(theme.blueDot)
@@ -426,6 +442,7 @@ private struct AddFromMSSection: View {
             Spacer(minLength: 8)
             Button(String(localized: "downloads.mirror.configure",
                           defaultValue: "Configure mirror…",
+                          bundle: .l10n,
                           comment: "Button that opens the inline mirror editor")) {
                 mirrorDraft = mirrorIsCustom ? mirrorHost : ""
                 isEditingMirror = true
@@ -441,6 +458,7 @@ private struct AddFromMSSection: View {
                 text: $mirrorDraft,
                 placeholder: String(localized: "downloads.ms.mirror.placeholder",
                                     defaultValue: "https://modelscope.cn  (empty = ModelScope default)",
+                                    bundle: .l10n,
                                     comment: "Placeholder for the ModelScope mirror endpoint input"),
                 mono: true
             )
@@ -449,6 +467,7 @@ private struct AddFromMSSection: View {
             .onSubmit { onSaveMirror() }
             Button(String(localized: "downloads.mirror.reset",
                           defaultValue: "Reset",
+                          bundle: .l10n,
                           comment: "Button that clears the mirror endpoint back to the default")) {
                 mirrorDraft = ""
                 onResetMirror()
@@ -457,6 +476,7 @@ private struct AddFromMSSection: View {
             .disabled(mirrorBusy || (!mirrorIsCustom && mirrorDraft.isEmpty))
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Generic cancel button")) {
                 isEditingMirror = false
                 mirrorDraft = ""
@@ -465,6 +485,7 @@ private struct AddFromMSSection: View {
             .disabled(mirrorBusy)
             Button(String(localized: "common.save",
                           defaultValue: "Save",
+                          bundle: .l10n,
                           comment: "Generic save button")) { onSaveMirror() }
                 .buttonStyle(.fusion(.primary, size: .small))
                 .disabled(mirrorBusy)
@@ -502,6 +523,7 @@ private struct SearchDropdown: View {
                 HStack(spacing: 8) {
                     Text(String(localized: "downloads.search.loading",
                                 defaultValue: "Searching…",
+                                bundle: .l10n,
                                 comment: "Placeholder shown inside the autocomplete dropdown while a search is in flight"))
                         .font(.fusionText(11))
                         .foregroundStyle(theme.textTertiary)
@@ -538,6 +560,7 @@ private struct SearchDropdown: View {
                             .buttonStyle(.plain)
                             .help(String(localized: "downloads.button.show_card",
                                          defaultValue: "View model card",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the info button that opens a model's README sheet"))
                             .transition(.opacity)
                         }
@@ -617,13 +640,16 @@ private struct ActiveDownloadsSection: View {
         SectionHeader(
             String(localized: "downloads.active.title",
                    defaultValue: "Active Downloads",
+                   bundle: .l10n,
                    comment: "Section heading for the list of in-progress downloads"),
             subtitle: tasks.isEmpty
                 ? String(localized: "downloads.active.subtitle.empty",
                          defaultValue: "No active tasks",
+                         bundle: .l10n,
                          comment: "Subtitle for Active Downloads when there are none")
                 : String(localized: "downloads.active.subtitle.running",
                          defaultValue: "\(tasks.count) running",
+                         bundle: .l10n,
                          comment: "Subtitle for Active Downloads; placeholder is the count of running tasks")
         )
 
@@ -644,6 +670,7 @@ private struct ActiveDownloadsSection: View {
                                 Spacer(minLength: 4)
                                 Text(String(localized: "downloads.progress.bytes",
                                             defaultValue: "\(Int(task.progress))% · \(formatBytes(task.downloadedSize)) of \(formatBytes(task.totalSize))",
+                                            bundle: .l10n,
                                             comment: "Per-row progress line during downloads. Placeholders: percent, bytes downloaded, total bytes"))
                                     .font(.fusionMono(11))
                                     .foregroundStyle(theme.textSecondary)
@@ -660,6 +687,7 @@ private struct ActiveDownloadsSection: View {
                                 .buttonStyle(.fusion(.plain, size: .small))
                                 .help(String(localized: "downloads.cancel.help",
                                              defaultValue: "Cancel",
+                                             bundle: .l10n,
                                              comment: "Tooltip on the X button that cancels or removes a download task"))
                             }
                             ProgressBar(progress: task.progress / 100, colors: [Color(rgb24: 0x0A84FF), Color(rgb24: 0x5E5CE6)])
@@ -690,26 +718,32 @@ private struct StatusChip: View {
             case .downloading: return (theme.blueDot,
                                        String(localized: "downloads.status.downloading",
                                               defaultValue: "Downloading",
+                                              bundle: .l10n,
                                               comment: "Status chip label while a download is actively transferring bytes"))
             case .pending:     return (theme.amberDot,
                                        String(localized: "downloads.status.queued",
                                               defaultValue: "Queued",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a download waiting to start"))
             case .completed:   return (theme.greenDot,
                                        String(localized: "downloads.status.completed",
                                               defaultValue: "Completed",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a finished download"))
             case .failed:      return (theme.redDot,
                                        String(localized: "downloads.status.failed",
                                               defaultValue: "Failed",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a download that errored out"))
             case .cancelled:   return (theme.textTertiary,
                                        String(localized: "downloads.status.cancelled",
                                               defaultValue: "Cancelled",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a download cancelled by the user"))
             case .paused:      return (theme.amberDot,
                                        String(localized: "downloads.status.paused",
                                               defaultValue: "Paused",
+                                              bundle: .l10n,
                                               comment: "Status chip label for a paused download"))
             case .none:        return (theme.textTertiary, task.status.capitalized)
             }
@@ -734,9 +768,11 @@ private struct CompletedTasksSection: View {
         if tasks.isEmpty { EmptyView() } else {
             SectionHeader(String(localized: "downloads.recent.title",
                                   defaultValue: "Recent Tasks",
+                                  bundle: .l10n,
                                   comment: "Section heading for recently completed or failed downloads"),
                           subtitle: String(localized: "downloads.recent.subtitle",
                                            defaultValue: "\(tasks.count) recent",
+                                           bundle: .l10n,
                                            comment: "Subtitle for Recent Tasks; placeholder is the count of recent terminal tasks"))
             ListGroup {
                 ForEach(Array(tasks.enumerated()), id: \.element.id) { idx, task in
@@ -752,6 +788,7 @@ private struct CompletedTasksSection: View {
                             if task.statusEnum == .failed || task.statusEnum == .cancelled {
                                 Button(String(localized: "downloads.button.retry",
                                               defaultValue: "Retry",
+                                              bundle: .l10n,
                                               comment: "Button label that re-runs a failed or cancelled download")) { onRetry(task.taskId) }
                                     .buttonStyle(.fusion(.normal, size: .small))
                             }
@@ -764,6 +801,7 @@ private struct CompletedTasksSection: View {
                             .buttonStyle(.fusion(.plain, size: .small))
                             .help(String(localized: "downloads.button.show_card",
                                          defaultValue: "View model card",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the info button that opens a model's README sheet"))
                             Button {
                                 onRemove(task.taskId)
@@ -797,6 +835,7 @@ private struct SuggestedSection: View {
     var body: some View {
         SectionHeader(String(localized: "downloads.suggested.title",
                               defaultValue: "Suggested Models",
+                              bundle: .l10n,
                               comment: "Section heading for the recommended-models section"),
                       subtitle: hint) {
             HStack(spacing: 6) {
@@ -822,6 +861,7 @@ private struct SuggestedSection: View {
                         ProgressView().controlSize(.small)
                         Text(String(localized: "downloads.suggested.loading",
                                     defaultValue: "Loading recommendations…",
+                                    bundle: .l10n,
                                     comment: "Placeholder shown while the recommended-models list is fetching"))
                             .font(.fusionText(12))
                             .foregroundStyle(theme.textSecondary)
@@ -833,6 +873,7 @@ private struct SuggestedSection: View {
                 FreeRow(isLast: true) {
                     Text(String(localized: "downloads.suggested.empty",
                                 defaultValue: "No suggestions available right now.",
+                                bundle: .l10n,
                                 comment: "Empty-state message for the Suggested Models section"))
                         .font(.fusionText(12))
                         .foregroundStyle(theme.textTertiary)
@@ -869,12 +910,14 @@ private struct SuggestedSection: View {
                             .buttonStyle(.fusion(.plain, size: .small))
                             .help(String(localized: "downloads.button.show_card",
                                          defaultValue: "View model card",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the info button that opens a model's README sheet"))
                             Button {
                                 onGet(m.repoId)
                             } label: {
                                 Label(String(localized: "downloads.suggested.get",
                                              defaultValue: "Get",
+                                             bundle: .l10n,
                                              comment: "Compact button label that starts downloading a suggested model"),
                                       systemImage: "icloud.and.arrow.down")
                                     .labelStyle(.titleAndIcon)
@@ -892,6 +935,7 @@ private struct SuggestedSection: View {
             ? nil
             : String(localized: "downloads.suggested.hint.filtered_by_ram",
                      defaultValue: "Filtered by free RAM",
+                     bundle: .l10n,
                      comment: "Subtitle hint on the Suggested Models header explaining the filter")
     }
 
@@ -913,12 +957,15 @@ enum SuggestedSort: String, Hashable, CaseIterable {
         switch self {
         case .downloads: return String(localized: "downloads.suggested.sort.downloads",
                                        defaultValue: "Most downloaded",
+                                       bundle: .l10n,
                                        comment: "Sort option: rank suggested models by download count")
         case .params:    return String(localized: "downloads.suggested.sort.params",
                                        defaultValue: "Parameters: high to low",
+                                       bundle: .l10n,
                                        comment: "Sort option: rank suggested models by parameter count, descending")
         case .size:      return String(localized: "downloads.suggested.sort.size",
                                        defaultValue: "Size: high to low",
+                                       bundle: .l10n,
                                        comment: "Sort option: rank suggested models by on-disk size, descending")
         }
     }

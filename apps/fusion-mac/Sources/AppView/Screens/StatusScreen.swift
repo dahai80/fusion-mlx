@@ -28,14 +28,17 @@ struct StatusScreen: View {
 
             SectionHeader(String(localized: "status.session_stats",
                                   defaultValue: "Serving Stats",
+                                  bundle: .l10n,
                                   comment: "Section header for the serving stats tiles")) {
                 HStack(spacing: 10) {
                     Segmented(selection: $vm.scope, options: [
                         ("session", String(localized: "status.scope.session",
                                             defaultValue: "Session",
+                                            bundle: .l10n,
                                             comment: "Segmented control option: session-scope stats")),
                         ("alltime", String(localized: "status.scope.alltime",
                                             defaultValue: "All Time",
+                                            bundle: .l10n,
                                             comment: "Segmented control option: all-time stats")),
                     ])
                     Button {
@@ -48,9 +51,11 @@ struct StatusScreen: View {
                     .help(vm.scope == "alltime"
                           ? String(localized: "status.clear.alltime.help",
                                    defaultValue: "Clear all-time stats",
+                                   bundle: .l10n,
                                    comment: "Tooltip on the clear button when all-time scope is selected")
                           : String(localized: "status.clear.session.help",
                                    defaultValue: "Clear session stats",
+                                   bundle: .l10n,
                                    comment: "Tooltip on the clear button when session scope is selected"))
                     .disabled(vm.stats == nil)
                 }
@@ -59,35 +64,42 @@ struct StatusScreen: View {
 
             SectionHeader(String(localized: "status.speed.section_label",
                                   defaultValue: "Average Speed",
+                                  bundle: .l10n,
                                   comment: "Header label above average serving speed metrics"))
             AverageSpeedTilesRow(stats: vm.stats)
 
             SectionHeader(String(localized: "status.section.active_now",
                                   defaultValue: "Active Now",
+                                  bundle: .l10n,
                                   comment: "Section header for the currently active models list"))
             ActiveNowList(models: vm.stats?.activeModels.models ?? [])
 
             SectionHeader(String(localized: "status.section.system",
                                   defaultValue: "System",
+                                  bundle: .l10n,
                                   comment: "Section header for system status rows"),
                           subtitle: vm.systemSubtitle)
             ListGroup {
                 Row(label: String(localized: "status.row.gpu_memory",
                                   defaultValue: "GPU Wired Memory",
+                                  bundle: .l10n,
                                   comment: "Row label for GPU wired memory")) {
                     GpuMemoryTrailing(stats: vm.stats)
                 }
                 Row(label: String(localized: "status.row.system_ram",
                                   defaultValue: "System RAM",
+                                  bundle: .l10n,
                                   comment: "Row label for system RAM")) {
                     SystemRamTrailing(metrics: vm.metrics)
                 }
                 Row(
                     label: String(localized: "status.row.gpu_utilization",
                                   defaultValue: "GPU Utilization",
+                                  bundle: .l10n,
                                   comment: "Row label for GPU utilization"),
                     sublabel: String(localized: "status.row.gpu_utilization.sub",
                                      defaultValue: "Approximate · active request load",
+                                     bundle: .l10n,
                                      comment: "Sublabel for GPU utilization row")
                 ) {
                     Text(vm.gpuUtilizationText)
@@ -95,17 +107,20 @@ struct StatusScreen: View {
                 }
                 Row(label: String(localized: "status.row.thermal_state",
                                   defaultValue: "Thermal State",
+                                  bundle: .l10n,
                                   comment: "Row label for thermal state")) {
                     ThermalTrailing(state: vm.metrics.thermalState)
                 }
                 Row(label: String(localized: "status.row.server_uptime",
                                   defaultValue: "Server Uptime",
+                                  bundle: .l10n,
                                   comment: "Row label for server uptime")) {
                     Text(vm.uptimeText)
                         .font(.fusionMono(12))
                 }
                 Row(label: String(localized: "status.row.version",
                                   defaultValue: "FusionMLX Version",
+                                  bundle: .l10n,
                                   comment: "Row label for the running FusionMLX version"),
                     isLast: true) {
                     Text(vm.versionText)
@@ -122,6 +137,7 @@ struct StatusScreen: View {
 
             SectionHeader(String(localized: "status.updates.title",
                                   defaultValue: "Updates",
+                                  bundle: .l10n,
                                   comment: "Section header for the updates section"))
             UpdatesSection(updates: services.updates)
 
@@ -140,57 +156,67 @@ struct StatusScreen: View {
             vm.scope == "alltime"
                 ? String(localized: "status.confirm.clear_alltime",
                          defaultValue: "Clear all-time stats? This cannot be undone.",
+                         bundle: .l10n,
                          comment: "Confirmation dialog title for clearing all-time stats")
                 : String(localized: "status.confirm.clear_session",
                          defaultValue: "Clear session stats?",
+                         bundle: .l10n,
                          comment: "Confirmation dialog title for clearing session stats"),
             isPresented: $showingClearStatsConfirm,
             titleVisibility: .visible
         ) {
             Button(String(localized: "status.confirm.clear_button",
                           defaultValue: "Clear",
+                          bundle: .l10n,
                           comment: "Destructive clear button inside stats clear confirmation dialogs"),
                    role: .destructive) {
                 Task { await vm.clearStats() }
             }
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Common cancel button label"),
                    role: .cancel) {}
         }
         .confirmationDialog(
             String(localized: "status.confirm.clear_ssd",
                    defaultValue: "Clear all SSD cache files? Loaded models will rebuild their KV cache on next prefill.",
+                   bundle: .l10n,
                    comment: "Confirmation dialog title for clearing the SSD KV cache"),
             isPresented: $showingClearSsdCacheConfirm,
             titleVisibility: .visible
         ) {
             Button(String(localized: "status.confirm.clear_button",
                           defaultValue: "Clear",
+                          bundle: .l10n,
                           comment: "Destructive clear button inside stats clear confirmation dialogs"),
                    role: .destructive) {
                 Task { await vm.clearSsdCache() }
             }
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Common cancel button label"),
                    role: .cancel) {}
         }
         .confirmationDialog(
             String(localized: "status.confirm.clear_hot",
                    defaultValue: "Clear the in-memory KV cache for all loaded models? Subsequent requests will re-fault from SSD or recompute.",
+                   bundle: .l10n,
                    comment: "Confirmation dialog title for clearing the hot (memory) KV cache"),
             isPresented: $showingClearHotCacheConfirm,
             titleVisibility: .visible
         ) {
             Button(String(localized: "status.confirm.clear_button",
                           defaultValue: "Clear",
+                          bundle: .l10n,
                           comment: "Destructive clear button inside stats clear confirmation dialogs"),
                    role: .destructive) {
                 Task { await vm.clearHotCache() }
             }
             Button(String(localized: "common.cancel",
                           defaultValue: "Cancel",
+                          bundle: .l10n,
                           comment: "Common cancel button label"),
                    role: .cancel) {}
         }
@@ -217,18 +243,21 @@ private struct RuntimeCacheSection: View {
     var body: some View {
         SectionHeader(String(localized: "status.section.runtime_cache",
                               defaultValue: "Runtime Cache",
+                              bundle: .l10n,
                               comment: "Section header for the runtime cache observability panel"),
                       subtitle: subtitleText)
         ListGroup {
             if hotTierEnabled {
                 Row(label: String(localized: "status.runtime_cache.memory",
                                   defaultValue: "Memory Cache",
+                                  bundle: .l10n,
                                   comment: "Row label for the in-memory (hot) KV cache size gauge")) {
                     Text(memoryGaugeText)
                         .font(.fusionMono(12))
                 }
                 Row(label: String(localized: "status.runtime_cache.memory_entries",
                                   defaultValue: "Memory Entries",
+                                  bundle: .l10n,
                                   comment: "Row label for the number of in-memory KV cache entries")) {
                     Text(memoryEntriesText)
                         .font(.fusionMono(12))
@@ -236,12 +265,14 @@ private struct RuntimeCacheSection: View {
             }
             Row(label: String(localized: "status.runtime_cache.files",
                               defaultValue: "Cache Files",
+                              bundle: .l10n,
                               comment: "Row label for cache file count")) {
                 Text(fileCountText)
                     .font(.fusionMono(12))
             }
             Row(label: String(localized: "status.runtime_cache.size",
                               defaultValue: "Total Size",
+                              bundle: .l10n,
                               comment: "Row label for total cache size on disk")) {
                 Text(sizeText)
                     .font(.fusionMono(12))
@@ -249,6 +280,7 @@ private struct RuntimeCacheSection: View {
             if let dir = cache?.ssdCacheDir, !dir.isEmpty {
                 Row(label: String(localized: "status.runtime_cache.location",
                                   defaultValue: "Location",
+                                  bundle: .l10n,
                                   comment: "Row label for the SSD cache directory path")) {
                     Text(dir)
                         .font(.fusionMono(11))
@@ -265,6 +297,7 @@ private struct RuntimeCacheSection: View {
                     if hotTierEnabled {
                         Button(String(localized: "status.runtime_cache.clear_hot",
                                       defaultValue: "Clear Memory Cache",
+                                      bundle: .l10n,
                                       comment: "Destructive button to clear the in-memory KV cache"),
                                action: onClearHotTap)
                             .buttonStyle(.fusion(.destructive, size: .small))
@@ -272,6 +305,7 @@ private struct RuntimeCacheSection: View {
                     }
                     Button(String(localized: "status.runtime_cache.clear_ssd",
                                   defaultValue: "Clear SSD Cache",
+                                  bundle: .l10n,
                                   comment: "Destructive button to clear all SSD cache files"),
                            action: onClearSsdTap)
                         .buttonStyle(.fusion(.destructive, size: .small))
@@ -292,10 +326,12 @@ private struct RuntimeCacheSection: View {
         if n == 1 {
             return String(localized: "status.runtime_cache.memory_entries.one",
                           defaultValue: "1 entry",
+                          bundle: .l10n,
                           comment: "Singular memory cache entry count")
         }
         return String(localized: "status.runtime_cache.memory_entries.other",
                       defaultValue: "\(n) entries",
+                      bundle: .l10n,
                       comment: "Plural memory cache entry count; placeholder is the number of entries")
     }
 
@@ -304,10 +340,12 @@ private struct RuntimeCacheSection: View {
         if n == 1 {
             return String(localized: "status.runtime_cache.file_count.one",
                           defaultValue: "1 file",
+                          bundle: .l10n,
                           comment: "Singular cache file count")
         }
         return String(localized: "status.runtime_cache.file_count.other",
                       defaultValue: "\(n) files",
+                      bundle: .l10n,
                       comment: "Plural cache file count; placeholder is the number of files")
     }
 
@@ -323,6 +361,7 @@ private struct RuntimeCacheSection: View {
         let list = blocks.map(String.init).joined(separator: " · ")
         return String(localized: "status.runtime_cache.block_size",
                       defaultValue: "Block size · \(list)",
+                      bundle: .l10n,
                       comment: "Subtitle showing the effective KV cache block sizes; placeholder is a separator-joined list of numbers")
     }
 }
@@ -347,18 +386,21 @@ private struct StatTilesRow: View {
             StatTile(
                 label: String(localized: "status.tile.total",
                               defaultValue: "Total Prefill Tokens",
+                              bundle: .l10n,
                               comment: "Stat tile label for total prefill tokens processed"),
                 value: stats.map { fmtNum($0.totalPromptTokens) } ?? "—"
             )
             StatTile(
                 label: String(localized: "status.tile.cached",
                               defaultValue: "Cached Tokens",
+                              bundle: .l10n,
                               comment: "Stat tile label for cached tokens"),
                 value: stats.map { fmtNum($0.totalCachedTokens) } ?? "—"
             )
             StatTile(
                 label: String(localized: "status.tile.cache_efficiency",
                               defaultValue: "Cache Efficiency",
+                              bundle: .l10n,
                               comment: "Stat tile label for cache efficiency percentage"),
                 value: stats.map { String(format: "%.1f%%", $0.cacheEfficiency) } ?? "—"
             )
@@ -424,12 +466,14 @@ private struct AverageSpeedTilesRow: View {
             StatTile(
                 label: String(localized: "status.speed.prompt_processing.tile",
                               defaultValue: "Prompt Processing (excl. cached)",
+                              bundle: .l10n,
                               comment: "Tile label for average prompt-processing speed excluding cached tokens"),
                 value: stats.map { String(format: "%.1f tok/s", $0.avgPrefillTps) } ?? "—"
             )
             StatTile(
                 label: String(localized: "status.speed.token_generation",
                               defaultValue: "Token Generation",
+                              bundle: .l10n,
                               comment: "Label for average token-generation speed"),
                 value: stats.map { String(format: "%.1f tok/s", $0.avgGenerationTps) } ?? "—"
             )
@@ -538,18 +582,29 @@ private struct ThermalTrailing: View {
 private struct ActiveNowList: View {
     let models: [StatsDTO.ActiveModelDTO]
     @Environment(\.fusionTheme) private var theme
+    @Environment(AppServices.self) private var services
 
     var body: some View {
         ListGroup {
             if models.isEmpty {
                 FreeRow(isLast: true) {
-                    Text(String(localized: "status.active_now.empty",
-                                defaultValue: "Server idle — no models loaded",
-                                comment: "Empty-state text shown when the Active Now list has no entries"))
-                        .font(.fusionText(12))
-                        .foregroundStyle(theme.textTertiary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 12)
+                    HStack {
+                        Text(String(localized: "status.active_now.empty",
+                                    defaultValue: "Server idle — no models loaded",
+                                    bundle: .l10n,
+                                    comment: "Empty-state text shown when the Active Now list has no entries"))
+                            .font(.fusionText(12))
+                            .foregroundStyle(theme.textSecondary)
+                        Spacer(minLength: 12)
+                        Button(String(localized: "status.active_now.empty.cta",
+                                      defaultValue: "Choose a Model",
+                                      bundle: .l10n,
+                                      comment: "Button next to the idle Active Now text that opens the Models screen")) {
+                            services.requestedSection = .models
+                        }
+                        .buttonStyle(.fusion(.normal, size: .small))
+                    }
+                    .padding(.vertical, 4)
                 }
             } else {
                 ForEach(Array(models.enumerated()), id: \.element.id) { index, model in
@@ -575,18 +630,21 @@ private struct ActiveNowList: View {
             StatusPill(status: .custom(color: theme.greenDot,
                                         label: String(localized: "status.active_now.badge.generating",
                                                       defaultValue: "Generating",
+                                                      bundle: .l10n,
                                                       comment: "Active Now badge: model currently generating tokens"),
                                         fillBg: true))
         } else if (model.waitingRequests ?? 0) > 0 {
             StatusPill(status: .custom(color: theme.amberDot,
                                         label: String(localized: "status.active_now.badge.waiting",
                                                       defaultValue: "Waiting",
+                                                      bundle: .l10n,
                                                       comment: "Active Now badge: model has queued requests"),
                                         fillBg: true))
         } else {
             StatusPill(status: .custom(color: theme.textTertiary,
                                         label: String(localized: "status.active_now.badge.loaded",
                                                       defaultValue: "Loaded",
+                                                      bundle: .l10n,
                                                       comment: "Active Now badge: model is loaded but idle"),
                                         fillBg: true))
         }
@@ -619,9 +677,11 @@ private struct UpdatesSection: View {
             Row(
                 label: String(localized: "status.updates.channel",
                               defaultValue: "Update Channel",
+                              bundle: .l10n,
                               comment: "Row label for selecting the app update channel"),
                 sublabel: String(localized: "status.updates.channel.sub",
                                  defaultValue: "Stable, release candidate, or dev builds",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the update channel picker")
             ) {
                 Popup(
@@ -636,9 +696,11 @@ private struct UpdatesSection: View {
             Row(
                 label: String(localized: "status.updates.auto_check",
                               defaultValue: "Automatically Check",
+                              bundle: .l10n,
                               comment: "Row label for the auto-check updates toggle"),
                 sublabel: String(localized: "status.updates.auto_check.sub",
                                  defaultValue: "Look for updates daily in the background",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the auto-check toggle")
             ) {
                 Toggle("", isOn: Binding(
@@ -651,9 +713,11 @@ private struct UpdatesSection: View {
             Row(
                 label: String(localized: "status.updates.auto_download",
                               defaultValue: "Notify About Updates",
+                              bundle: .l10n,
                               comment: "Row label for the automatic update notification toggle"),
                 sublabel: String(localized: "status.updates.auto_download.sub",
                                  defaultValue: "Show release notes before downloading in the background",
+                                 bundle: .l10n,
                                  comment: "Sublabel for the automatic update notification toggle"),
                 isLast: true
             ) {
@@ -673,18 +737,21 @@ private struct UpdatesSection: View {
         case .checking:
             Text(String(localized: "status.updates.checking_primary",
                         defaultValue: "Checking for updates…",
+                        bundle: .l10n,
                         comment: "Primary update status line while a check is in progress"))
                 .font(.fusionText(13, weight: .medium))
                 .foregroundStyle(theme.text)
         case .available(let upd), .ready(let upd):
             Text(String(localized: "status.updates.available_primary",
                         defaultValue: "FusionMLX \(upd.version) is available",
+                        bundle: .l10n,
                         comment: "Primary update status line when a new version is available; placeholder is the version string"))
                 .font(.fusionText(13, weight: .medium))
                 .foregroundStyle(theme.text)
         case .downloading:
             Text(String(localized: "status.updates.downloading_primary",
                         defaultValue: "Downloading update…",
+                        bundle: .l10n,
                         comment: "Primary update status line while the new build is downloading"))
                 .font(.fusionText(13, weight: .medium))
                 .foregroundStyle(theme.text)
@@ -692,9 +759,11 @@ private struct UpdatesSection: View {
             Text(updates.lastError == nil
                  ? String(localized: "status.updates.up_to_date_primary",
                           defaultValue: "FusionMLX is up to date",
+                          bundle: .l10n,
                           comment: "Primary update status line when no update is available")
                  : String(localized: "status.updates.error_primary",
                           defaultValue: "Update check failed",
+                          bundle: .l10n,
                           comment: "Primary update status line when checking for updates failed"))
                 .font(.fusionText(13, weight: .medium))
                 .foregroundStyle(theme.text)
@@ -707,24 +776,28 @@ private struct UpdatesSection: View {
         case .checking:
             Text(String(localized: "status.updates.checking_secondary",
                         defaultValue: "Checking GitHub releases…",
+                        bundle: .l10n,
                         comment: "Secondary update status line while a check is in progress"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textSecondary)
         case .available(let upd):
             Text(String(localized: "status.updates.available_secondary",
                         defaultValue: "Ready to download · \(upd.sizeText ?? "—")",
+                        bundle: .l10n,
                         comment: "Secondary update status line when a new version is available; placeholder is the download size or em dash"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textSecondary)
         case .downloading(let pct):
             Text(String(localized: "status.updates.downloading_secondary",
                         defaultValue: "Downloading · \(pct)%",
+                        bundle: .l10n,
                         comment: "Secondary update status line during download; placeholder is the percent complete"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textSecondary)
         case .ready(let upd):
             Text(String(localized: "status.updates.ready_secondary",
                         defaultValue: "\(upd.version) is ready to install",
+                        bundle: .l10n,
                         comment: "Secondary update status line once the staged bundle is ready; placeholder is the version"))
                 .font(.fusionText(11))
                 .foregroundStyle(theme.textSecondary)
@@ -741,6 +814,7 @@ private struct UpdatesSection: View {
         case .available, .ready:
             Button(String(localized: "status.updates.install",
                           defaultValue: "Review Update",
+                          bundle: .l10n,
                           comment: "Updates action button to review release notes before installing")) {
                 updates.requestUpdateConfirmation()
             }
@@ -748,18 +822,21 @@ private struct UpdatesSection: View {
         case .downloading(let pct):
             Button(String(localized: "status.updates.downloading_button",
                           defaultValue: "Downloading… \(pct)%",
+                          bundle: .l10n,
                           comment: "Updates action button label while the download is in progress; placeholder is the percent complete")) { }
                 .buttonStyle(.fusion(.normal, size: .small))
                 .disabled(true)
         case .checking:
             Button(String(localized: "status.updates.checking_button",
                           defaultValue: "Checking…",
+                          bundle: .l10n,
                           comment: "Updates action button label while a check is in progress")) { }
                 .buttonStyle(.fusion(.normal, size: .small))
                 .disabled(true)
         case .idle:
             Button(String(localized: "status.updates.check",
                           defaultValue: "Check Now",
+                          bundle: .l10n,
                           comment: "Updates action button label to trigger a manual update check")) {
                 updates.checkForUpdates()
             }
@@ -771,6 +848,7 @@ private struct UpdatesSection: View {
         guard let date else {
             return String(localized: "status.updates.never_checked",
                           defaultValue: "Never checked",
+                          bundle: .l10n,
                           comment: "Secondary update line when there is no prior check timestamp")
         }
         let formatter = DateFormatter()
@@ -780,11 +858,13 @@ private struct UpdatesSection: View {
         if calendar.isDateInToday(date) {
             return String(localized: "status.updates.last_checked_today",
                           defaultValue: "Last checked today at \(formatter.string(from: date))",
+                          bundle: .l10n,
                           comment: "Last-checked text when the last check was today; placeholder is the local time")
         }
         formatter.dateStyle = .medium
         return String(localized: "status.updates.last_checked_date",
                       defaultValue: "Last checked \(formatter.string(from: date))",
+                      bundle: .l10n,
                       comment: "Last-checked text when the last check was before today; placeholder is the formatted date and time")
     }
 }

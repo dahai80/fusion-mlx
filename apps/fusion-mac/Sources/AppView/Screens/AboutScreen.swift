@@ -55,11 +55,13 @@ private struct HeroCard: View {
                     .foregroundStyle(theme.text)
                 Text(String(localized: "about.hero.tagline",
                             defaultValue: "Local AI, no more waiting on your Mac.",
+                            bundle: .l10n,
                             comment: "Tagline shown under the FusionMLX product name on the About screen hero card"))
                     .font(.fusionText(12))
                     .foregroundStyle(theme.textSecondary)
                 Text(String(localized: "about.hero.version",
                             defaultValue: "Version \(version) · build \(build)",
+                            bundle: .l10n,
                             comment: "Version + build line on the About screen hero card; placeholders are the bundle short version string and bundle version"))
                     .font(.fusionMono(11))
                     .foregroundStyle(theme.textTertiary)
@@ -85,15 +87,18 @@ private struct ProjectSection: View {
     var body: some View {
         SectionHeader(String(localized: "about.section.project",
                              defaultValue: "Project",
+                             bundle: .l10n,
                              comment: "Section header above the project links list on the About screen"))
 
         ListGroup {
             LinkRow(
                 label: String(localized: "about.project.github.label",
                               defaultValue: "GitHub Repository",
+                              bundle: .l10n,
                               comment: "About screen link row label pointing to the FusionMLX GitHub repo"),
                 sublabel: String(localized: "about.project.github.sub",
                                  defaultValue: "Source, issues, and roadmap",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the GitHub Repository link on the About screen"),
                 icon: "chevron.left.forwardslash.chevron.right",
                 url: URL(string: "https://github.com/dahai80/fusion-mlx")!
@@ -101,9 +106,11 @@ private struct ProjectSection: View {
             LinkRow(
                 label: String(localized: "about.project.releases.label",
                               defaultValue: "Releases",
+                              bundle: .l10n,
                               comment: "About screen link row label pointing to GitHub releases"),
                 sublabel: String(localized: "about.project.releases.sub",
                                  defaultValue: "Download the latest CLI and macOS app",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Releases link on the About screen"),
                 icon: "shippingbox",
                 url: URL(string: "https://github.com/dahai80/fusion-mlx/releases")!
@@ -111,9 +118,11 @@ private struct ProjectSection: View {
             LinkRow(
                 label: String(localized: "about.project.docs.label",
                               defaultValue: "Documentation",
+                              bundle: .l10n,
                               comment: "About screen link row label pointing to product documentation"),
                 sublabel: String(localized: "about.project.docs.sub",
                                  defaultValue: "Setup, model management, integrations",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Documentation link on the About screen"),
                 icon: "book.closed",
                 url: URL(string: "https://github.com/dahai80/fusion-mlx")!
@@ -121,9 +130,11 @@ private struct ProjectSection: View {
             LinkRow(
                 label: String(localized: "about.project.issue.label",
                               defaultValue: "Report an Issue",
+                              bundle: .l10n,
                               comment: "About screen link row label pointing to the GitHub new-issue form"),
                 sublabel: String(localized: "about.project.issue.sub",
                                  defaultValue: "Bugs and feature requests on GitHub",
+                                 bundle: .l10n,
                                  comment: "Sublabel under the Report an Issue link on the About screen"),
                 icon: "exclamationmark.bubble",
                 url: URL(string: "https://github.com/dahai80/fusion-mlx/issues/new")!,
@@ -141,6 +152,7 @@ private struct LicenseSection: View {
     var body: some View {
         SectionHeader(String(localized: "about.section.license",
                              defaultValue: "License",
+                             bundle: .l10n,
                              comment: "Section header above the license block on the About screen"))
 
         ListGroup {
@@ -152,12 +164,14 @@ private struct LicenseSection: View {
                             .foregroundStyle(theme.textSecondary)
                         Text(String(localized: "about.license.name",
                                     defaultValue: "Apache License 2.0",
+                                    bundle: .l10n,
                                     comment: "Name of the open-source license shown on the About screen"))
                             .font(.fusionText(13, weight: .medium))
                             .foregroundStyle(theme.text)
                     }
                     Text(String(localized: "about.license.notice",
                                 defaultValue: "Copyright © FusionMLX contributors. Licensed under the Apache License, Version 2.0. See the LICENSE file in the repository for the full text.",
+                                bundle: .l10n,
                                 comment: "Copyright + license notice paragraph on the About screen"))
                         .font(.fusionText(11.5))
                         .foregroundStyle(theme.textSecondary)
@@ -185,6 +199,7 @@ private struct CreditsSection: View {
             name: "MLX",
             role: String(localized: "about.credits.mlx.role",
                          defaultValue: "Apple's array framework — the engine behind every model",
+                         bundle: .l10n,
                          comment: "About screen Credits row: role/description for the MLX project"),
             url: URL(string: "https://github.com/ml-explore/mlx")!
         ),
@@ -192,6 +207,7 @@ private struct CreditsSection: View {
             name: "mlx-lm",
             role: String(localized: "about.credits.mlx_lm.role",
                          defaultValue: "Language-model execution + fine-tuning on MLX",
+                         bundle: .l10n,
                          comment: "About screen Credits row: role/description for the mlx-lm project"),
             url: URL(string: "https://github.com/ml-explore/mlx-lm")!
         ),
@@ -199,6 +215,7 @@ private struct CreditsSection: View {
             name: "mlx-vlm",
             role: String(localized: "about.credits.mlx_vlm.role",
                          defaultValue: "Vision-language models on MLX",
+                         bundle: .l10n,
                          comment: "About screen Credits row: role/description for the mlx-vlm project"),
             url: URL(string: "https://github.com/Blaizzy/mlx-vlm")!
         ),
@@ -206,6 +223,7 @@ private struct CreditsSection: View {
             name: "mlx-embeddings",
             role: String(localized: "about.credits.mlx_embeddings.role",
                          defaultValue: "Embedding + reranker models on MLX",
+                         bundle: .l10n,
                          comment: "About screen Credits row: role/description for the mlx-embeddings project"),
             url: URL(string: "https://github.com/Blaizzy/mlx-embeddings")!
         ),
@@ -213,6 +231,7 @@ private struct CreditsSection: View {
             name: "mlx-audio",
             role: String(localized: "about.credits.mlx_audio.role",
                          defaultValue: "Audio (STT / TTS / STS) models on MLX",
+                         bundle: .l10n,
                          comment: "About screen Credits row: role/description for the mlx-audio project"),
             url: URL(string: "https://github.com/Blaizzy/mlx-audio")!
         ),
@@ -220,6 +239,7 @@ private struct CreditsSection: View {
             name: "oMLX",
             role: String(localized: "about.credits.omlx.role",
                          defaultValue: "FusionMLX",
+                         bundle: .l10n,
                          comment: "About screen Credits row: role/description for the FusionMLX project"),
             url: URL(string: "https://github.com/jundot/oMLX")!
         ),
@@ -227,6 +247,7 @@ private struct CreditsSection: View {
             name: "Rapid-MLX",
             role: String(localized: "about.credits.rapid-mlx.role",
                          defaultValue: "Rapid-MLX",
+                         bundle: .l10n,
                          comment: "About screen Credits row: role/description for the Rapid-MLX project"),
             url: URL(string: "https://github.com/raullenchai/Rapid-MLX")!
         ),
@@ -235,6 +256,7 @@ private struct CreditsSection: View {
     var body: some View {
         SectionHeader(String(localized: "about.section.built_on",
                              defaultValue: "Built On",
+                             bundle: .l10n,
                              comment: "Section header above the credits list on the About screen"))
 
         ListGroup {

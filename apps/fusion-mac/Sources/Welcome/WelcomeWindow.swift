@@ -26,15 +26,18 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
     private weak var services: AppServices?
     private weak var server: ServerProcess?
     private let didFinish: (AppConfig, ServerProcess?) -> Void
+    private let openApp: (AppSection) -> Void
 
     init(
         services: AppServices,
         server: ServerProcess?,
-        didFinish: @escaping (AppConfig, ServerProcess?) -> Void
+        didFinish: @escaping (AppConfig, ServerProcess?) -> Void,
+        openApp: @escaping (AppSection) -> Void = { _ in }
     ) {
         self.services = services
         self.server = server
         self.didFinish = didFinish
+        self.openApp = openApp
         super.init()
     }
 
@@ -53,6 +56,14 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
         }
         vm.onOpenDashboard = { [weak self] in
             self?.close()
+        }
+        vm.onOpenApp = { [weak self] section in
+            guard let self else { return }
+            self.close()
+            // Let the close notification rebuild the menubar first.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.openApp(section) }
+            }
         }
         vm.onClose = { [weak self] in
             self?.close()
@@ -73,6 +84,7 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
         )
         win.title = String(localized: "welcome.window.title",
                            defaultValue: "Welcome to FusionMLX",
+                           bundle: .l10n,
                            comment: "Window title bar text for the Welcome wizard")
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -120,7 +132,6 @@ enum WelcomeStep: Equatable, Sendable {
     case intro
     case setup
     case hardwareDetect
-    case modelSource
     case recommend
     case complete
 }
@@ -137,7 +148,14 @@ final class WelcomeViewModel: ObservableObject {
     @Published var startCompleted: Bool = false
 
     /// Model source mirror: huggingface | hf-mirror | modelscope
-    @Published var modelSource: String = "huggingface"
+    /// huggingface | hf-mirror | modelscope. Mainland-China users default to
+    /// the HF mirror (huggingface.co is unreliable there); applied to the
+    /// server's download settings right after the server starts.
+    @Published var modelSource: String = WelcomeViewModel.defaultModelSource()
+
+    nonisolated static func defaultModelSource(region: Locale.Region? = Locale.current.region) -> String {
+        region == .chinaMainland ? "hf-mirror" : "huggingface"
+    }
     /// Use case: agent | coding | chat
     @Published var useCase: String = "agent"
 
@@ -188,54 +206,87 @@ final class WelcomeViewModel: ObservableObject {
     @Published var selectedModels: Set<String> = []
 
     struct ModelOption: Identifiable {
-        let id: String          // repoId
+        let id: String          // HF repo ID (MLX weights)
         let displayName: String
         let reason: String
+        let sizeGB: Double      // approximate download size
     }
 
-    /// All recommended models for current use case + hardware
+    /// MLX-format repos only (the server cannot run GGUF), sized to leave
+    /// room for the KV cache in unified memory. Repo IDs verified on
+    /// huggingface.co / hf-mirror.com (2026-12).
     var recommendedModels: [ModelOption] {
-        let ramGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
-        let chip = detectChipName()
-        let bw = gpuBandwidthFromChip(chip: chip) ?? 0
+        Self.recommendedModels(useCase: useCase,
+                               ramGB: Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824)
+    }
+
+    static func recommendedModels(useCase: String, ramGB: Double) -> [ModelOption] {
+        let fast = String(localized: "welcome.recommend.reason.fast",
+                          defaultValue: "Fast and light",
+                          bundle: .l10n,
+                          comment: "Reason shown under a small recommended model")
+        let balanced = String(localized: "welcome.recommend.reason.balanced",
+                              defaultValue: "Best balance for \(Int(ramGB.rounded())) GB memory",
+                              bundle: .l10n,
+                              comment: "Reason under the top recommended model; placeholder is the Mac's memory in GB")
+        let quality = String(localized: "welcome.recommend.reason.quality",
+                             defaultValue: "Higher quality, slower",
+                             bundle: .l10n,
+                             comment: "Reason under the larger alternative recommended model")
+        let moe = String(localized: "welcome.recommend.reason.moe",
+                         defaultValue: "MoE: large-model quality at small-model speed",
+                         bundle: .l10n,
+                         comment: "Reason under a mixture-of-experts recommended model")
+        let qwen3_4b = ModelOption(id: "mlx-community/Qwen3-4B-4bit", displayName: "Qwen3 4B", reason: fast, sizeGB: 2.3)
+        let qwen3_8b = ModelOption(id: "mlx-community/Qwen3-8B-4bit", displayName: "Qwen3 8B", reason: balanced, sizeGB: 4.6)
         switch useCase {
         case "coding":
-            if ramGB >= 128 {
+            if ramGB >= 48 {
                 return [
-                    ModelOption(id: "Qwen/Qwen3.6-27B", displayName: "Qwen3.6-27B (Q4_K_M)", reason: "Best coding model on \(chip)"),
-                    ModelOption(id: "deepseek-ai/DeepSeek-Coder-V2", displayName: "DeepSeek-Coder-V2", reason: "Strong alternative for code gen"),
+                    ModelOption(id: "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit", displayName: "Qwen3 Coder 30B-A3B", reason: balanced, sizeGB: 17.2),
+                    ModelOption(id: "mlx-community/Qwen3-32B-4bit", displayName: "Qwen3 32B", reason: quality, sizeGB: 18.4),
                 ]
             }
-            if ramGB >= 64 {
-                return [ModelOption(id: "Qwen/Qwen3.5-9B", displayName: "Qwen3.5-9B (4bit)", reason: "Balanced coding on \(Int(ramGB))GB RAM")]
-            }
-            return [ModelOption(id: "Qwen/Qwen3-0.6B", displayName: "Qwen3-0.6B (4bit)", reason: "Lightweight for \(Int(ramGB))GB RAM")]
+            if ramGB >= 16 { return [qwen3_8b, qwen3_4b] }
+            return [ModelOption(id: qwen3_4b.id, displayName: qwen3_4b.displayName, reason: balanced, sizeGB: qwen3_4b.sizeGB)]
         case "agent":
-            if ramGB >= 128 {
+            if ramGB >= 96 {
                 return [
-                    ModelOption(id: "deepseek-ai/DeepSeek-V4-Flash", displayName: "DeepSeek-V4-Flash", reason: "Best agent throughput on \(chip) (\(bw)GB/s)"),
-                    ModelOption(id: "Qwen/Qwen3.6-27B", displayName: "Qwen3.6-27B", reason: "Larger context for agent tasks"),
-                ]
-            }
-            if ramGB >= 64 {
-                return [
-                    ModelOption(id: "Qwen/Qwen3.5-9B", displayName: "Qwen3.5-9B", reason: "Balanced agent on \(Int(ramGB))GB RAM"),
-                    ModelOption(id: "unsloth/gpt-oss-120b-GGUF", displayName: "GPT-OSS-120B", reason: "High quality if RAM allows"),
-                ]
-            }
-            return [ModelOption(id: "Qwen/Qwen3-0.6B", displayName: "Qwen3-0.6B (4bit)", reason: "Lightweight for \(Int(ramGB))GB RAM")]
-        default: // chat
-            if ramGB >= 64 {
-                return [
-                    ModelOption(id: "Qwen/Qwen3.5-9B", displayName: "Qwen3.5-9B", reason: "Best chat quality-speed on \(chip)"),
-                    ModelOption(id: "google/gemma-4-31B-it", displayName: "Gemma-4-31B", reason: "Strong chat alternative"),
+                    ModelOption(id: "mlx-community/Qwen3-30B-A3B-4bit", displayName: "Qwen3 30B-A3B", reason: balanced, sizeGB: 17.2),
+                    ModelOption(id: "mlx-community/gpt-oss-120b-MXFP4-Q8", displayName: "gpt-oss 120B", reason: quality, sizeGB: 65.0),
                 ]
             }
             if ramGB >= 32 {
-                return [ModelOption(id: "Qwen/Qwen3-0.6B", displayName: "Qwen3-0.6B", reason: "Chat-friendly for \(Int(ramGB))GB RAM")]
+                return [
+                    ModelOption(id: "mlx-community/Qwen3-30B-A3B-4bit", displayName: "Qwen3 30B-A3B", reason: balanced, sizeGB: 17.2),
+                    ModelOption(id: "mlx-community/gpt-oss-20b-MXFP4-Q8", displayName: "gpt-oss 20B", reason: moe, sizeGB: 12.1),
+                ]
             }
-            return [ModelOption(id: "Qwen/Qwen3-0.6B", displayName: "Qwen3-0.6B (4bit)", reason: "Lightweight for \(Int(ramGB))GB RAM")]
+            if ramGB >= 16 { return [qwen3_8b, qwen3_4b] }
+            return [ModelOption(id: qwen3_4b.id, displayName: qwen3_4b.displayName, reason: balanced, sizeGB: qwen3_4b.sizeGB)]
+        default: // chat
+            if ramGB >= 48 {
+                return [
+                    ModelOption(id: "mlx-community/Qwen3.5-9B-4bit", displayName: "Qwen3.5 9B", reason: balanced, sizeGB: 5.6),
+                    ModelOption(id: "mlx-community/gemma-3-27b-it-4bit", displayName: "Gemma 3 27B", reason: quality, sizeGB: 16.9),
+                ]
+            }
+            if ramGB >= 16 {
+                return [
+                    ModelOption(id: "mlx-community/Qwen3.5-9B-4bit", displayName: "Qwen3.5 9B", reason: balanced, sizeGB: 5.6),
+                    qwen3_4b,
+                ]
+            }
+            return [ModelOption(id: qwen3_4b.id, displayName: qwen3_4b.displayName, reason: balanced, sizeGB: qwen3_4b.sizeGB)]
         }
+    }
+
+    /// Switch use case and pre-select its top pick, so a first-time user can
+    /// press Start and end up with a working model.
+    func selectUseCase(_ newValue: String) {
+        useCase = newValue
+        loadRecommendedEdits()
+        selectedModels = recommendedModels.first.map { [$0.id] } ?? []
     }
 
     func toggleModelSelection(_ repoId: String) {
@@ -372,6 +423,7 @@ final class WelcomeViewModel: ObservableObject {
 
     var onFinish: ((AppConfig, ServerProcess?) -> Void)?
     var onOpenDashboard: (() -> Void)?
+    var onOpenApp: ((AppSection) -> Void)?
     var onClose: (() -> Void)?
 
     private weak var services: AppServices?
@@ -415,6 +467,7 @@ final class WelcomeViewModel: ObservableObject {
         guard !trimmedBase.isEmpty else {
             lastError = String(localized: "welcome.error.base_dir_required",
                                defaultValue: "Base directory is required.",
+                               bundle: .l10n,
                                comment: "Welcome wizard validation: empty base path")
             return false
         }
@@ -422,6 +475,7 @@ final class WelcomeViewModel: ObservableObject {
               (1...65535).contains(port) else {
             lastError = String(localized: "welcome.error.port_out_of_range",
                                defaultValue: "Port must be a number between 1 and 65535.",
+                               bundle: .l10n,
                                comment: "Welcome wizard validation: port not in valid range")
             return false
         }
@@ -435,18 +489,21 @@ final class WelcomeViewModel: ObservableObject {
         guard key.count >= 4 else {
             lastError = String(localized: "welcome.error.key_too_short",
                                defaultValue: "API key must be at least 4 characters.",
+                               bundle: .l10n,
                                comment: "Welcome wizard validation: api key below min length")
             return false
         }
         guard !key.contains(where: { $0.isWhitespace }) else {
             lastError = String(localized: "welcome.error.key_whitespace",
                                defaultValue: "API key must not contain whitespace.",
+                               bundle: .l10n,
                                comment: "Welcome wizard validation: api key contains spaces")
             return false
         }
         guard key.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value < 0x7F }) else {
             lastError = String(localized: "welcome.error.key_non_ascii",
                                defaultValue: "API key must contain only printable ASCII.",
+                               bundle: .l10n,
                                comment: "Welcome wizard validation: api key has non-printable or non-ASCII chars")
             return false
         }
@@ -464,9 +521,11 @@ final class WelcomeViewModel: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "welcome.browse.prompt",
                               defaultValue: "Select",
+                              bundle: .l10n,
                               comment: "NSOpenPanel button label for the Welcome wizard's folder pickers")
         panel.message = String(localized: "welcome.browse.base_message",
                                defaultValue: "Choose a parent folder. A .fusion-mlx directory will be created inside it.",
+                               bundle: .l10n,
                                comment: "NSOpenPanel message when picking the Base Directory in Welcome wizard")
         if panel.runModal() == .OK, let url = panel.url {
             basePath = url.appendingPathComponent(".fusion-mlx", isDirectory: true).path
@@ -481,9 +540,11 @@ final class WelcomeViewModel: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "welcome.browse.prompt",
                               defaultValue: "Select",
+                              bundle: .l10n,
                               comment: "NSOpenPanel button label for the Welcome wizard's folder pickers")
         panel.message = String(localized: "welcome.browse.model_message",
                                defaultValue: "Choose the directory containing your model files.",
+                               bundle: .l10n,
                                comment: "NSOpenPanel message when picking the Model Directory in Welcome wizard")
         if panel.runModal() == .OK, let url = panel.url {
             modelDir = url.path
@@ -501,6 +562,7 @@ final class WelcomeViewModel: ObservableObject {
         guard let port = Int(portText.trimmingCharacters(in: .whitespaces)) else {
             lastError = String(localized: "welcome.error.invalid_port",
                                defaultValue: "Invalid port.",
+                               bundle: .l10n,
                                comment: "Welcome wizard: port field couldn't be parsed as an integer")
             return false
         }
@@ -536,6 +598,7 @@ final class WelcomeViewModel: ObservableObject {
         } catch {
             lastError = String(localized: "welcome.error.mkdir_failed",
                                defaultValue: "Cannot create base directory: \(error.localizedDescription)",
+                               bundle: .l10n,
                                comment: "Welcome wizard: mkdir on the base path failed; placeholder is the system error message")
             return false
         }
@@ -549,6 +612,7 @@ final class WelcomeViewModel: ObservableObject {
         } catch {
             lastError = String(localized: "welcome.error.save_config_failed",
                                defaultValue: "Failed to save config: \(error.localizedDescription)",
+                               bundle: .l10n,
                                comment: "Welcome wizard: writing settings.json failed; placeholder is the system error message")
             return false
         }
@@ -571,6 +635,7 @@ final class WelcomeViewModel: ObservableObject {
             } catch {
                 lastError = String(localized: "welcome.error.python_runtime_failed",
                                    defaultValue: "Failed to locate Python runtime: \(error.localizedDescription)",
+                                   bundle: .l10n,
                                    comment: "Welcome wizard: PythonRuntime.resolve() threw; placeholder is the system error message")
                 return false
             }
@@ -587,15 +652,18 @@ final class WelcomeViewModel: ObservableObject {
                 lastError = conflict.isFusion
                     ? String(localized: "welcome.error.port_in_use_fusion",
                              defaultValue: "Port \(String(config.port)) is already in use (FusionMLX server already running).",
+                             bundle: .l10n,
                              comment: "Welcome wizard: bind() failed because another FusionMLX instance owns the port")
                     : String(localized: "welcome.error.port_in_use",
                              defaultValue: "Port \(String(config.port)) is already in use.",
+                             bundle: .l10n,
                              comment: "Welcome wizard: bind() failed because some other process owns the port")
                 return false
             }
         } catch {
             lastError = String(localized: "welcome.error.start_server_failed",
                                defaultValue: "Failed to start server: \(error.localizedDescription)",
+                               bundle: .l10n,
                                comment: "Welcome wizard: ServerProcess.start() threw; placeholder is the system error message")
             return false
         }
@@ -611,6 +679,11 @@ final class WelcomeViewModel: ObservableObject {
         await waitUntilHealthyOrTimeout(proc: proc, timeout: 8)
 
         _ = await setupServerApiKey(client: services.client, key: trimmedKey)
+        await applyModelSource(client: services.client)
+        // Downloads go through the server, so they can only start now.
+        if !selectedModels.isEmpty {
+            downloadSelectedModels()
+        }
 
         startCompleted = true
         step = .complete
@@ -643,6 +716,30 @@ final class WelcomeViewModel: ObservableObject {
         NSWorkspace.shared.open(url)
         onOpenDashboard?()
         return true
+    }
+
+    static func hfEndpoint(forModelSource source: String) -> String {
+        source == "hf-mirror" ? "https://hf-mirror.com" : ""
+    }
+
+    private func applyModelSource(client: FusionClient) async {
+        let endpoint = Self.hfEndpoint(forModelSource: modelSource)
+        do {
+            _ = try await client.updateGlobalSettings(GlobalSettingsPatch(hfEndpoint: endpoint))
+        } catch {
+            Logger(subsystem: "com.fusion.studio", category: "welcome")
+                .error("Applying model source \(self.modelSource, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            lastError = String(localized: "welcome.error.model_source_failed",
+                               defaultValue: "Server started, but the download source could not be saved. Set it in Downloads → Configure mirror.",
+                               bundle: .l10n,
+                               comment: "Welcome wizard: PATCH hf_endpoint failed after the server started")
+        }
+    }
+
+    /// Opens the native app window on the screen that matters next: the
+    /// download queue when models were picked, the model library otherwise.
+    func openApp() {
+        onOpenApp?(selectedModels.isEmpty ? .models : .downloads)
     }
 
     private func setupServerApiKey(client: FusionClient, key: String) async -> Bool {
@@ -689,8 +786,6 @@ struct WelcomeView: View {
                         WelcomeSetupBody(vm: vm)
                     case .hardwareDetect:
                         WelcomeHardwareDetectBody(vm: vm)
-                    case .modelSource:
-                        WelcomeModelSourceBody(vm: vm)
                     case .recommend:
                         WelcomeRecommendBody(vm: vm)
                     case .complete:
@@ -701,7 +796,13 @@ struct WelcomeView: View {
                 WelcomeFooter(vm: vm)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            LanguageMenu()
+                .padding(.top, 12)
+                .padding(.trailing, 16)
+        }
         .environment(\.fusionTheme, theme)
+        .environment(\.locale, L10n.locale)
         .frame(width: 680, height: 620)
     }
 }
@@ -734,6 +835,7 @@ private struct WelcomeIntroBody: View {
             VStack(spacing: 14) {
                 Text(String(localized: "welcome.header.title",
                             defaultValue: "FusionMLX",
+                            bundle: .l10n,
                             comment: "Main heading shown on the Welcome wizard"))
                     .font(.fusionDisplay(48, weight: .semibold))
                     .foregroundStyle(WelcomeStyle.text)
@@ -741,12 +843,14 @@ private struct WelcomeIntroBody: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(String(localized: "welcome.header.subtitle",
                             defaultValue: "Local AI, no more waiting.",
+                            bundle: .l10n,
                             comment: "Short tagline under the Welcome wizard's main heading"))
                     .font(.fusionDisplay(25, weight: .semibold))
                     .foregroundStyle(WelcomeStyle.text)
                     .multilineTextAlignment(.center)
                 Text(String(localized: "welcome.header.tagline",
                             defaultValue: "macOS-native MLX server with smart caching.\nClaude Code, OpenClaw, and Cursor respond in 5 seconds, not 90.",
+                            bundle: .l10n,
                             comment: "Sub-tagline under the Welcome wizard's main heading"))
                     .font(.fusionText(15))
                     .foregroundStyle(WelcomeStyle.muted)
@@ -757,14 +861,23 @@ private struct WelcomeIntroBody: View {
             }
 
             HStack(spacing: 10) {
-                FeaturePill(icon: "lock.fill", title: "Localhost")
+                FeaturePill(icon: "lock.fill",
+                            title: String(localized: "welcome.pill.local",
+                                          defaultValue: "Runs locally",
+                                          bundle: .l10n,
+                                          comment: "Welcome intro feature pill: data stays on this Mac"))
                 FeaturePill(icon: "memorychip", title: "MLX")
-                FeaturePill(icon: "bolt.fill", title: "Smart caching")
+                FeaturePill(icon: "bolt.fill",
+                            title: String(localized: "welcome.pill.cache",
+                                          defaultValue: "Smart caching",
+                                          bundle: .l10n,
+                                          comment: "Welcome intro feature pill: prompt cache"))
             }
             .padding(.top, 8)
 
             Text(String(localized: "welcome.header.meta",
                         defaultValue: "Apple Silicon · macOS-native · Apache 2.0",
+                        bundle: .l10n,
                         comment: "Short metadata line on the Welcome intro page"))
                 .font(.fusionText(12))
                 .foregroundStyle(WelcomeStyle.faint)
@@ -780,6 +893,11 @@ private struct WelcomeSetupBody: View {
     @ObservedObject var vm: WelcomeViewModel
     @State private var keyVisible: Bool = false
 
+    private var settingsPathDisplay: String {
+        let path = (vm.basePath as NSString).appendingPathComponent("settings.json")
+        return (path as NSString).abbreviatingWithTildeInPath
+    }
+
     var body: some View {
         VStack(spacing: 22) {
             WelcomeIcon(size: 70)
@@ -787,11 +905,13 @@ private struct WelcomeSetupBody: View {
             VStack(spacing: 6) {
                 Text(String(localized: "welcome.setup.title",
                             defaultValue: "Set up your local server",
+                            bundle: .l10n,
                             comment: "Heading on the Welcome setup page"))
                     .font(.fusionDisplay(24, weight: .semibold))
                     .foregroundStyle(WelcomeStyle.text)
                 Text(String(localized: "welcome.intro",
                             defaultValue: "Choose where models live, pick a port, and create the API key you'll use from apps and the web dashboard.",
+                            bundle: .l10n,
                             comment: "Intro paragraph at the top of the Welcome wizard's setup body"))
                     .font(.fusionText(13))
                     .foregroundStyle(WelcomeStyle.muted)
@@ -801,28 +921,24 @@ private struct WelcomeSetupBody: View {
             }
 
             VStack(alignment: .leading, spacing: 18) {
-                WelcomeNotice(
-                    icon: "memorychip.fill",
-                    title: String(localized: "welcome.setup.local.title",
-                                  defaultValue: "Local server",
-                                  comment: "Title for the local server setup card"),
-                    text: String(localized: "welcome.setup.local.body",
-                                 defaultValue: "FusionMLX binds to 127.0.0.1 on first run, so clients on this Mac can use it without exposing the server to your network.",
-                                 comment: "Body for the local server setup card")
-                )
-
                 VStack(spacing: 0) {
                     SettingRow(
                         icon: "number",
                         title: String(localized: "welcome.storage.port.label",
                                       defaultValue: "Port",
+                                      bundle: .l10n,
                                       comment: "Row label for the server port field in Welcome wizard"),
                         subtitle: String(localized: "welcome.storage.port.sub",
                                          defaultValue: "Default 11435. Change this only if the port is already in use.",
+                                         bundle: .l10n,
                                          comment: "Sublabel for the port field with the recommended default")
                     ) {
                         TextInput(text: $vm.portText, mono: true, width: 96)
                     }
+                    .help(String(localized: "welcome.setup.local.body",
+                                 defaultValue: "FusionMLX binds to 127.0.0.1 on first run, so clients on this Mac can use it without exposing the server to your network.",
+                                 bundle: .l10n,
+                                 comment: "Tooltip on the Welcome port row explaining the loopback-only bind"))
 
                     WelcomeDivider()
 
@@ -830,9 +946,11 @@ private struct WelcomeSetupBody: View {
                         icon: "folder",
                         title: String(localized: "welcome.storage.model_dir.label",
                                       defaultValue: "Model Directory",
+                                      bundle: .l10n,
                                       comment: "Row label for the Model Directory picker in Welcome wizard"),
                         subtitle: String(localized: "welcome.storage.model_dir.sub",
                                          defaultValue: "Where downloaded models are stored.",
+                                         bundle: .l10n,
                                          comment: "Sublabel explaining the model directory")
                     ) {
                         HStack(spacing: 8) {
@@ -854,8 +972,32 @@ private struct WelcomeSetupBody: View {
                             .disabled(vm.isStarting)
                             .help(String(localized: "welcome.button.browse",
                                          defaultValue: "Browse...",
+                                         bundle: .l10n,
                                          comment: "Folder picker trigger button in Welcome wizard"))
                         }
+                    }
+
+                    WelcomeDivider()
+
+                    SettingRow(
+                        icon: "arrow.down.circle",
+                        title: String(localized: "welcome.source.label",
+                                      defaultValue: "Download Source",
+                                      bundle: .l10n,
+                                      comment: "Row label for the model download source picker in Welcome wizard"),
+                        subtitle: String(localized: "welcome.source.sub",
+                                         defaultValue: "Use the mirror if huggingface.co is slow or blocked.",
+                                         bundle: .l10n,
+                                         comment: "Sublabel explaining when to pick the HF mirror")
+                    ) {
+                        Segmented(selection: $vm.modelSource, options: [
+                            ("huggingface", "huggingface.co"),
+                            ("hf-mirror", String(localized: "welcome.source.mirror",
+                                                 defaultValue: "HF Mirror",
+                                                 bundle: .l10n,
+                                                 comment: "Segment label for hf-mirror.com in the Welcome download source picker")),
+                        ])
+                        .frame(width: 232)
                     }
 
                     WelcomeDivider()
@@ -864,9 +1006,11 @@ private struct WelcomeSetupBody: View {
                         icon: "key",
                         title: String(localized: "welcome.api_key.label",
                                   defaultValue: "API Key",
+                                  bundle: .l10n,
                                   comment: "Row label for the primary API key field in Welcome wizard"),
                         subtitle: String(localized: "welcome.api_key.sub",
                                          defaultValue: "This key is also your Web Dashboard login password.",
+                                         bundle: .l10n,
                                          comment: "Sublabel explaining API key usage")
                     ) {
                         HStack(spacing: 0) {
@@ -881,9 +1025,11 @@ private struct WelcomeSetupBody: View {
                             .help(keyVisible
                                   ? String(localized: "welcome.api_key.hide",
                                            defaultValue: "Hide key",
+                                           bundle: .l10n,
                                            comment: "Tooltip on the eye-slash button that masks the API key field")
                                   : String(localized: "welcome.api_key.show",
                                            defaultValue: "Show key",
+                                           bundle: .l10n,
                                            comment: "Tooltip on the eye button that unmasks the API key field"))
 
                             Button {
@@ -894,6 +1040,7 @@ private struct WelcomeSetupBody: View {
                             }
                             .help(String(localized: "security.api_key.generate",
                                          defaultValue: "Generate a random key",
+                                         bundle: .l10n,
                                          comment: "Tooltip on the API key regenerate button"))
                         }
                         .buttonStyle(.fusion(.plain, size: .small))
@@ -906,9 +1053,10 @@ private struct WelcomeSetupBody: View {
                         .strokeBorder(WelcomeStyle.panelBorder.opacity(0.45), lineWidth: 0.5)
                 )
 
-                Text(String(localized: "welcome.hint.settings_path",
-                            defaultValue: "Settings are stored in ~/.fusion-mlx/settings.json.",
-                            comment: "Hint line under the API key section pointing to settings.json"))
+                Text(String(localized: "welcome.hint.settings_path_at",
+                            defaultValue: "Settings are stored in \(settingsPathDisplay).",
+                            bundle: .l10n,
+                            comment: "Hint line under the API key section; placeholder is the settings.json path (home shortened to ~)"))
                     .font(.fusionText(11))
                     .foregroundStyle(WelcomeStyle.faint)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -925,6 +1073,19 @@ private struct WelcomeSetupBody: View {
 private struct WelcomeCompleteBody: View {
     @ObservedObject var vm: WelcomeViewModel
 
+    private var completeDescription: String {
+        let address = "http://127.0.0.1:\(vm.portText)"
+        return vm.selectedModels.isEmpty
+            ? String(localized: "welcome.complete.description.no_models",
+                     defaultValue: "FusionMLX is running at \(address). Download a model to start chatting or connect your coding tools.",
+                     bundle: .l10n,
+                     comment: "Welcome completion text when no model was picked; placeholder is the server URL")
+            : String(localized: "welcome.complete.description.downloading",
+                     defaultValue: "FusionMLX is running at \(address). Your models are downloading — follow the progress in the app.",
+                     bundle: .l10n,
+                     comment: "Welcome completion text when models are downloading; placeholder is the server URL")
+    }
+
     var body: some View {
         VStack(spacing: 24) {
             Spacer(minLength: 34)
@@ -938,23 +1099,16 @@ private struct WelcomeCompleteBody: View {
             VStack(spacing: 10) {
                 Text(String(localized: "welcome.complete.title",
                             defaultValue: "All set!",
+                            bundle: .l10n,
                             comment: "Heading on the Welcome completion page"))
                     .font(.fusionDisplay(30, weight: .semibold))
                     .foregroundStyle(WelcomeStyle.text)
-                Text(String(localized: "welcome.complete.description",
-                            defaultValue: "FusionMLX is running locally at http://127.0.0.1:\(vm.portText). Open the web dashboard to download your first model, manage settings, and connect your coding tools.",
-                            comment: "Description on the Welcome completion page"))
+                Text(completeDescription)
                     .font(.fusionText(14))
                     .foregroundStyle(WelcomeStyle.muted)
                     .multilineTextAlignment(.center)
                     .lineSpacing(3)
                     .frame(maxWidth: 500)
-                Text(String(localized: "welcome.complete.status",
-                            defaultValue: "Server started. Dashboard is ready.",
-                            comment: "Short success status on the Welcome completion page"))
-                    .font(.fusionText(12, weight: .medium))
-                    .foregroundStyle(WelcomeStyle.faint)
-                    .padding(.top, 4)
             }
             Spacer(minLength: 40)
         }
@@ -968,18 +1122,18 @@ private struct WelcomeFooter: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 18) {
-            if vm.step == .setup || vm.step == .hardwareDetect || vm.step == .modelSource || vm.step == .recommend {
+            if vm.step == .setup || vm.step == .hardwareDetect || vm.step == .recommend {
                 Button {
                     switch vm.step {
                     case .setup: vm.backToIntro()
                     case .hardwareDetect: vm.step = .setup
-                    case .modelSource: vm.step = .hardwareDetect
-                    case .recommend: vm.step = .modelSource
+                    case .recommend: vm.step = .hardwareDetect
                     default: vm.backToIntro()
                     }
                 } label: {
                     Label(String(localized: "common.back",
                                  defaultValue: "Back",
+                                 bundle: .l10n,
                                  comment: "Back button label"),
                           systemImage: "chevron.left")
                 }
@@ -1020,6 +1174,7 @@ private struct WelcomeFooter: View {
             WelcomeCTA(
                 title: String(localized: "welcome.button.get_started",
                               defaultValue: "Get Started",
+                              bundle: .l10n,
                               comment: "Primary footer button that advances from the intro to setup"),
                 systemImage: "arrow.right",
                 width: 142
@@ -1031,6 +1186,7 @@ private struct WelcomeFooter: View {
             WelcomeCTA(
                 title: String(localized: "welcome.button.continue",
                               defaultValue: "Continue",
+                              bundle: .l10n,
                               comment: "Footer button that advances from setup to hardware detection"),
                 systemImage: "arrow.right",
                 width: 142
@@ -1044,32 +1200,33 @@ private struct WelcomeFooter: View {
             WelcomeCTA(
                 title: String(localized: "welcome.button.continue",
                               defaultValue: "Continue",
-                              comment: "Footer button that advances from hardware detect to model source"),
+                              bundle: .l10n,
+                              comment: "Footer button that advances from hardware detect to recommendations"),
                 systemImage: "arrow.right",
                 width: 142
             ) {
-                vm.step = .modelSource
-            }
-
-        case .modelSource:
-            WelcomeCTA(
-                title: String(localized: "welcome.button.continue",
-                              defaultValue: "Continue",
-                              comment: "Footer button that advances from model source to recommendations"),
-                systemImage: "arrow.right",
-                width: 142
-            ) {
-                vm.step = .recommend
+                vm.beginRecommendation()
             }
 
         case .recommend:
             WelcomeCTA(
                 title: vm.isStarting
-                    ? "Starting Server..."
-                    : "Start Server",
+                    ? String(localized: "welcome.button.starting",
+                             defaultValue: "Starting…",
+                             bundle: .l10n,
+                             comment: "Welcome footer button while the server is starting")
+                    : (vm.selectedModels.isEmpty
+                        ? String(localized: "welcome.button.start_server",
+                                 defaultValue: "Start Server",
+                                 bundle: .l10n,
+                                 comment: "Welcome footer button: start the server without downloads")
+                        : String(localized: "welcome.button.start_and_download",
+                                 defaultValue: "Start & Download",
+                                 bundle: .l10n,
+                                 comment: "Welcome footer button: start the server, then download the selected models")),
                 systemImage: vm.isStarting ? nil : "arrow.right",
                 isBusy: vm.isStarting,
-                width: 160
+                width: 190
             ) {
                 Task {
                     guard vm.validateSetup() else { return }
@@ -1079,112 +1236,33 @@ private struct WelcomeFooter: View {
             .disabled(vm.isStarting)
 
         case .complete:
-            WelcomeCTA(
-                title: String(localized: "welcome.button.open_dashboard",
-                              defaultValue: "Open Web Dashboard",
-                              comment: "Footer button that opens the local web dashboard"),
-                systemImage: "arrow.up.right",
-                width: 210
-            ) {
-                _ = vm.openWebDashboard()
-            }
-        }
-    }
-}
-
-// MARK: - Model Source Selection
-
-private struct WelcomeModelSourceBody: View {
-    @ObservedObject var vm: WelcomeViewModel
-
-    var body: some View {
-        VStack(spacing: 22) {
-            WelcomeIcon(size: 70)
-
-            VStack(spacing: 6) {
-                Text("Model Source")
-                    .font(.fusionDisplay(24, weight: .semibold))
-                    .foregroundStyle(WelcomeStyle.text)
-                Text("Choose where to download models from.\nChinese users should select HF Mirror or ModelScope.")
-                    .font(.fusionText(13))
-                    .foregroundStyle(WelcomeStyle.muted)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(2)
-                    .frame(maxWidth: 480)
-            }
-
-            VStack(spacing: 10) {
-                SourceOption(
-                    title: "HuggingFace",
-                    subtitle: "hub.huggingface.co",
-                    icon: "globe",
-                    isSelected: vm.modelSource == "huggingface"
-                ) { vm.modelSource = "huggingface" }
-
-                SourceOption(
-                    title: "HF Mirror",
-                    subtitle: "hf-mirror.com",
-                    icon: "arrow.triangle.branch",
-                    isSelected: vm.modelSource == "hf-mirror"
-                ) { vm.modelSource = "hf-mirror" }
-
-                SourceOption(
-                    title: "ModelScope",
-                    subtitle: "modelscope.cn",
-                    icon: "square.stack.3d.up",
-                    isSelected: vm.modelSource == "modelscope"
-                ) { vm.modelSource = "modelscope" }
-            }
-            .frame(width: 420)
-        }
-        .padding(.horizontal, 48)
-        .padding(.top, 18)
-    }
-}
-
-private struct SourceOption: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(isSelected ? WelcomeStyle.accent : WelcomeStyle.muted)
-                    .frame(width: 28)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.fusionText(14, weight: .semibold))
-                        .foregroundStyle(WelcomeStyle.text)
-                    Text(subtitle)
-                        .font(.fusionText(11))
-                        .foregroundStyle(WelcomeStyle.faint)
+            HStack(spacing: 12) {
+                Button {
+                    _ = vm.openWebDashboard()
+                } label: {
+                    Label(String(localized: "welcome.button.web_dashboard",
+                                 defaultValue: "Web Dashboard",
+                                 bundle: .l10n,
+                                 comment: "Secondary Welcome footer button that opens the browser dashboard"),
+                          systemImage: "arrow.up.right")
                 }
-
-                Spacer()
-
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(WelcomeStyle.accent)
+                .buttonStyle(.fusion(.plain))
+                WelcomeCTA(
+                    title: String(localized: "welcome.button.open_app",
+                                  defaultValue: "Open FusionMLX",
+                                  bundle: .l10n,
+                                  comment: "Primary Welcome footer button that opens the main app window"),
+                    systemImage: "arrow.right",
+                    width: 190
+                ) {
+                    vm.openApp()
                 }
             }
-            .padding(14)
-            .background(isSelected ? WelcomeStyle.accent.opacity(0.08) : WelcomeStyle.fill)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isSelected ? WelcomeStyle.accent.opacity(0.4) : .clear, lineWidth: 1)
-            )
         }
-        .buttonStyle(.plain)
     }
 }
+
+
 
 // MARK: - Hardware Detection Body
 
@@ -1195,10 +1273,16 @@ private struct WelcomeHardwareDetectBody: View {
         VStack(spacing: 22) {
             WelcomeIcon(size: 70)
             VStack(spacing: 6) {
-                Text("Your Mac Hardware")
+                Text(String(localized: "welcome.hw.title",
+                            defaultValue: "Your Mac",
+                            bundle: .l10n,
+                            comment: "Heading on the Welcome hardware step"))
                     .font(.fusionDisplay(24, weight: .semibold))
                     .foregroundStyle(WelcomeStyle.text)
-                Text("Detected hardware configuration. This helps us recommend optimal settings.")
+                Text(String(localized: "welcome.hw.subtitle",
+                            defaultValue: "Memory and bandwidth decide which models run well. Recommendations on the next page are based on this.",
+                            bundle: .l10n,
+                            comment: "Subtitle on the Welcome hardware step"))
                     .font(.fusionText(13))
                     .foregroundStyle(WelcomeStyle.muted)
                     .multilineTextAlignment(.center)
@@ -1206,25 +1290,48 @@ private struct WelcomeHardwareDetectBody: View {
                     .frame(maxWidth: 480)
             }
             VStack(alignment: .leading, spacing: 0) {
-                HwRow(label: "Chip", value: detectChip())
-                WelcomeDivider()
-                HwRow(label: "CPU Cores", value: "\(ProcessInfo.processInfo.processorCount)")
-                WelcomeDivider()
                 let chip = detectChip()
-                let isAppleSilicon = chip.contains("Apple") || chip.contains("M")
-                if isAppleSilicon {
-                    HwRow(label: "GPU", value: chip)  // Apple Silicon = unified GPU
-                    WelcomeDivider()
-                    HwRow(label: "GPU Memory", value: String(format: "%.0f GB (unified)", Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824))
+                let memory = String(format: "%.0f GB", Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824)
+                HwRow(label: String(localized: "welcome.hw.chip",
+                                    defaultValue: "Chip",
+                                    bundle: .l10n,
+                                    comment: "Welcome hardware row: chip name"),
+                      value: chip)
+                WelcomeDivider()
+                HwRow(label: String(localized: "welcome.hw.cpu_cores",
+                                    defaultValue: "CPU Cores",
+                                    bundle: .l10n,
+                                    comment: "Welcome hardware row: CPU core count"),
+                      value: "\(ProcessInfo.processInfo.processorCount)")
+                WelcomeDivider()
+                if chip.hasPrefix("Apple") {
+                    HwRow(label: String(localized: "welcome.hw.unified_memory",
+                                        defaultValue: "Unified Memory",
+                                        bundle: .l10n,
+                                        comment: "Welcome hardware row: unified memory shared by CPU and GPU"),
+                          value: memory)
                     WelcomeDivider()
                     if let bw = gpuBandwidth(chip: chip) {
-                        HwRow(label: "Memory BW", value: "\(bw) GB/s")
+                        HwRow(label: String(localized: "welcome.hw.bandwidth",
+                                            defaultValue: "Memory Bandwidth",
+                                            bundle: .l10n,
+                                            comment: "Welcome hardware row: memory bandwidth"),
+                              value: "\(bw) GB/s")
                         WelcomeDivider()
                     }
+                } else {
+                    HwRow(label: String(localized: "welcome.hw.system_ram",
+                                        defaultValue: "System RAM",
+                                        bundle: .l10n,
+                                        comment: "Welcome hardware row: system RAM"),
+                          value: memory)
+                    WelcomeDivider()
                 }
-                HwRow(label: "System RAM", value: String(format: "%.1f GB", Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824))
-                WelcomeDivider()
-                HwRow(label: "Disk Free", value: diskFree())
+                HwRow(label: String(localized: "welcome.hw.disk_free",
+                                    defaultValue: "Disk Free",
+                                    bundle: .l10n,
+                                    comment: "Welcome hardware row: free disk space"),
+                      value: diskFree())
             }
             .background(WelcomeStyle.panel)
             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -1291,187 +1398,167 @@ private struct WelcomeRecommendBody: View {
     @ObservedObject var vm: WelcomeViewModel
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                WelcomeIcon(size: 45)
-                VStack(spacing: 3) {
-                    Text("Recommended Configuration").font(.fusionDisplay(22, weight: .semibold)).foregroundStyle(WelcomeStyle.text)
-                    Text("Select your use case — recommendations adjust automatically.").font(.fusionText(12)).foregroundStyle(WelcomeStyle.muted).multilineTextAlignment(.center).frame(maxWidth: 520)
-                }
+        VStack(spacing: 18) {
+            WelcomeIcon(size: 56)
+            VStack(spacing: 6) {
+                Text(String(localized: "welcome.recommend.title",
+                            defaultValue: "Pick a starter model",
+                            bundle: .l10n,
+                            comment: "Heading on the Welcome recommendation step"))
+                    .font(.fusionDisplay(24, weight: .semibold))
+                    .foregroundStyle(WelcomeStyle.text)
+                Text(String(localized: "welcome.recommend.subtitle",
+                            defaultValue: "Chosen for this Mac. Selected models download as soon as the server starts.",
+                            bundle: .l10n,
+                            comment: "Subtitle on the Welcome recommendation step"))
+                    .font(.fusionText(13))
+                    .foregroundStyle(WelcomeStyle.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 480)
+            }
 
-                // Use case picker
-                HStack(spacing: 8) {
-                    UseCaseButton(title: "Agent", icon: "robot", desc: "OpenClaw agents", isSelected: vm.useCase == "agent") { vm.useCase = "agent"; vm.loadRecommendedEdits() }
-                    UseCaseButton(title: "Coding", icon: "chevron.left.forwardslash.chevron.right", desc: "Code completion", isSelected: vm.useCase == "coding") { vm.useCase = "coding"; vm.loadRecommendedEdits() }
-                    UseCaseButton(title: "Chat", icon: "message", desc: "General chat", isSelected: vm.useCase == "chat") { vm.useCase = "chat"; vm.loadRecommendedEdits() }
-                }.padding(.horizontal, 8)
+            HStack(spacing: 8) {
+                UseCaseButton(
+                    title: String(localized: "welcome.usecase.agent",
+                                  defaultValue: "Agent",
+                                  bundle: .l10n,
+                                  comment: "Welcome use-case card: agent workloads"),
+                    icon: "wand.and.stars",
+                    desc: String(localized: "welcome.usecase.agent.desc",
+                                 defaultValue: "Tools and long tasks",
+                                 bundle: .l10n,
+                                 comment: "Welcome use-case card description: agent workloads"),
+                    isSelected: vm.useCase == "agent"
+                ) { vm.selectUseCase("agent") }
+                UseCaseButton(
+                    title: String(localized: "welcome.usecase.coding",
+                                  defaultValue: "Coding",
+                                  bundle: .l10n,
+                                  comment: "Welcome use-case card: coding"),
+                    icon: "chevron.left.forwardslash.chevron.right",
+                    desc: String(localized: "welcome.usecase.coding.desc",
+                                 defaultValue: "Claude Code, Cursor",
+                                 bundle: .l10n,
+                                 comment: "Welcome use-case card description: coding tools"),
+                    isSelected: vm.useCase == "coding"
+                ) { vm.selectUseCase("coding") }
+                UseCaseButton(
+                    title: String(localized: "welcome.usecase.chat",
+                                  defaultValue: "Chat",
+                                  bundle: .l10n,
+                                  comment: "Welcome use-case card: chat"),
+                    icon: "message",
+                    desc: String(localized: "welcome.usecase.chat.desc",
+                                 defaultValue: "Everyday questions",
+                                 bundle: .l10n,
+                                 comment: "Welcome use-case card description: general chat"),
+                    isSelected: vm.useCase == "chat"
+                ) { vm.selectUseCase("chat") }
+            }
 
-                // Recommended models list with checkboxes & download
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Recommended Models").font(.fusionText(11, weight: .semibold)).foregroundStyle(WelcomeStyle.faint)
-                        .padding(.horizontal, 16).padding(.top, 10)
-                    ForEach(vm.recommendedModels) { opt in
-                        HStack(spacing: 10) {
-                            let state = vm.modelDownloads[opt.id] ?? "idle"
-                            let isSelected = vm.selectedModels.contains(opt.id)
-                            Button {
-                                vm.toggleModelSelection(opt.id)
-                            } label: {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(isSelected ? WelcomeStyle.accent : WelcomeStyle.faint)
-                            }.buttonStyle(.plain)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(opt.displayName).font(.fusionText(12, weight: .semibold)).foregroundStyle(WelcomeStyle.text)
-                                Text(opt.reason).font(.fusionText(10)).foregroundStyle(WelcomeStyle.faint)
-                            }
-
-                            Spacer()
-
-                            if state == "idle" {
-                                Button("Download") {
-                                    vm.selectedModels.insert(opt.id)
-                                    vm.downloadSelectedModels()
-                                }.buttonStyle(.fusion(.normal, size: .small)).font(.fusionText(10))
-                            } else if state == "downloading" {
-                                ProgressView().controlSize(.small).scaleEffect(0.7)
-                            } else if state == "done" {
-                                Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundStyle(.green)
-                            } else if state == "error" {
-                                Button("Retry") {
-                                    vm.modelDownloads[opt.id] = "idle"
-                                    vm.selectedModels.insert(opt.id)
-                                    vm.downloadSelectedModels()
-                                }.buttonStyle(.fusion(.normal, size: .small)).foregroundStyle(.red)
-                            }
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 6)
-                        .background(vm.selectedModels.contains(opt.id) ? WelcomeStyle.accent.opacity(0.04) : .clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                        if opt.id != vm.recommendedModels.last?.id {
-                            WelcomeDivider().padding(.leading, 52)
-                        }
+            VStack(spacing: 0) {
+                ForEach(vm.recommendedModels) { opt in
+                    ModelPickRow(option: opt, isSelected: vm.selectedModels.contains(opt.id)) {
+                        vm.toggleModelSelection(opt.id)
                     }
-
-                    // Bulk download button
-                    if !vm.recommendedModels.isEmpty {
-                        HStack(spacing: 12) {
-                            Button("Select All") { vm.selectAllModels() }
-                                .buttonStyle(.fusion(.plain, size: .small)).font(.fusionText(10))
-
-                            Button {
-                                vm.downloadSelectedModels()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "arrow.down.circle").font(.system(size: 11))
-                                    Text("Download (\(vm.selectedModels.count))")
-                                }
-                                .font(.fusionText(11, weight: .medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12).padding(.vertical, 5)
-                                .background(vm.selectedModels.isEmpty ? WelcomeStyle.faint : WelcomeStyle.accent)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                            }
-                            .buttonStyle(.plain).disabled(vm.selectedModels.isEmpty)
-
-                            Spacer()
-
-                            Text("Start Server below after downloading")
-                                .font(.fusionText(9)).foregroundStyle(WelcomeStyle.faint)
-                        }
-                        .padding(.horizontal, 16).padding(.bottom, 10)
+                    if opt.id != vm.recommendedModels.last?.id {
+                        WelcomeDivider().padding(.leading, 48)
                     }
-                }
-                .background(WelcomeStyle.panel).clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WelcomeStyle.accent.opacity(0.3), lineWidth: 1))
-                .frame(width: 560)
-
-                // Editable parameters
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Server & Performance").font(.fusionText(11, weight: .semibold)).foregroundStyle(WelcomeStyle.faint)
-                        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
-                    EditRow(label: "Port", value: Binding(get: { vm.portText }, set: { vm.portText = $0 }), mono: true)
-                    WelcomeDivider()
-                    EditRow(label: "Max Context", value: Binding(get: { String(vm.editMaxContext) }, set: { if let v = Int($0) { vm.editMaxContext = v; vm.validateRecommendedSettings() } }), mono: true)
-                    WelcomeDivider()
-                    EditRow(label: "Max Tokens", value: Binding(get: { String(vm.editMaxTokens) }, set: { if let v = Int($0) { vm.editMaxTokens = v; vm.validateRecommendedSettings() } }), mono: true)
-                    WelcomeDivider()
-                    EditRow(label: "Idle Timeout", value: Binding(get: { "\(vm.editIdleTimeout)s" }, set: { vm.editIdleTimeout = Int($0.dropLast()) ?? Int($0) ?? 300; vm.validateRecommendedSettings() }), mono: true)
-                    WelcomeDivider()
-                    ToggleRow(label: "SSD Cache", isOn: Binding(get: { vm.editCacheEnabled }, set: { vm.editCacheEnabled = $0 }))
-                }
-                .background(WelcomeStyle.panel).clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WelcomeStyle.panelBorder.opacity(0.45), lineWidth: 0.5))
-                .frame(width: 560)
-
-                // Advanced features
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Advanced Features").font(.fusionText(11, weight: .semibold)).foregroundStyle(WelcomeStyle.faint)
-                        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
-                    ToggleRow(label: "DFlash (speculative decoding)", isOn: Binding(get: { vm.editDflash }, set: { vm.editDflash = $0 }), hint: "Faster generation via draft model")
-                    WelcomeDivider()
-                    ToggleRow(label: "DSpark (distributed推理)", isOn: Binding(get: { vm.editDspark }, set: { vm.editDspark = $0 }), hint: "Multi-node inference")
-                    WelcomeDivider()
-                    ToggleRow(label: "TurboQuant (fast quantization)", isOn: Binding(get: { vm.editTurboquant }, set: { vm.editTurboquant = $0 }), hint: "On-the-fly quantization for speed")
-                }
-                .background(WelcomeStyle.panel).clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WelcomeStyle.panelBorder.opacity(0.45), lineWidth: 0.5))
-                .frame(width: 560)
-
-                // Validation warning
-                if let warn = vm.validationWarning {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(.orange)
-                        Text(warn).font(.fusionText(11)).foregroundStyle(.orange)
-                    }.padding(10).frame(width: 560)
-                        .background(.orange.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
-            .padding(.horizontal, 30).padding(.top, 10).padding(.bottom, 4)
+            .background(WelcomeStyle.panel)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(WelcomeStyle.panelBorder.opacity(0.45), lineWidth: 0.5)
+            )
+
+            Text(String(localized: "welcome.recommend.later",
+                        defaultValue: "You can add or remove models anytime in Downloads.",
+                        bundle: .l10n,
+                        comment: "Hint under the Welcome recommended model list"))
+                .font(.fusionText(11))
+                .foregroundStyle(WelcomeStyle.faint)
+        }
+        .frame(width: 560)
+        .padding(.horizontal, 48)
+        .padding(.top, 18)
+        .onAppear {
+            if vm.selectedModels.isEmpty { vm.selectUseCase(vm.useCase) }
         }
     }
 }
 
-private struct UseCaseButton: View {
-    let title: String; let icon: String; let desc: String
-    let isSelected: Bool; let action: () -> Void
+private struct ModelPickRow: View {
+    let option: WelcomeViewModel.ModelOption
+    let isSelected: Bool
+    let action: () -> Void
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 16))
-                Text(title).font(.fusionText(12, weight: .semibold))
-                Text(desc).font(.fusionText(9)).foregroundStyle(WelcomeStyle.faint)
-            }.frame(maxWidth: .infinity).padding(.vertical, 10)
-                .background(isSelected ? WelcomeStyle.accent.opacity(0.12) : WelcomeStyle.fill)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? WelcomeStyle.accent.opacity(0.4) : .clear, lineWidth: 1))
-        }.buttonStyle(.plain).frame(width: 170)
+            HStack(spacing: 12) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(isSelected ? WelcomeStyle.accent : WelcomeStyle.faint)
+                    .contentTransition(.symbolEffect(.replace))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.displayName)
+                        .font(.fusionText(13, weight: .semibold))
+                        .foregroundStyle(WelcomeStyle.text)
+                    Text(option.reason)
+                        .font(.fusionText(11.5))
+                        .foregroundStyle(WelcomeStyle.muted)
+                }
+                Spacer(minLength: 12)
+                Text(String(format: "≈ %.0f GB", option.sizeGB.rounded(.up)))
+                    .font(.fusionMono(11.5))
+                    .foregroundStyle(WelcomeStyle.muted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(option.id)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-private struct EditRow: View {
-    let label: String; let value: Binding<String>; var mono: Bool = false
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(label).font(.fusionText(12, weight: .medium)).foregroundStyle(WelcomeStyle.text).frame(width: 100, alignment: .leading)
-            Spacer()
-            TextField("", text: value).textFieldStyle(.plain).font(mono ? .fusionMono(11) : .fusionText(12)).foregroundStyle(WelcomeStyle.muted)
-                .frame(width: 160).padding(.horizontal, 8).padding(.vertical, 4).background(WelcomeStyle.fill).clipShape(RoundedRectangle(cornerRadius: 6))
-        }.padding(.horizontal, 16).padding(.vertical, 8)
-    }
-}
+private struct UseCaseButton: View {
+    let title: String
+    let icon: String
+    let desc: String
+    let isSelected: Bool
+    let action: () -> Void
 
-private struct ToggleRow: View {
-    let label: String; let isOn: Binding<Bool>; var hint: String? = nil
     var body: some View {
-        HStack(spacing: 12) {
-            Text(label).font(.fusionText(12, weight: .medium)).foregroundStyle(WelcomeStyle.text).frame(width: 200, alignment: .leading)
-            if let hint { Text(hint).font(.fusionText(9)).foregroundStyle(WelcomeStyle.faint) }
-            Spacer()
-            Toggle("", isOn: isOn).labelsHidden().controlSize(.small)
-        }.padding(.horizontal, 16).padding(.vertical, 8)
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(isSelected ? WelcomeStyle.accent : WelcomeStyle.muted)
+                    .frame(height: 20)
+                Text(title)
+                    .font(.fusionText(13, weight: .semibold))
+                    .foregroundStyle(WelcomeStyle.text)
+                Text(desc)
+                    .font(.fusionText(11))
+                    .foregroundStyle(WelcomeStyle.muted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(isSelected ? WelcomeStyle.accent.opacity(0.10) : WelcomeStyle.fill)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(isSelected ? WelcomeStyle.accent.opacity(0.55) : .clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.15), value: isSelected)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -1543,33 +1630,6 @@ private struct FeaturePill: View {
     }
 }
 
-private struct WelcomeNotice: View {
-    let icon: String
-    let title: String
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(WelcomeStyle.accent)
-                .frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.fusionText(13, weight: .semibold))
-                    .foregroundStyle(WelcomeStyle.text)
-                Text(text)
-                    .font(.fusionText(12))
-                    .foregroundStyle(WelcomeStyle.muted)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-        .background(WelcomeStyle.fill)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
 
 private struct SettingRow<Content: View>: View {
     let icon: String

@@ -116,12 +116,14 @@ final class PerformanceScreenVM {
         guard let mc = parsedMaxConcurrent, mc > 0 else {
             self.lastError = String(localized: "performance.error.max_concurrent_invalid",
                                     defaultValue: "Max Concurrent Requests must be a positive integer.",
+                                    bundle: .l10n,
                                     comment: "Performance screen error when max concurrent input is invalid")
             return
         }
         guard let embeddingBatchSize = parsedEmbeddingBatchSize, embeddingBatchSize > 0 else {
             self.lastError = String(localized: "performance.error.embedding_batch_size_invalid",
                                     defaultValue: "Embedding Batch Size must be a positive integer.",
+                                    bundle: .l10n,
                                     comment: "Performance screen error when embedding batch size input is invalid")
             return
         }
@@ -133,6 +135,7 @@ final class PerformanceScreenVM {
             guard let n = Int(idleTrimmed), n >= 60 else {
                 self.lastError = String(localized: "performance.error.idle_timeout_invalid",
                                         defaultValue: "Idle Timeout must be ≥ 60 seconds (or empty to leave unchanged).",
+                                        bundle: .l10n,
                                         comment: "Performance screen error when idle timeout input is below 60 seconds")
                 return
             }
@@ -145,6 +148,7 @@ final class PerformanceScreenVM {
             guard let n = Int(initTrimmed), n > 0 else {
                 self.lastError = String(localized: "performance.error.initial_blocks_invalid",
                                         defaultValue: "Initial Cache Blocks must be a positive integer (or empty).",
+                                        bundle: .l10n,
                                         comment: "Performance screen error when initial cache blocks input is invalid")
                 return
             }
@@ -155,6 +159,7 @@ final class PerformanceScreenVM {
         if prefillMemoryGuard && tier == "custom" && customCeiling <= 0 {
             self.lastError = String(localized: "performance.error.custom_ceiling_invalid",
                                     defaultValue: "Custom Ceiling must be greater than 0 GB.",
+                                    bundle: .l10n,
                                     comment: "Performance screen error when custom memory guard ceiling is invalid")
             return
         }
@@ -276,18 +281,22 @@ final class PerformanceScreenVM {
         case "safe":
             return String(localized: "performance.memory.guard_tier.safe.sub",
                           defaultValue: "Most conservative. Leaves more headroom before scheduling memory-heavy prefill.",
+                          bundle: .l10n,
                           comment: "Description for safe memory guard tier")
         case "aggressive":
             return String(localized: "performance.memory.guard_tier.aggressive.sub",
                           defaultValue: "Uses more memory before throttling. Best when the Mac has ample headroom.",
+                          bundle: .l10n,
                           comment: "Description for aggressive memory guard tier")
         case "custom":
             return String(localized: "performance.memory.guard_tier.custom.sub",
                           defaultValue: "Use a fixed GB ceiling instead of the adaptive tier calculation.",
+                          bundle: .l10n,
                           comment: "Description for custom memory guard tier")
         default:
             return String(localized: "performance.memory.guard_tier.balanced.sub",
                           defaultValue: "Default tier. Balances throughput with process memory safety.",
+                          bundle: .l10n,
                           comment: "Description for balanced memory guard tier")
         }
     }

@@ -52,6 +52,7 @@ final class AccuracyBenchScreenVM {
         } catch {
             self.lastError = String(localized: "bench.accuracy.error.load_models",
                                     defaultValue: "Failed to load models: \(error.fusionDescription)",
+                                    bundle: .l10n,
                                     comment: "Accuracy Bench error when listing models fails; placeholder is the underlying error description")
         }
     }
@@ -133,6 +134,7 @@ final class AccuracyBenchScreenVM {
                 await MainActor.run {
                     self?.lastError = String(localized: "bench.accuracy.error.add_queue",
                                              defaultValue: "Failed to add to queue: \(error.fusionDescription)",
+                                             bundle: .l10n,
                                              comment: "Accuracy Bench error when adding to queue fails; placeholder is the underlying error")
                 }
             }
@@ -148,6 +150,7 @@ final class AccuracyBenchScreenVM {
                 await MainActor.run {
                     self?.lastError = String(localized: "bench.accuracy.error.remove",
                                              defaultValue: "Failed to remove: \(error.fusionDescription)",
+                                             bundle: .l10n,
                                              comment: "Accuracy Bench error when removing a queue entry fails; placeholder is the underlying error")
                 }
             }
@@ -163,6 +166,7 @@ final class AccuracyBenchScreenVM {
                 await MainActor.run {
                     self?.lastError = String(localized: "bench.accuracy.error.cancel",
                                              defaultValue: "Failed to cancel: \(error.fusionDescription)",
+                                             bundle: .l10n,
                                              comment: "Accuracy Bench error when cancelling the running bench fails; placeholder is the underlying error")
                 }
             }
@@ -179,6 +183,7 @@ final class AccuracyBenchScreenVM {
                 await MainActor.run {
                     self?.lastError = String(localized: "bench.accuracy.error.clear_results",
                                              defaultValue: "Failed to clear results: \(error.fusionDescription)",
+                                             bundle: .l10n,
                                              comment: "Accuracy Bench error when clearing accumulated results fails; placeholder is the underlying error")
                 }
             }

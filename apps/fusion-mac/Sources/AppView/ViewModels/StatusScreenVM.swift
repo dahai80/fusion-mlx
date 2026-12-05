@@ -20,15 +20,18 @@ final class StatusScreenVM {
     var systemSubtitle: String {
         var arch = String(localized: "status.arch.apple_silicon",
                           defaultValue: "Apple Silicon",
+                          bundle: .l10n,
                           comment: "Architecture label shown in the System section subtitle for Apple Silicon Macs")
         #if arch(x86_64)
         arch = String(localized: "status.arch.intel",
                       defaultValue: "Intel",
+                      bundle: .l10n,
                       comment: "Architecture label shown in the System section subtitle for Intel Macs")
         #endif
         let os = ProcessInfo.processInfo.operatingSystemVersion
         return String(localized: "status.system.subtitle",
                       defaultValue: "\(arch) · macOS \(os.majorVersion).\(os.minorVersion)",
+                      bundle: .l10n,
                       comment: "Subtitle of the System section showing CPU architecture and macOS version; placeholders are the architecture string and macOS major.minor numbers")
     }
 
@@ -37,6 +40,7 @@ final class StatusScreenVM {
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
         return String(localized: "status.version.text",
                       defaultValue: "\(v) · build \(b)",
+                      bundle: .l10n,
                       comment: "Version row value combining marketing version and build number; placeholders are the version string and build string")
     }
 

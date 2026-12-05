@@ -20,10 +20,12 @@ struct ServerScreen: View {
 
             SectionHeader(String(localized: "server.section.network",
                                   defaultValue: "Network",
+                                  bundle: .l10n,
                                   comment: "Section heading for the Network rows in Server screen"))
             ListGroup {
                 Row(label: String(localized: "server.row.listen_address",
                                   defaultValue: "Listen Address",
+                                  bundle: .l10n,
                                   comment: "Row label for the listen-address picker in Server screen")) {
                     Popup(
                         selection: vm.bind($vm.host, save: { vm.saveHost(services: services) }),
@@ -31,12 +33,15 @@ struct ServerScreen: View {
                         options: [
                             ("127.0.0.1", String(localized: "server.host.local_only",
                                                   defaultValue: "127.0.0.1 (Local only)",
+                                                  bundle: .l10n,
                                                   comment: "Listen-address popup option for loopback only")),
                             ("0.0.0.0", String(localized: "server.host.all_networks",
                                                 defaultValue: "0.0.0.0 (All networks)",
+                                                bundle: .l10n,
                                                 comment: "Listen-address popup option for binding to all interfaces")),
                             ("localhost", String(localized: "server.host.localhost",
                                                   defaultValue: "localhost",
+                                                  bundle: .l10n,
                                                   comment: "Listen-address popup option for localhost")),
                         ]
                     )
@@ -44,9 +49,11 @@ struct ServerScreen: View {
                 Row(
                     label: String(localized: "server.row.port",
                                   defaultValue: "Port",
+                                  bundle: .l10n,
                                   comment: "Row label for the server port field"),
                     sublabel: String(localized: "server.row.port.sub",
                                      defaultValue: "Default 11435. Server restarts on save.",
+                                     bundle: .l10n,
                                      comment: "Sublabel under the Port field"),
                     isLast: true
                 ) {
@@ -56,15 +63,18 @@ struct ServerScreen: View {
 
             SectionHeader(String(localized: "server.section.endpoints",
                                   defaultValue: "API Endpoints",
+                                  bundle: .l10n,
                                   comment: "Section heading for the API endpoints list"))
             APIEndpointsList(host: vm.effectiveHost, port: vm.effectivePort)
 
             SectionHeader(
                 String(localized: "server.section.default_profile",
                        defaultValue: "Default Profile",
+                       bundle: .l10n,
                        comment: "Section heading for the default sampling profile editor"),
                 subtitle: String(localized: "server.section.default_profile.sub",
                                  defaultValue: "Fallback values used when a model has no profile, or when a profile leaves a field empty",
+                                 bundle: .l10n,
                                  comment: "Subtitle for the Default Profile section")
             )
             // Deep-link target for the per-model Profiles tab's "Edit on
@@ -74,14 +84,17 @@ struct ServerScreen: View {
 
             SectionHeader(String(localized: "server.section.startup",
                                   defaultValue: "Server Startup",
+                                  bundle: .l10n,
                                   comment: "Section heading for server startup behavior settings"))
             ListGroup {
                 Row(
                     label: String(localized: "server.row.auto_start_on_launch",
                                   defaultValue: "Automatically start server on launch",
+                                  bundle: .l10n,
                                   comment: "Row label for automatically starting the managed server when the macOS app launches"),
                     sublabel: String(localized: "server.row.auto_start_on_launch.sub",
                                      defaultValue: "When disabled, the menu bar app opens without starting the server.",
+                                     bundle: .l10n,
                                      comment: "Sublabel explaining the auto-start on launch setting"),
                     isLast: true
                 ) {
@@ -95,10 +108,12 @@ struct ServerScreen: View {
 
             SectionHeader(String(localized: "server.section.logging",
                                   defaultValue: "Logging",
+                                  bundle: .l10n,
                                   comment: "Section heading for the Logging rows"))
             ListGroup {
                 Row(label: String(localized: "server.row.log_level",
                                   defaultValue: "Log Level",
+                                  bundle: .l10n,
                                   comment: "Row label for the log level picker"),
                     isLast: true) {
                     Popup(
@@ -107,18 +122,23 @@ struct ServerScreen: View {
                         options: [
                             ("error",   String(localized: "server.log_level.error",
                                                 defaultValue: "Error",
+                                                bundle: .l10n,
                                                 comment: "Log level popup option")),
                             ("warning", String(localized: "server.log_level.warning",
                                                 defaultValue: "Warning",
+                                                bundle: .l10n,
                                                 comment: "Log level popup option")),
                             ("info",    String(localized: "server.log_level.info",
                                                 defaultValue: "Info",
+                                                bundle: .l10n,
                                                 comment: "Log level popup option")),
                             ("debug",   String(localized: "server.log_level.debug",
                                                 defaultValue: "Debug",
+                                                bundle: .l10n,
                                                 comment: "Log level popup option")),
                             ("trace",   String(localized: "server.log_level.trace",
                                                 defaultValue: "Trace",
+                                                bundle: .l10n,
                                                 comment: "Log level popup option")),
                         ]
                     )
@@ -127,13 +147,16 @@ struct ServerScreen: View {
 
             SectionHeader(String(localized: "server.section.appearance",
                                   defaultValue: "Appearance",
+                                  bundle: .l10n,
                                   comment: "Section heading for UI appearance settings"))
             ListGroup {
                 Row(label: String(localized: "server.row.ui_language",
-                                  defaultValue: "Language",
+                                  defaultValue: "Web Dashboard Language",
+                                  bundle: .l10n,
                                   comment: "Row label for the UI language picker"),
                     sublabel: String(localized: "server.row.ui_language.sub",
                                      defaultValue: "Display language for the admin panel and server responses.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the UI language picker"),
                     isLast: true) {
                     Popup(
@@ -142,6 +165,7 @@ struct ServerScreen: View {
                         options: [
                             ("",    String(localized: "server.ui_language.system",
                                            defaultValue: "System",
+                                           bundle: .l10n,
                                            comment: "UI language option: follow system locale")),
                             ("en",  "English"),
                             ("zh",  "中文"),
@@ -160,18 +184,22 @@ struct ServerScreen: View {
             SectionHeader(
                 String(localized: "server.section.storage",
                        defaultValue: "Storage",
+                       bundle: .l10n,
                        comment: "Section heading for storage rows in Server screen"),
                 subtitle: String(localized: "server.section.storage.sub",
                                  defaultValue: "Where models, settings, logs, and the SSD cache live.",
+                                 bundle: .l10n,
                                  comment: "Subtitle for the Storage section in Server screen")
             )
             ListGroup {
                 Row(
                     label: String(localized: "server.row.base_path",
                                   defaultValue: "Base Path",
+                                  bundle: .l10n,
                                   comment: "Row label for the Base Path text input"),
                     sublabel: String(localized: "server.row.base_path.sub",
                                      defaultValue: "Fusion_BASE_PATH. Files move and the server restarts when this changes.",
+                                     bundle: .l10n,
                                      comment: "Sublabel under the Base Path field")
                 ) {
                     TextInput(text: $vm.basePathText, mono: true, width: 280)
@@ -182,9 +210,11 @@ struct ServerScreen: View {
                 Row(
                     label: String(localized: "server.row.hf_cache",
                                   defaultValue: "Use Hugging Face local cache",
+                                  bundle: .l10n,
                                   comment: "Row label for enabling standard Hugging Face Hub cache model discovery"),
                     sublabel: String(localized: "server.row.hf_cache.sub",
                                      defaultValue: "Discover MLX-compatible models from the standard Hugging Face Hub cache.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for enabling Hugging Face local cache discovery"),
                     isLast: true
                 ) {
@@ -199,6 +229,7 @@ struct ServerScreen: View {
                 Spacer()
                 Button(String(localized: "server.button.apply",
                               defaultValue: "Apply",
+                              bundle: .l10n,
                               comment: "Button to apply pending server settings: port, default profile, storage, and aliases")) {
                     vm.applyServerSettings(services: services)
                 }
@@ -239,11 +270,13 @@ private struct ModelDirectoriesEditor: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(localized: "server.row.models_directories",
                                 defaultValue: "Model Directories",
+                                bundle: .l10n,
                                 comment: "Row label for the model directories editor"))
                         .font(.fusionText(13, weight: .medium))
                         .foregroundStyle(theme.text)
                     Text(String(localized: "server.row.models_directories.sub",
                                 defaultValue: "The first path is the download target. All paths are scanned for local models.",
+                                bundle: .l10n,
                                 comment: "Sublabel under the model directories editor"))
                         .font(.fusionText(11.5))
                         .foregroundStyle(theme.textSecondary)
@@ -257,6 +290,7 @@ private struct ModelDirectoriesEditor: View {
                 .buttonStyle(.fusion(.normal, size: .small))
                 .help(String(localized: "server.model_dirs.add.help",
                              defaultValue: "Add model directory",
+                             bundle: .l10n,
                              comment: "Tooltip for the add model directory button"))
             }
 
@@ -273,6 +307,7 @@ private struct ModelDirectoriesEditor: View {
             Text(index == 0
                  ? String(localized: "server.model_dirs.primary",
                           defaultValue: "Primary",
+                          bundle: .l10n,
                           comment: "Badge for the first model directory")
                  : String(format: "#%d", index + 1))
                 .font(.fusionMono(10, weight: .semibold))
@@ -292,6 +327,7 @@ private struct ModelDirectoriesEditor: View {
             .buttonStyle(.fusion(.plain, size: .small))
             .help(String(localized: "server.model_dirs.browse.help",
                          defaultValue: "Choose folder",
+                         bundle: .l10n,
                          comment: "Tooltip for choosing a model directory"))
 
             Button {
@@ -302,6 +338,7 @@ private struct ModelDirectoriesEditor: View {
             .buttonStyle(.fusion(.plain, size: .small))
             .help(String(localized: "server.model_dirs.remove.help",
                          defaultValue: "Remove model directory",
+                         bundle: .l10n,
                          comment: "Tooltip for removing a model directory"))
         }
     }
@@ -319,6 +356,7 @@ struct ServerHeroCard: View {
 
     @Environment(AppServices.self) private var services
     @Environment(\.fusionTheme) private var theme
+    @State private var actionError: String?
 
     var body: some View {
         HStack(spacing: 16) {
@@ -341,6 +379,13 @@ struct ServerHeroCard: View {
                 Text(subtitle)
                     .font(.fusionText(11.5))
                     .foregroundStyle(theme.textSecondary)
+                if let actionError {
+                    Text(actionError)
+                        .font(.fusionText(11.5))
+                        .foregroundStyle(theme.redDot)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                }
             }
             Spacer(minLength: 12)
             buttons
@@ -368,11 +413,19 @@ struct ServerHeroCard: View {
                     if let vm {
                         vm.restart(services: services)
                     } else {
-                        Task { try? await services.restartServer() }
+                        Task {
+                            actionError = nil
+                            do {
+                                try await services.restartServer()
+                            } catch {
+                                actionError = Self.failureText(error)
+                            }
+                        }
                     }
                 } label: {
                     Label(String(localized: "server.hero.restart",
                                  defaultValue: "Restart",
+                                 bundle: .l10n,
                                  comment: "Hero card button to restart the server"),
                           systemImage: "arrow.clockwise")
                         .labelStyle(.titleAndIcon)
@@ -384,6 +437,7 @@ struct ServerHeroCard: View {
                 } label: {
                     Label(String(localized: "server.hero.stop",
                                  defaultValue: "Stop",
+                                 bundle: .l10n,
                                  comment: "Hero card button to stop the server"),
                           systemImage: "stop.fill")
                         .labelStyle(.titleAndIcon)
@@ -394,16 +448,23 @@ struct ServerHeroCard: View {
         case .starting, .stopping:
             Button(String(localized: "server.hero.working",
                           defaultValue: "Working…",
+                          bundle: .l10n,
                           comment: "Hero card button label shown while the server is transitioning between states")) { }
                 .buttonStyle(.fusion(.normal))
                 .disabled(true)
 
         case .stopped, .failed:
             Button {
-                _ = try? services.startServer()
+                actionError = nil
+                do {
+                    _ = try services.startServer()
+                } catch {
+                    actionError = Self.failureText(error)
+                }
             } label: {
                 Label(String(localized: "server.hero.start",
                              defaultValue: "Start Server",
+                             bundle: .l10n,
                              comment: "Hero card button to start the server"),
                       systemImage: "play.fill")
                     .labelStyle(.titleAndIcon)
@@ -422,6 +483,7 @@ struct ServerHeroCard: View {
         case .unresponsive: return .custom(color: theme.amberDot,
                                             label: String(localized: "server.hero.pill.unresponsive",
                                                           defaultValue: "Unresponsive",
+                                                          bundle: .l10n,
                                                           comment: "Status pill label when the server process is alive but not answering health checks"),
                                             fillBg: true)
         case .failed:       return .error
@@ -435,22 +497,33 @@ struct ServerHeroCard: View {
         case .running, .unresponsive:
             return String(localized: "server.hero.subtitle.listening",
                           defaultValue: "Listening on \(host):\(String(port))",
+                          bundle: .l10n,
                           comment: "Hero subtitle while server is running; placeholders are host and port (port is plain integer, no grouping)")
         case .starting:
             return String(localized: "server.hero.subtitle.starting",
                           defaultValue: "Starting on \(host):\(String(port))…",
+                          bundle: .l10n,
                           comment: "Hero subtitle while server is starting up; placeholders are host and port (port is plain integer, no grouping)")
         case .stopping:
             return String(localized: "server.hero.subtitle.stopping",
                           defaultValue: "Stopping…",
+                          bundle: .l10n,
                           comment: "Hero subtitle while server is shutting down")
         case .stopped:
             return String(localized: "server.hero.subtitle.not_running",
                           defaultValue: "Not running",
+                          bundle: .l10n,
                           comment: "Hero subtitle when server is stopped")
         case .failed(let m):
             return m
         }
+    }
+
+    private static func failureText(_ error: Error) -> String {
+        String(localized: "server.hero.action_failed",
+               defaultValue: "Couldn't start the server: \(error.localizedDescription)",
+               bundle: .l10n,
+               comment: "Shown under the hero subtitle when Start/Restart throws; placeholder is the system error")
     }
 
     @ViewBuilder
@@ -486,49 +559,61 @@ private struct ServerDefaultProfileEditor: View {
             ListGroup {
                 Row(label: String(localized: "server.profile.context_window",
                                   defaultValue: "Context Window",
+                                  bundle: .l10n,
                                   comment: "Row label for the context window field in Default Profile"),
                     sublabel: String(localized: "server.profile.context_window.sub",
                                      defaultValue: "Maximum prompt + completion tokens.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the context window field")) {
                     TextInput(text: $vm.samplingContextText, mono: true, suffix: "tk", width: 110)
                 }
                 Row(label: String(localized: "server.profile.max_tokens",
                                   defaultValue: "Max Tokens",
+                                  bundle: .l10n,
                                   comment: "Row label for the max tokens field"),
                     sublabel: String(localized: "server.profile.max_tokens.sub",
                                      defaultValue: "Server-wide cap on generated tokens.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the max tokens field")) {
                     TextInput(text: $vm.samplingMaxTokensText, mono: true, suffix: "tk", width: 110)
                 }
                 Row(label: String(localized: "server.profile.temperature",
                                   defaultValue: "Temperature",
+                                  bundle: .l10n,
                                   comment: "Row label for the temperature field"),
                     sublabel: String(localized: "server.profile.temperature.sub",
                                      defaultValue: "Sampling randomness (0–2).",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the temperature field")) {
                     TextInput(text: $vm.samplingTemperatureText, placeholder: "0.7", mono: true, width: 90)
                 }
                 Row(label: String(localized: "server.profile.top_p",
                                   defaultValue: "Top P",
+                                  bundle: .l10n,
                                   comment: "Row label for the Top P field"),
                     sublabel: String(localized: "server.profile.top_p.sub",
                                      defaultValue: "Nucleus sampling cutoff (0–1).",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the Top P field")) {
                     TextInput(text: $vm.samplingTopPText, mono: true, width: 90)
                 }
                 Row(label: String(localized: "server.profile.top_k",
                                   defaultValue: "Top K",
+                                  bundle: .l10n,
                                   comment: "Row label for the Top K field"),
                     sublabel: String(localized: "server.profile.top_k.sub",
                                      defaultValue: "Limit candidates to top K. 0 = disabled.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the Top K field")) {
                     TextInput(text: $vm.samplingTopKText, mono: true, width: 90)
                 }
                 Row(label: String(localized: "server.profile.repetition_penalty",
                                   defaultValue: "Repetition Penalty",
+                                  bundle: .l10n,
                                   comment: "Row label for the repetition penalty field"),
                     sublabel: String(localized: "server.profile.repetition_penalty.sub",
                                      defaultValue: "Penalize repeated tokens.",
+                                     bundle: .l10n,
                                      comment: "Sublabel for the repetition penalty field"),
                     isLast: !expanded
                 ) {
@@ -540,51 +625,67 @@ private struct ServerDefaultProfileEditor: View {
                     // user knows to set them in the per-model Advanced tab.
                     perModelOnlyRow(label: String(localized: "server.profile.min_p",
                                                   defaultValue: "Min P",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for Min P"),
                                     note: String(localized: "server.profile.min_p.note",
                                                  defaultValue: "Server defaults don't include min_p; set on a model profile.",
+                                                 bundle: .l10n,
                                                  comment: "Note explaining Min P is per-model only"))
                     perModelOnlyRow(label: String(localized: "server.profile.presence_penalty",
                                                   defaultValue: "Presence Penalty",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for Presence Penalty"),
                                     note: String(localized: "server.profile.presence_penalty.note",
                                                  defaultValue: "Per-model only.",
+                                                 bundle: .l10n,
                                                  comment: "Note marking Presence Penalty as per-model only"))
                     perModelOnlyRow(label: String(localized: "server.profile.ttl",
                                                   defaultValue: "TTL",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for TTL"),
                                     note: String(localized: "server.profile.ttl.note",
                                                  defaultValue: "Per-model only — see Models → [model] → Basic.",
+                                                 bundle: .l10n,
                                                  comment: "Note explaining TTL is per-model only and where to find it"))
                     perModelOnlyRow(label: String(localized: "server.profile.enable_thinking",
                                                   defaultValue: "Enable Thinking",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for Enable Thinking"),
                                     note: String(localized: "server.profile.enable_thinking.note",
                                                  defaultValue: "Per-model only — set on a profile.",
+                                                 bundle: .l10n,
                                                  comment: "Note marking Enable Thinking as per-model only"))
                     perModelOnlyRow(label: String(localized: "server.profile.limit_tool_output",
                                                   defaultValue: "Limit Tool Output",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for Limit Tool Output"),
                                     note: String(localized: "server.profile.limit_tool_output.note",
                                                  defaultValue: "Per-model only.",
+                                                 bundle: .l10n,
                                                  comment: "Note marking Limit Tool Output as per-model only"))
                     perModelOnlyRow(label: String(localized: "server.profile.force_sampling",
                                                   defaultValue: "Force Sampling",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for Force Sampling"),
                                     note: String(localized: "server.profile.force_sampling.note",
                                                  defaultValue: "Per-model only.",
+                                                 bundle: .l10n,
                                                  comment: "Note marking Force Sampling as per-model only"))
                     perModelOnlyRow(label: String(localized: "server.profile.pin_in_memory",
                                                   defaultValue: "Pin in memory",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for Pin in memory"),
                                     note: String(localized: "server.profile.pin_in_memory.note",
                                                  defaultValue: "Per-model only.",
+                                                 bundle: .l10n,
                                                  comment: "Note marking Pin in memory as per-model only"))
                     perModelOnlyRow(label: String(localized: "server.profile.speculative_decoding",
                                                   defaultValue: "Speculative decoding",
+                                                  bundle: .l10n,
                                                   comment: "Disabled row label for Speculative decoding"),
                                     note: String(localized: "server.profile.speculative_decoding.note",
                                                  defaultValue: "Per-model only — see Models → [model] → Advanced.",
+                                                 bundle: .l10n,
                                                  comment: "Note explaining Speculative decoding is per-model only and where to find it"),
                                     isLast: true)
                 }
@@ -597,9 +698,11 @@ private struct ServerDefaultProfileEditor: View {
                     Text(expanded
                          ? String(localized: "server.profile.show_fewer",
                                   defaultValue: "Show fewer",
+                                  bundle: .l10n,
                                   comment: "Toggle label to collapse the advanced sampling fields list")
                          : String(localized: "server.profile.show_all",
                                   defaultValue: "Show all fields…",
+                                  bundle: .l10n,
                                   comment: "Toggle label to expand the advanced sampling fields list"))
                         .font(.fusionText(11.5, weight: .medium))
                 }
@@ -616,6 +719,7 @@ private struct ServerDefaultProfileEditor: View {
         Row(label: label, sublabel: note, isLast: isLast) {
             Text(String(localized: "server.profile.per_model_only",
                         defaultValue: "Per-model only",
+                        bundle: .l10n,
                         comment: "Pill text marking a sampling field as configurable only on individual model profiles"))
                 .font(.fusionText(10.5, weight: .heavy))
                 .kerning(0.6)
@@ -643,21 +747,25 @@ private struct APIEndpointsList: View {
         ListGroup {
             Row(label: String(localized: "server.endpoint.openai",
                               defaultValue: "OpenAI-compatible",
+                              bundle: .l10n,
                               comment: "API endpoint row label for the OpenAI-compatible base URL")) {
                 CodeChip(value: "http://\(host):\(port)/v1")
             }
             Row(label: String(localized: "server.endpoint.anthropic",
                               defaultValue: "Anthropic / Claude Code",
+                              bundle: .l10n,
                               comment: "API endpoint row label for the Anthropic/Claude Code base URL")) {
                 CodeChip(value: "http://\(host):\(port)")
             }
             Row(label: String(localized: "server.endpoint.health",
                               defaultValue: "Health probe",
+                              bundle: .l10n,
                               comment: "API endpoint row label for the health probe URL")) {
                 CodeChip(value: "http://\(host):\(port)/health")
             }
             Row(label: String(localized: "server.endpoint.metrics",
                               defaultValue: "Metrics (Prometheus)",
+                              bundle: .l10n,
                               comment: "API endpoint row label for the Prometheus metrics URL"),
                 isLast: true) {
                 CodeChip(value: "http://\(host):\(port)/metrics")
@@ -696,6 +804,7 @@ private struct ServerAdvancedSection: View {
                         .animation(.easeOut(duration: 0.12), value: expanded)
                     Text(String(localized: "server.section.advanced",
                                 defaultValue: "Advanced",
+                                bundle: .l10n,
                                 comment: "Disclosure header for the advanced server settings"))
                         .font(.fusionText(11, weight: .semibold))
                         .foregroundStyle(theme.textSecondary)
@@ -715,9 +824,11 @@ private struct ServerAdvancedSection: View {
                     Row(
                         label: String(localized: "server.advanced.sse_keepalive",
                                       defaultValue: "SSE Keep-Alive Mode",
+                                      bundle: .l10n,
                                       comment: "Advanced row label for the SSE keep-alive mode picker"),
                         sublabel: String(localized: "server.advanced.sse_keepalive.sub",
                                          defaultValue: "How the server keeps long-lived SSE streams open. \"chunk\" emits an empty data line, \"comment\" emits `: ping`, \"off\" disables.",
+                                         bundle: .l10n,
                                          comment: "Sublabel describing the SSE keep-alive mode options")
                     ) {
                         Popup(
@@ -726,12 +837,15 @@ private struct ServerAdvancedSection: View {
                             options: [
                                 ("chunk",   String(localized: "server.advanced.sse_keepalive.chunk",
                                                     defaultValue: "Chunk",
+                                                    bundle: .l10n,
                                                     comment: "SSE keep-alive mode option: empty data chunk")),
                                 ("comment", String(localized: "server.advanced.sse_keepalive.comment",
                                                     defaultValue: "Comment",
+                                                    bundle: .l10n,
                                                     comment: "SSE keep-alive mode option: comment ping")),
                                 ("off",     String(localized: "server.advanced.sse_keepalive.off",
                                                     defaultValue: "Off",
+                                                    bundle: .l10n,
                                                     comment: "SSE keep-alive mode option: disabled")),
                             ]
                         )
@@ -739,9 +853,11 @@ private struct ServerAdvancedSection: View {
                     Row(
                         label: String(localized: "server.advanced.aliases",
                                       defaultValue: "Server Aliases",
+                                      bundle: .l10n,
                                       comment: "Advanced row label for the server aliases input"),
                         sublabel: String(localized: "server.advanced.aliases.sub",
                                          defaultValue: "Extra host names the server identifies as. Comma-separated. Used for cookie / Host header matching.",
+                                         bundle: .l10n,
                                          comment: "Sublabel describing the server aliases input format"),
                         isLast: true
                     ) {
@@ -768,6 +884,7 @@ private struct HintFooter: View {
         VStack(alignment: .leading, spacing: 4) {
             HintLine(text: String(localized: "server.footer.hint",
                                   defaultValue: "Listen Address, Log Level, and SSE Keep-Alive Mode apply the moment you change them. The rest (port, default profile, storage, aliases) commits when you click Apply. Port and storage changes take effect after a server restart.",
+                                  bundle: .l10n,
                                   comment: "Hint footer text under the Server screen explaining which controls apply immediately vs. via the Apply button"))
             if let error {
                 Text(error)

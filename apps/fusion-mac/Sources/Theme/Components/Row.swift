@@ -161,7 +161,7 @@ struct LinkRow<Icon: View>: View {
                 Button {
                     NSWorkspace.shared.open(url)
                 } label: {
-                    Label("common.open", systemImage: "arrow.up.right.square")
+                    Label(String(localized: "common.open", defaultValue: "Open", bundle: .l10n, comment: "Generic open action"), systemImage: "arrow.up.right.square")
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.fusion(.plain, size: .small))

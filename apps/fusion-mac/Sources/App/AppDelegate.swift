@@ -173,17 +173,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func promptForShellPathExport(reason: String) {
         let alert = NSAlert()
-        alert.messageText = "Enable `fusion` in Terminal?"
-        alert.informativeText = """
-        FusionMLX could not create a public `fusion` command in /opt/homebrew/bin or /usr/local/bin.
-
-        To make `fusion` available in new Terminal sessions, FusionMLX can add a small PATH block to your shell init file. This only happens if you choose Update Shell File.
-
-        \(reason)
-        """
-        alert.addButton(withTitle: "Update Shell File")
-        alert.addButton(withTitle: "Dismiss Now")
-        alert.addButton(withTitle: "Don't Ask Again")
+        alert.messageText = String(localized: "alert.shell_path.title", defaultValue: "Enable `fusion` in Terminal?", bundle: .l10n, comment: "Alert title offering to add the fusion CLI to the shell PATH")
+        alert.informativeText = String(localized: "alert.shell_path.body", defaultValue: "FusionMLX could not create a public `fusion` command in /opt/homebrew/bin or /usr/local/bin.\n\nTo make `fusion` available in new Terminal sessions, FusionMLX can add a small PATH block to your shell init file. This only happens if you choose Update Shell File.\n\n\(reason)", bundle: .l10n, comment: "Alert body for the shell PATH prompt; placeholder is the technical reason")
+        alert.addButton(withTitle: String(localized: "alert.shell_path.update", defaultValue: "Update Shell File", bundle: .l10n, comment: "Shell PATH alert: write the PATH block"))
+        alert.addButton(withTitle: String(localized: "alert.shell_path.dismiss", defaultValue: "Dismiss Now", bundle: .l10n, comment: "Shell PATH alert: close for now"))
+        alert.addButton(withTitle: String(localized: "alert.shell_path.never", defaultValue: "Don't Ask Again", bundle: .l10n, comment: "Shell PATH alert: never ask again"))
         alert.window.level = .floating
 
         switch alert.runModal() {
@@ -366,6 +360,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     server: finishedServer,
                     config: self.services.config
                 )
+            },
+            openApp: { [weak self] section in
+                guard let self else { return }
+                self.services.requestedSection = section
+                self.presentAppView()
             }
         )
         self.welcomeController = controller

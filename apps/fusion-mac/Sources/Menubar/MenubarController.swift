@@ -120,6 +120,13 @@ final class MenubarController: NSObject {
         buildMenu()
         refreshMenuState()
 
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(languageDidChange(_:)),
+            name: L10n.didChange,
+            object: nil
+        )
+
         if let server {
             NotificationCenter.default.addObserver(
                 self,
@@ -168,6 +175,7 @@ final class MenubarController: NSObject {
         statusHeader = NSMenuItem(
             title: String(localized: "menubar.header.loading",
                           defaultValue: "Server: …",
+                          bundle: .l10n,
                           comment: "Initial menubar header text before the server state is known"),
             action: nil,
             keyEquivalent: ""
@@ -179,6 +187,7 @@ final class MenubarController: NSObject {
 
         restartItem = item(String(localized: "menubar.item.force_restart",
                                   defaultValue: "Force Restart",
+                                  bundle: .l10n,
                                   comment: "Menubar item that force-restarts a stuck or failed server"),
                            action: #selector(forceRestartServer),
                            symbol: "arrow.clockwise.circle")
@@ -186,6 +195,7 @@ final class MenubarController: NSObject {
 
         stopItem = item(String(localized: "menubar.item.stop_server",
                                defaultValue: "Stop Server",
+                               bundle: .l10n,
                                comment: "Menubar item that stops the running server"),
                         action: #selector(stopServer),
                         symbol: "stop.circle")
@@ -193,6 +203,7 @@ final class MenubarController: NSObject {
 
         startItem = item(String(localized: "menubar.item.start_server",
                                 defaultValue: "Start Server",
+                                bundle: .l10n,
                                 comment: "Menubar item that starts the server"),
                          action: #selector(startServer),
                          symbol: "play.circle")
@@ -202,6 +213,7 @@ final class MenubarController: NSObject {
 
         statsParentItem = item(String(localized: "menubar.item.serving_stats",
                                       defaultValue: "Serving Stats",
+                                      bundle: .l10n,
                                       comment: "Menubar parent item opening the Serving Stats submenu"),
                                action: nil,
                                symbol: "chart.bar")
@@ -214,6 +226,7 @@ final class MenubarController: NSObject {
 
         webAdminItem = item(String(localized: "menubar.item.web_dashboard",
                                    defaultValue: "Open Web Dashboard",
+                                   bundle: .l10n,
                                    comment: "Menubar item that opens the browser-based web admin dashboard with auto-login"),
                             action: #selector(openWebAdmin),
                             symbol: "globe")
@@ -221,6 +234,7 @@ final class MenubarController: NSObject {
 
         chatItem = item(String(localized: "menubar.item.chat",
                                defaultValue: "Chat with FusionMLX",
+                               bundle: .l10n,
                                comment: "Menubar item that opens the browser-based chat dashboard"),
                         action: #selector(openChat),
                         symbol: "message")
@@ -230,6 +244,7 @@ final class MenubarController: NSObject {
 
         updateItem = item(String(localized: "menubar.item.update_available",
                                  defaultValue: "Install Update…",
+                                 bundle: .l10n,
                                  comment: "Menubar item shown when an app update is available"),
                           action: #selector(installUpdate),
                           symbol: "arrow.down.circle")
@@ -237,6 +252,7 @@ final class MenubarController: NSObject {
 
         adminPanelItem = item(String(localized: "menubar.item.settings",
                                      defaultValue: "Settings…",
+                                     bundle: .l10n,
                                      comment: "Menubar item that opens the native settings/preferences window"),
                               action: #selector(openAdminPanel),
                               symbol: "gearshape",
@@ -245,15 +261,36 @@ final class MenubarController: NSObject {
 
         let about = item(String(localized: "menubar.item.about",
                                 defaultValue: "About FusionMLX",
+                                bundle: .l10n,
                                 comment: "Menubar item that opens the standard About window"),
                          action: #selector(showAbout),
                          symbol: "info.circle")
         menu.addItem(about)
 
+        let languageItem = item(String(localized: "menubar.item.language",
+                                       defaultValue: "Language",
+                                       bundle: .l10n,
+                                       comment: "Menubar parent item opening the UI language submenu"),
+                                action: nil,
+                                symbol: "character.bubble")
+        let languageMenu = NSMenu()
+        for lang in AppLanguage.allCases {
+            let entry = NSMenuItem(title: lang.displayName,
+                                   action: #selector(selectLanguage(_:)),
+                                   keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = lang.rawValue
+            entry.state = (L10n.language == lang) ? .on : .off
+            languageMenu.addItem(entry)
+        }
+        languageItem.submenu = languageMenu
+        menu.addItem(languageItem)
+
         menu.addItem(.separator())
 
         let quit = item(String(localized: "menubar.item.quit",
                                defaultValue: "Quit FusionMLX",
+                               bundle: .l10n,
                                comment: "Menubar item that terminates the app (Cmd-Q)"),
                         action: #selector(quitApp),
                         symbol: "power",
@@ -340,12 +377,14 @@ final class MenubarController: NSObject {
             updateItem.isEnabled = info.dmgURL != nil
             updateItem.title = String(localized: "menubar.item.install_update_version",
                                       defaultValue: "Install FusionMLX \(info.version)…",
+                                      bundle: .l10n,
                                       comment: "Menubar update item when an app update is available; placeholder is the version")
         case .downloading(let pct):
             updateItem.isHidden = false
             updateItem.isEnabled = false
             updateItem.title = String(localized: "menubar.item.downloading_update",
                                       defaultValue: "Downloading update… \(pct)%",
+                                      bundle: .l10n,
                                       comment: "Menubar update item while an app update is downloading; placeholder is the percent")
         default:
             updateItem.isHidden = true
@@ -360,6 +399,7 @@ final class MenubarController: NSObject {
                 return (
                     String(localized: "menubar.header.bootstrap_failed",
                            defaultValue: "Server: bootstrap failed (\(String(describing: err)))",
+                           bundle: .l10n,
                            comment: "Menubar status header when the server bootstrap threw an error; placeholder is the error description"),
                     .systemRed
                 )
@@ -367,6 +407,7 @@ final class MenubarController: NSObject {
             return (
                 String(localized: "menubar.header.stopped",
                        defaultValue: "FusionMLX stopped",
+                       bundle: .l10n,
                        comment: "Menubar status header when the server is stopped"),
                 .secondaryLabelColor
             )
@@ -374,6 +415,7 @@ final class MenubarController: NSObject {
             return (
                 String(localized: "menubar.header.starting",
                        defaultValue: "Server: starting…",
+                       bundle: .l10n,
                        comment: "Menubar status header while the server is starting"),
                 .systemBlue
             )
@@ -382,6 +424,7 @@ final class MenubarController: NSObject {
             return (
                 String(localized: "menubar.header.running",
                        defaultValue: "Server: running (port \(String(port)))",
+                       bundle: .l10n,
                        comment: "Menubar status header when the server is running; placeholder is the port (rendered as a plain integer, no grouping)"),
                 .systemGreen
             )
@@ -389,6 +432,7 @@ final class MenubarController: NSObject {
             return (
                 String(localized: "menubar.header.stopping",
                        defaultValue: "Server: stopping…",
+                       bundle: .l10n,
                        comment: "Menubar status header while the server is stopping"),
                 .systemOrange
             )
@@ -396,6 +440,7 @@ final class MenubarController: NSObject {
             return (
                 String(localized: "menubar.header.unresponsive",
                        defaultValue: "Server: unresponsive (auto-recover or Force Restart)",
+                       bundle: .l10n,
                        comment: "Menubar status header when the server is unresponsive"),
                 .systemOrange
             )
@@ -403,6 +448,7 @@ final class MenubarController: NSObject {
             return (
                 String(localized: "menubar.header.failed",
                        defaultValue: "Server: failed — \(msg)",
+                       bundle: .l10n,
                        comment: "Menubar status header when the server failed; placeholder is the failure message"),
                 .systemRed
             )
@@ -418,6 +464,7 @@ final class MenubarController: NSObject {
         if !isRunning {
             statsSubmenu.addItem(disabled(String(localized: "menubar.stats.server_off",
                                                  defaultValue: "Server is off",
+                                                 bundle: .l10n,
                                                  comment: "Disabled placeholder in the Serving Stats submenu when the server isn't running")))
             return
         }
@@ -427,34 +474,42 @@ final class MenubarController: NSObject {
             statsSubmenu.addItem(disabled(statsPoller == nil
                                           ? String(localized: "menubar.stats.no_api_key",
                                                    defaultValue: "Set Fusion_API_KEY to enable stats",
+                                                   bundle: .l10n,
                                                    comment: "Disabled placeholder in the Serving Stats submenu when no API key is configured")
                                           : String(localized: "menubar.stats.loading",
                                                    defaultValue: "Loading stats…",
+                                                   bundle: .l10n,
                                                    comment: "Disabled placeholder shown while stats are loading")))
             return
         }
 
         statsSubmenu.addItem(disabled(String(localized: "menubar.stats.session_section",
                                              defaultValue: "Session",
+                                             bundle: .l10n,
                                              comment: "Section header inside the Serving Stats submenu for current-session metrics")))
         appendStat(String(localized: "menubar.stats.total_tokens",
                           defaultValue: "Total Tokens Processed",
+                          bundle: .l10n,
                           comment: "Stats row label for total tokens processed"),
                    compact(session?.totalPromptTokens))
         appendStat(String(localized: "menubar.stats.cached_tokens",
                           defaultValue: "Cached Tokens",
+                          bundle: .l10n,
                           comment: "Stats row label for cached tokens count"),
                    compact(session?.totalCachedTokens))
         appendStat(String(localized: "menubar.stats.cache_efficiency",
                           defaultValue: "Cache Efficiency",
+                          bundle: .l10n,
                           comment: "Stats row label for the cache efficiency percentage"),
                    percent(session?.cacheEfficiency))
         appendStat(String(localized: "menubar.stats.avg_pp_speed",
                           defaultValue: "Avg PP Speed",
+                          bundle: .l10n,
                           comment: "Stats row label for the average prompt-processing (prefill) speed"),
                    tps(session?.avgPrefillTps))
         appendStat(String(localized: "menubar.stats.avg_tg_speed",
                           defaultValue: "Avg TG Speed",
+                          bundle: .l10n,
                           comment: "Stats row label for the average token-generation speed"),
                    tps(session?.avgGenerationTps))
 
@@ -462,21 +517,26 @@ final class MenubarController: NSObject {
 
         statsSubmenu.addItem(disabled(String(localized: "menubar.stats.alltime_section",
                                              defaultValue: "All-Time",
+                                             bundle: .l10n,
                                              comment: "Section header inside the Serving Stats submenu for all-time metrics")))
         appendStat(String(localized: "menubar.stats.total_tokens",
                           defaultValue: "Total Tokens Processed",
+                          bundle: .l10n,
                           comment: "Stats row label for total tokens processed"),
                    compact(alltime?.totalPromptTokens))
         appendStat(String(localized: "menubar.stats.cached_tokens",
                           defaultValue: "Cached Tokens",
+                          bundle: .l10n,
                           comment: "Stats row label for cached tokens count"),
                    compact(alltime?.totalCachedTokens))
         appendStat(String(localized: "menubar.stats.cache_efficiency",
                           defaultValue: "Cache Efficiency",
+                          bundle: .l10n,
                           comment: "Stats row label for the cache efficiency percentage"),
                    percent(alltime?.cacheEfficiency))
         appendStat(String(localized: "menubar.stats.total_requests",
                           defaultValue: "Total Requests",
+                          bundle: .l10n,
                           comment: "Stats row label for total request count"),
                    compact(alltime?.totalRequests))
     }
@@ -624,23 +684,29 @@ final class MenubarController: NSObject {
         let port = MenubarController.displayPort(server: server, fallback: config.port)
         alert.messageText = String(localized: "menubar.alert.port_in_use.title",
                                    defaultValue: "Port \(String(port)) is in use.",
+                                   bundle: .l10n,
                                    comment: "Title of the port-conflict alert; placeholder is the port number (plain integer, no grouping)")
         let pidStr = conflict.pid.map {
             String(localized: "menubar.alert.pid_known",
                    defaultValue: "PID \(String($0))",
+                   bundle: .l10n,
                    comment: "Substring describing a known PID; placeholder is the PID number (plain integer, no grouping)")
         } ?? String(localized: "menubar.alert.pid_unknown",
                     defaultValue: "unknown PID",
+                    bundle: .l10n,
                     comment: "Substring used when the conflicting process PID couldn't be determined")
         alert.informativeText = conflict.isFusion
             ? String(localized: "menubar.alert.port_in_use.fusion",
                      defaultValue: "Another FusionMLX server is already running on this port (\(pidStr)). Stop it before starting a new instance, or change the port in Settings.",
+                     bundle: .l10n,
                      comment: "Port-conflict alert body when the conflicting process is another FusionMLX instance")
             : String(localized: "menubar.alert.port_in_use.other",
                      defaultValue: "Another process (\(pidStr)) is listening on port \(String(port)). Choose a different port in Settings or terminate that process.",
+                     bundle: .l10n,
                      comment: "Port-conflict alert body when an unrelated process owns the port")
         alert.addButton(withTitle: String(localized: "menubar.alert.ok",
                                           defaultValue: "OK",
+                                          bundle: .l10n,
                                           comment: "Default dismiss button on the port-conflict alert"))
         alert.window.level = .floating
         alert.runModal()
@@ -661,6 +727,7 @@ final class MenubarController: NSObject {
         var parts = [
             String(localized: "menubar.alert.server_failed.body",
                    defaultValue: "The server process exited before it became healthy.",
+                   bundle: .l10n,
                    comment: "Introductory body text for the server startup failure alert"),
             message,
         ]
@@ -670,22 +737,27 @@ final class MenubarController: NSObject {
         parts.append(
             String(localized: "menubar.alert.server_failed.log_path",
                    defaultValue: "Log: \(logURL.path)",
+                   bundle: .l10n,
                    comment: "Server startup failure alert line that shows the server log path")
         )
 
         let alert = NSAlert()
         alert.messageText = String(localized: "menubar.alert.server_failed.title",
                                    defaultValue: "FusionMLX Server Failed to Start",
+                                   bundle: .l10n,
                                    comment: "Title for the server startup failure alert")
         alert.informativeText = parts.joined(separator: "\n\n")
         alert.addButton(withTitle: String(localized: "menubar.alert.open_log",
                                           defaultValue: "Open Log",
+                                          bundle: .l10n,
                                           comment: "Button that opens the server log file"))
         alert.addButton(withTitle: String(localized: "menubar.alert.open_settings",
                                           defaultValue: "Open Settings",
+                                          bundle: .l10n,
                                           comment: "Button that opens the FusionMLX settings window"))
         alert.addButton(withTitle: String(localized: "menubar.alert.dismiss",
                                           defaultValue: "Dismiss",
+                                          bundle: .l10n,
                                           comment: "Button that dismisses an alert"))
         alert.window.level = .floating
 
@@ -697,6 +769,17 @@ final class MenubarController: NSObject {
         default:
             break
         }
+    }
+
+    @objc private func selectLanguage(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let lang = AppLanguage(rawValue: raw) else { return }
+        LanguageStore.shared.set(lang)
+    }
+
+    @objc private func languageDidChange(_ note: Notification) {
+        buildMenu()
+        refreshMenuState()
     }
 
     @objc private func openAdminPanel() {
@@ -875,6 +958,7 @@ extension MenubarController {
         }
         return String(localized: "menubar.alert.server_failed.access_hint",
                       defaultValue: "Check that the configured model directory is mounted and readable. If it is on an external or protected location, grant FusionMLX access in macOS Privacy & Security settings.",
+                      bundle: .l10n,
                       comment: "Hint shown when the server failure log suggests a model directory permission problem")
     }
 

@@ -41,7 +41,7 @@ struct FusionApp: App {
         // terminate.
         .commands {
             CommandGroup(replacing: .appTermination) {
-                Button("Close Window") {
+                Button(String(localized: "app.command.close_window", defaultValue: "Close Window", bundle: .l10n, comment: "Cmd-Q replacement command that hides app windows")) {
                     appDelegate.hideWindowsAndDropDockIcon()
                 }
                 .keyboardShortcut("q", modifiers: .command)

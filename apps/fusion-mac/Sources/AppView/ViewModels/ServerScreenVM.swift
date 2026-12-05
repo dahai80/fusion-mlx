@@ -153,6 +153,7 @@ final class ServerScreenVM {
             guard let p = Int(t(portText)), (1...65535).contains(p) else {
                 self.lastError = String(localized: "server.error.port_invalid",
                                         defaultValue: "Port must be a number between 1 and 65535.",
+                                        bundle: .l10n,
                                         comment: "Server screen error when port value is out of valid range")
                 return
             }
@@ -163,6 +164,7 @@ final class ServerScreenVM {
             guard let n = Int(t(samplingContextText)), n > 0 else {
                 self.lastError = String(localized: "server.error.context_window_invalid",
                                         defaultValue: "Context Window must be a positive integer.",
+                                        bundle: .l10n,
                                         comment: "Server screen error when Context Window input is invalid")
                 return
             }
@@ -172,6 +174,7 @@ final class ServerScreenVM {
             guard let n = Int(t(samplingMaxTokensText)), n > 0 else {
                 self.lastError = String(localized: "server.error.max_tokens_invalid",
                                         defaultValue: "Max Tokens must be a positive integer.",
+                                        bundle: .l10n,
                                         comment: "Server screen error when Max Tokens input is invalid")
                 return
             }
@@ -181,6 +184,7 @@ final class ServerScreenVM {
             guard let v = Double(t(samplingTemperatureText)), v >= 0, v <= 2 else {
                 self.lastError = String(localized: "server.error.temperature_invalid",
                                         defaultValue: "Temperature must be a number in [0, 2].",
+                                        bundle: .l10n,
                                         comment: "Server screen error when Temperature input is out of range")
                 return
             }
@@ -190,6 +194,7 @@ final class ServerScreenVM {
             guard let v = Double(t(samplingTopPText)), v >= 0, v <= 1 else {
                 self.lastError = String(localized: "server.error.top_p_invalid",
                                         defaultValue: "Top P must be a number in [0, 1].",
+                                        bundle: .l10n,
                                         comment: "Server screen error when Top P input is out of range")
                 return
             }
@@ -199,6 +204,7 @@ final class ServerScreenVM {
             guard let n = Int(t(samplingTopKText)), n >= 0 else {
                 self.lastError = String(localized: "server.error.top_k_invalid",
                                         defaultValue: "Top K must be ≥ 0.",
+                                        bundle: .l10n,
                                         comment: "Server screen error when Top K input is negative or not a number")
                 return
             }
@@ -208,6 +214,7 @@ final class ServerScreenVM {
             guard let v = Double(t(samplingRepetitionPenaltyText)), v >= 0 else {
                 self.lastError = String(localized: "server.error.repetition_penalty_invalid",
                                         defaultValue: "Repetition Penalty must be a non-negative number.",
+                                        bundle: .l10n,
                                         comment: "Server screen error when Repetition Penalty is invalid")
                 return
             }
@@ -226,12 +233,14 @@ final class ServerScreenVM {
         if diff.baseChanged && diff.normalizedBase.isEmpty {
             self.lastError = String(localized: "server.error.base_path_empty",
                                     defaultValue: "Base path cannot be empty.",
+                                    bundle: .l10n,
                                     comment: "Server screen error when Base Path is empty on Apply")
             return
         }
         if diff.modelDirsChanged && diff.normalizedModelDirs.isEmpty {
             self.lastError = String(localized: "server.error.models_dir_empty",
                                     defaultValue: "At least one model directory is required.",
+                                    bundle: .l10n,
                                     comment: "Server screen error when all model directory fields are empty on Apply")
             return
         }
@@ -253,6 +262,7 @@ final class ServerScreenVM {
         if !patchHasFields && !diff.hasChanges {
             self.lastError = String(localized: "server.error.nothing_to_apply",
                                     defaultValue: "Nothing to apply — every field matches the current config.",
+                                    bundle: .l10n,
                                     comment: "Server screen error when Apply is tapped with no pending changes")
             return
         }
@@ -356,9 +366,11 @@ final class ServerScreenVM {
         panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "server.model_dirs.browse.prompt",
                               defaultValue: "Select",
+                              bundle: .l10n,
                               comment: "NSOpenPanel button label for choosing a model directory")
         panel.message = String(localized: "server.model_dirs.browse.message",
                                defaultValue: "Choose a directory containing MLX model folders.",
+                               bundle: .l10n,
                                comment: "NSOpenPanel message for choosing a model directory")
         if panel.runModal() == .OK, let url = panel.url {
             modelDirTexts[index] = url.path
@@ -480,12 +492,14 @@ final class ServerScreenVM {
         if portChanged, let p = parsedPort, !(1...65535).contains(p) {
             self.lastError = String(localized: "server.error.port_invalid",
                                     defaultValue: "Port must be a number between 1 and 65535.",
+                                    bundle: .l10n,
                                     comment: "Server screen error when port value is out of valid range")
             return
         }
         if portChanged && parsedPort == nil {
             self.lastError = String(localized: "server.error.port_invalid",
                                     defaultValue: "Port must be a number between 1 and 65535.",
+                                    bundle: .l10n,
                                     comment: "Server screen error when port value is out of valid range")
             return
         }
