@@ -94,6 +94,7 @@ _SERVE_VALUE_FLAGS = frozenset(
         "--served-model-name",
         "--spec-decode",
         "--stream-interval",
+        "--tp-size",
         "--suffix-max-draft",
         "--suffix-max-suffix-len",
         "--suffix-min-confidence",

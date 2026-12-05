@@ -1,0 +1,45 @@
+#pragma once
+
+#include "mlx/array.h"
+#include "mlx/stream.h"
+#include "mlx/utils.h"
+
+namespace mx = mlx::core;
+
+namespace fusion_mlx::moe_ffn {
+
+// Per-expert fused MoE FFN (masked style: tokens stay in place, no gather).
+// Weights are MLX affine-quantized (bits=4, group_size=64) switch tensors:
+// uint32 packed [E, OUT, IN/8], scales/biases [E, OUT, IN/64].
+// `indices` is int32 [M, TOPK] (row-contiguous).
+
+// Returns {hidden}: fp32 [M*TOPK, INTER], silu(x@Wg^T) * (x@Wu^T) per row.
+// `x` is [M, K_IN]; scalar dims (topk, k_in, inter) are passed as int32
+// arrays because the kernel reads them as constant buffer scalars.
+std::vector<mx::array> moe_ffn_gate_up(
+    const mx::array& x,
+    const mx::array& gate_w,
+    const mx::array& gate_s,
+    const mx::array& gate_b,
+    const mx::array& up_w,
+    const mx::array& up_s,
+    const mx::array& up_b,
+    const mx::array& indices,
+    const mx::array& topk,
+    const mx::array& k_in,
+    const mx::array& inter,
+    mx::StreamOrDevice s = {});
+
+// Returns {out}: fp32 [M*TOPK, K_OUT], hidden @ Wd^T per row.
+std::vector<mx::array> moe_ffn_down(
+    const mx::array& hidden,
+    const mx::array& down_w,
+    const mx::array& down_s,
+    const mx::array& down_b,
+    const mx::array& indices,
+    const mx::array& topk,
+    const mx::array& inter,
+    const mx::array& k_out,
+    mx::StreamOrDevice s = {});
+
+} // namespace fusion_mlx::moe_ffn
