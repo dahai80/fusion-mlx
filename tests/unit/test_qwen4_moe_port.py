@@ -173,6 +173,21 @@ def test_mtp_forward_shapes():
     mx.eval(logits)
     assert logits.shape == (1, 1, 256)
     assert not mx.isnan(logits).any().item()
+    # return_hidden exposes the PRE-mixer bundle for chain-of-K re-entry;
+    # the post-mixer state (hidden_size wide) cannot re-enter the head.
+    mtp_logits, head_hidden = model.mtp_forward(
+        hidden[:, -1:, :], mx.array([[6]]), model.make_mtp_cache(), return_hidden=True
+    )
+    mx.eval(mtp_logits, head_hidden)
+    assert mtp_logits.shape == (1, 1, 256)
+    assert head_hidden.shape[-1] == hidden.shape[-1]
+    # Feeding the head hidden back in must not crash on norm broadcast.
+    logits2 = model.mtp_forward(
+        head_hidden, mx.array([[7]]), model.make_mtp_cache()
+    )
+    mx.eval(logits2)
+    assert logits2.shape == (1, 1, 256)
+    assert not mx.isnan(logits2).any().item()
 
 
 def test_inject_validator_paths():

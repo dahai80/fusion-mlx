@@ -1139,13 +1139,23 @@ class Model(nn.Module):
         head = getattr(self, "mtp", None)
         if head is None:
             raise ValueError("MTP head not attached; run inject_qwen4_mtp first")
-        out = head(hidden_states, next_token_ids, self.model.embed_tokens, mtp_cache)
+        out = head(
+            hidden_states,
+            next_token_ids,
+            self.model.embed_tokens,
+            mtp_cache,
+            return_hidden=return_hidden,
+        )
+        if return_hidden:
+            out, head_hidden = out
+        else:
+            head_hidden = None
         if self.args.text.tie_word_embeddings:
             logits = self.model.embed_tokens.as_linear(out)
         else:
             logits = self.lm_head(out)
         if return_hidden:
-            return logits, out
+            return logits, head_hidden
         return logits
 
     def make_mtp_cache(self) -> list[Any]:
@@ -1235,7 +1245,8 @@ class MTPHead(nn.Module):
         next_token_ids: mx.array,
         embed_tokens: Any,
         mtp_cache: list[Any] | None = None,
-    ) -> mx.array:
+        return_hidden: bool = False,
+    ) -> Any:
         # hidden_states is the backbone PRE-mixer hc-expanded state
         # (B, S, hc_count * hidden_size): the mixer collapses the streams,
         # the draft head must re-enter the layer at full bundle width.
@@ -1252,7 +1263,15 @@ class MTPHead(nn.Module):
             # Draft path is decode-only (S == 1): the causal constraint is
             # trivially satisfied, no mask needed.
             h = layer(h, mask=None, conv_mask=None, cache=c, ids=next_token_ids)
-        return self.hyper_connection_mixer(h)
+        out = self.hyper_connection_mixer(h)
+        if return_hidden:
+            # Chain-of-K re-enters the head at bundle width, so the hidden
+            # handed back must be the PRE-mixer state — same contract as
+            # the backbone's return_hidden. The mixer output (post-mixer,
+            # hidden_size) is logits-side only; feeding it back crashes on
+            # the (1,1,hidden) vs (hc*hidden,) norm broadcast.
+            return out, h
+        return out
 
 
 def _resolve_text_args(model: Any) -> TextArgs:
