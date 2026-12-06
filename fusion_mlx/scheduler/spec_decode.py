@@ -52,6 +52,38 @@ SPEC_RESUME_CHECK_INTERVAL = int(
 )
 
 
+def draft_spec_incompatibility_reason(draft_model, target_model) -> str | None:
+    # #1879: gates for the default draft-model speculation path. The
+    # built-in draft is a small Qwen3; pointing it at a different model
+    # family (e.g. Kimi-Linear-48B) yields ~0% acceptance, and pointing it
+    # at a same-size target costs as much per forward as the target — both
+    # are pure loss (~6 ms/token on the #1879 bench, exceeding the model
+    # time itself). Returns None when speculation may proceed, else a
+    # human-readable reason for the disable log.
+    draft_type = getattr(draft_model, "model_type", "")
+    target_type = getattr(target_model, "model_type", "")
+    if not draft_type or not target_type:
+        return f"unknown model_type (draft={draft_type!r}, target={target_type!r})"
+    if draft_type != target_type:
+        return f"draft type {draft_type!r} != target type {target_type!r}"
+    import mlx.utils
+
+    def _param_bytes(m):
+        return sum(a.nbytes for _, a in mlx.utils.tree_flatten(m.parameters()))
+
+    draft_bytes = _param_bytes(draft_model)
+    target_bytes = _param_bytes(target_model)
+    if draft_bytes <= 0 or target_bytes <= 0:
+        return "empty parameter tree"
+    if draft_bytes * 8 > target_bytes:
+        return (
+            f"size ratio {target_bytes / draft_bytes:.1f}x below the 8x "
+            f"asymmetry threshold (draft {draft_bytes / 2**30:.2f}GB vs "
+            f"target {target_bytes / 2**30:.2f}GB)"
+        )
+    return None
+
+
 class SpecDecodeState:
     """Per-scheduler speculative decode state."""
 

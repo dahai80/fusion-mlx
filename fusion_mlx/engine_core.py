@@ -1421,6 +1421,29 @@ class EngineCore:
                             target_name,
                         )
                         return
+                    # #1879: the default draft_model method loads a small
+                    # Qwen3 draft (FUSION_DRAFT_MODEL_PATH or the built-in
+                    # default path). Speculating with it against a different
+                    # model family (e.g. Kimi-Linear-48B) yields ~0%
+                    # acceptance, and a draft in the target's own size class
+                    # can only lose — both are pure wasted draft + verify
+                    # forwards on every decode step (~6 ms/token on the
+                    # #1879 bench, exceeding the model time itself). Family
+                    # + size-asymmetry gates, same intent as the eagle3
+                    # guard above.
+                    if spec_method == "draft_model":
+                        from .scheduler.spec_decode import (
+                            draft_spec_incompatibility_reason,
+                        )
+
+                        _why = draft_spec_incompatibility_reason(draft.model, model)
+                        if _why:
+                            logger.warning(
+                                "Speculative decode: draft_model incompatible "
+                                "(%s), disabling spec decode (#1879)",
+                                _why,
+                            )
+                            return
                     hidden_capture = None
                     from .speculative.hidden_capture import resolve_text_inner
 
@@ -2178,7 +2201,14 @@ class EngineCore:
                             await asyncio.wait_for(event.wait(), timeout=step_interval)
 
             except asyncio.CancelledError:
-                break
+                # #1879: re-raise — swallowing the cancel here made the task
+                # complete "successfully" while _running was still True, so
+                # the #1261 done-callback saw exception()=None and marked a
+                # live engine dead ("ended unexpectedly (None)") during
+                # start/stop churn. Re-raising restores task.cancelled()
+                # semantics so the callback's cancelled() guard fires.
+                self._running = False
+                raise
             except Exception as e:
                 import traceback
 

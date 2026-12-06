@@ -431,7 +431,7 @@ class GRPOService:
         # through the differentiable ops path — see dpo_service note.
         model.train()
 
-        trainer = GRPOTrainer(model, tokenizer, model_path, cfg)
+        trainer = GRPOTrainer(model, tokenizer, model_path, cfg, job_id=job.job_id)
 
         prompts = job.prompts
         batch_size = max(cfg.batch_size, 1)

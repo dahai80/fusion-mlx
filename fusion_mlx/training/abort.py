@@ -218,6 +218,89 @@ def check_rss_hard_stop(job_id: str) -> None:
         )
 
 
+# #1877: probe cadence for the in-iteration generation check — one cheap
+# host-memory read every N sampled tokens (~1us each, negligible next to a
+# decode step). Bounds the unmonitored window inside a rollout to 64 tokens
+# instead of a whole group_size * max_completion_len generation block.
+GENERATION_PROBE_EVERY_TOKENS = 64
+
+
+def _auto_generation_floor_gb() -> float:
+    # Auto floor: max(4GB, 5% of physical). Keeps the host out of the
+    # swap-thrash regime the #1877 GRPO job drove it to (0% free mid-iteration).
+    try:
+        import psutil
+
+        total = psutil.virtual_memory().total / (2**30)
+        return max(4.0, 0.05 * total)
+    except Exception:
+        logger.debug("physical memory read unavailable — using 4GB floor (#1877)")
+        return 4.0
+
+
+def generation_free_floor_gb(configured_gb: float = 0.0) -> float:
+    # #1877: host free-memory floor enforced DURING rollout generation, not
+    # just between iterations. Resolution order: explicit per-job config
+    # value > 0 wins; otherwise FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB
+    # (explicit value overrides, explicit 0 opts out, invalid fails open
+    # with a warning — a mis-typed knob must never kill every job);
+    # otherwise the auto default above. Returns 0 = disabled.
+    if configured_gb > 0:
+        return configured_gb
+    raw = os.environ.get("FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB")
+    if raw:
+        try:
+            val = float(raw)
+        except ValueError:
+            logger.warning(
+                "Invalid FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB=%r — "
+                "generation memory floor disabled (#1877)",
+                raw,
+            )
+            return 0.0
+        if val <= 0:
+            return 0.0
+        return val
+    return _auto_generation_floor_gb()
+
+
+def check_generation_memory(job_id: str, floor_gb: float = 0.0) -> None:
+    # #1877: in-iteration pressure probe, called from inside the GRPO token
+    # loop every GENERATION_PROBE_EVERY_TOKENS tokens. Raises
+    # TrainingAbortedError when host free memory drops below the floor —
+    # at that point the host is already at the edge of swap thrash, so a
+    # single reading is acted on (no strike accumulation). Also runs
+    # check_abort so a cancel/abort request lands mid-generation instead of
+    # waiting for the next iteration boundary.
+    check_abort(job_id)
+    floor = generation_free_floor_gb(floor_gb)
+    if floor <= 0:
+        return
+    try:
+        import psutil
+
+        free_gb = psutil.virtual_memory().available / (2**30)
+    except Exception:
+        logger.debug("host free-memory read unavailable — probe skipped (#1877)")
+        return
+    if free_gb >= floor:
+        return
+    logger.warning(
+        "generation memory floor trip: host free %.2fGB < floor %.2fGB "
+        "(job %s, #1877) — aborting before host-level damage",
+        free_gb,
+        floor,
+        job_id,
+    )
+    raise TrainingAbortedError(
+        f"Generation memory floor (#1877): host free memory {free_gb:.2f}GB "
+        f"fell below the floor {floor:.2f}GB during rollout sampling — job "
+        f"aborted before swap thrash. Partial adapter state (if saved) is "
+        f"resumable. Tune GRPOConfig.generation_free_floor_gb or "
+        f"FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB."
+    )
+
+
 def _active_label(job_id: str) -> str:
     with _lock:
         entry = _active.get(job_id)
