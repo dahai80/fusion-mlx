@@ -696,6 +696,58 @@ def _has_vision_subconfig(config: dict) -> bool:
     return False
 
 
+_mlx_vlm_support_cache: dict[str, bool] = {}
+
+
+def mlx_vlm_supports_model_type(model_type: str) -> bool:
+    """True when mlx-vlm can resolve this model_type to an architecture.
+
+    Mirrors the import probe in ``mlx_vlm.utils.get_model_and_args``: it
+    tries ``mlx_vlm.models.<type>`` then
+    ``mlx_vlm.speculative.drafters.<type>`` and fails with
+    ``ValueError: Model type <type> not supported`` when neither exists.
+    A checkpoint classified as VLM but unsupported by mlx-vlm crashes the
+    VLM engine at load (measured: Qwen4-35B-A3B-oQ4e-mtp ships
+    ``processor_config.json`` + a ``vision_config``; mlx-vlm has no
+    ``qwen4_moe`` module yet, so startup died). Callers use this to serve
+    the checkpoint through the text LLM path instead.
+    """
+    if not model_type:
+        return False
+    cached = _mlx_vlm_support_cache.get(model_type)
+    if cached is not None:
+        return cached
+    supported = False
+    try:
+        import importlib
+
+        for pkg in ("mlx_vlm.models", "mlx_vlm.speculative.drafters"):
+            try:
+                importlib.import_module(f"{pkg}.{model_type}")
+                supported = True
+                break
+            except ImportError as exc:
+                if model_type not in str(exc):
+                    # Unrelated import failure: treat as supported rather
+                    # than silently re-typing a loadable model as text.
+                    logger.warning(
+                        "mlx_vlm probe for %s raised unrelated ImportError: %s",
+                        model_type,
+                        exc,
+                    )
+                    supported = True
+                    break
+    except Exception as exc:
+        logger.warning(
+            "mlx_vlm support probe failed for %s (%s); assuming supported",
+            model_type,
+            exc,
+        )
+        supported = True
+    _mlx_vlm_support_cache[model_type] = supported
+    return supported
+
+
 def _architecture_indicates_causal_lm(architectures: list[str]) -> bool:
     """True when ``architectures`` describe a text causal LM (not mlx-audio STS).
 
@@ -904,9 +956,20 @@ def detect_model_type(model_path: Path) -> ModelType:
         )
 
     # Check for VLM: presence of a vision sub-config (fallback heuristic).
-    # Catch-all for VLMs that aren't yet listed in VLM_MODEL_TYPES.
+    # Catch-all for VLMs that aren't yet listed in VLM_MODEL_TYPES — but
+    # only when mlx-vlm can actually load the model_type. A text-serving
+    # checkpoint of a brand-new architecture ships a vision_config +
+    # processor_config before mlx-vlm gains the arch; typing it vlm sends
+    # it to the VLM engine, which dies with "Model type X not supported"
+    # at startup (measured on Qwen4-35B-A3B-oQ4e-mtp / qwen4_moe).
     if _has_vision_subconfig(config):
-        return "vlm"
+        if model_type and not mlx_vlm_supports_model_type(model_type):
+            logger.info(
+                f"Model type '{model_type}' has a vision sub-config but "
+                "mlx-vlm cannot load it yet — treating as LLM (text path)"
+            )
+        else:
+            return "vlm"
 
     # Check for audio models — architectures take priority over model_type.
     # Only top-level architectures/model_type are inspected; nested audio_config
