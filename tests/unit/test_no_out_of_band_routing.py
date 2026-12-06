@@ -721,6 +721,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # training job whose process RSS stays over the limit; never
         # selects a model, parser, or routing tier.
         "FUSION_MLX_TRAIN_HARD_STOP_RSS_GB",
+        # #1877: host free-memory floor enforced during training rollout
+        # generation (fusion_mlx/training/abort.py). Pure safety knob —
+        # aborts a job cooperatively when host free memory drops below the
+        # floor; never selects a model, parser, or routing tier.
+        "FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB",
         # #1192: FD watchdog pressure thresholds (fusion_mlx/fd_watchdog.py).
         # Fractions of RLIMIT_NOFILE deciding when the watchdog warns and
         # when NEW streams are rejected; pure fd-capacity knob (#1192).
