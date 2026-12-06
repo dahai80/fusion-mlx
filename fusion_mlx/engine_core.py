@@ -1802,6 +1802,35 @@ class EngineCore:
         outputs = [self.scheduler.step()]
         if max_steps <= 1:
             return outputs
+        if not self._burst_ttft_flush_enabled():
+            return self._burst_extend(outputs, max_steps)
+        # TTFT flush (#1879 first-burst finding): a burst holds its outputs
+        # on the executor thread until all max_steps run or the budget
+        # elapses, so a request's first token waits (burst-1) extra decode
+        # steps (~8.5ms each at 16 steps on M5 Max). When any step just
+        # produced the first token of a request, return immediately so the
+        # engine loop flushes it; later bursts run full length for
+        # throughput.
+        if self._burst_has_first_token(outputs[-1]):
+            return outputs
+        return self._burst_extend(outputs, max_steps)
+
+    def _burst_ttft_flush_enabled(self) -> bool:
+        return os.environ.get("FUSION_DECODE_BURST_TTFT_FLUSH", "1") not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+
+    @staticmethod
+    def _burst_has_first_token(last_output) -> bool:
+        for req_output in getattr(last_output, "outputs", None) or []:
+            if getattr(req_output, "completion_tokens", 0) == 1:
+                return True
+        return False
+
+    def _burst_extend(self, outputs: list, max_steps: int) -> list:
         running = getattr(self.scheduler, "running", None)
         single = running is None or len(running) <= 1
         budget = (
@@ -1820,6 +1849,8 @@ class EngineCore:
                 or last.prefill_eviction_request is not None
                 or time.monotonic() >= deadline
             ):
+                break
+            if self._burst_ttft_flush_enabled() and self._burst_has_first_token(last):
                 break
             # P2-03 (#0909 audit): if the Nth step raises, deliver the
             # N-1 already-generated outputs instead of losing them.
