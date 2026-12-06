@@ -161,18 +161,40 @@ def _gather_kv_cache_dtype_inputs(model_name: str) -> tuple[dict | None, dict | 
         from huggingface_hub import try_to_load_from_cache as _cache_lookup
 
         hf_path = (alias_meta or {}).get("hf_path") or model_name
+        cached = None
         if hf_path:
             if _os.path.isdir(hf_path):
                 # Local model directory (e.g. a side-loaded checkpoint):
                 # try_to_load_from_cache only knows the HF hub cache
                 # layout and would return None for a plain path.
                 local_cfg = _os.path.join(hf_path, "config.json")
-                cached = local_cfg if _os.path.exists(local_cfg) else None
+                if _os.path.exists(local_cfg):
+                    cached = local_cfg
             else:
                 cached = _cache_lookup(repo_id=hf_path, filename="config.json")
-            if cached and _os.path.exists(cached):
-                with open(cached) as fh:
-                    hf_cfg = _json.load(fh)
+                if not isinstance(cached, str):
+                    # Test seams (and any future stub) may return a mock;
+                    # only a real path is usable here.
+                    cached = None
+        if cached is None:
+            # Aliased names resolve to the local model store at serve
+            # time (``~/.fusion-mlx/models/<name>``, often a symlink).
+            # Without this probe the safelist runs with hf_cfg=None and a
+            # private/store-only model silently misses its
+            # sliding-window/MLA/GDN downgrade (measured on Inkling-2:
+            # bf16 expected, int4 served).
+            store_cfg = _os.path.join(
+                _os.path.realpath(
+                    _os.path.expanduser(_os.path.join("~", ".fusion-mlx", "models"))
+                ),
+                model_name,
+                "config.json",
+            )
+            if _os.path.exists(store_cfg):
+                cached = store_cfg
+        if cached and _os.path.exists(cached):
+            with open(cached) as fh:
+                hf_cfg = _json.load(fh)
     except Exception:
         hf_cfg = None
 
