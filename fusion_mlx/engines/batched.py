@@ -419,6 +419,28 @@ class BatchedEngine(BaseEngine):
                 self._inkling2_flag = False
         return self._inkling2_flag
 
+    def _model_is_qwen4(self) -> bool:
+        # qwen4_moe wraps every full-attention layer KV in
+        # CacheList(KVCache(), KVCache()) — main + QSA indexer. The TQ
+        # quantized-KV wrap does not support the CacheList slot layout
+        # (same class as #1782), and the QSA indexer needs raw fp cache
+        # rows: it writes pooled block keys back into cache.values and
+        # slices update_and_fetch results directly.
+        if getattr(self, "_qwen4_flag", None) is None:
+            try:
+                import json
+                from pathlib import Path
+
+                cfg = (
+                    json.loads((Path(self._model_name) / "config.json").read_text())
+                    if Path(self._model_name).is_dir()
+                    else {}
+                )
+                self._qwen4_flag = cfg.get("model_type") == "qwen4_moe"
+            except Exception:
+                self._qwen4_flag = False
+        return self._qwen4_flag
+
     def _turboquant_should_enable(self) -> bool:
         # Decision for the post-load TurboQuant KV block. No explicit
         # setting auto-enables for eligible models, with two stand-downs:
@@ -437,6 +459,12 @@ class BatchedEngine(BaseEngine):
             logger.info(
                 "TurboQuant KV cache disabled: Inkling-2 CacheList KV layout "
                 "unsupported (#1782)"
+            )
+            return False
+        if self._model_is_qwen4():
+            logger.info(
+                "TurboQuant KV cache disabled: qwen4_moe CacheList KV + QSA "
+                "indexer needs raw fp cache rows"
             )
             return False
         tq_explicit = self._turboquant_explicit()

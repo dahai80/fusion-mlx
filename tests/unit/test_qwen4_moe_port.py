@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Offline unit tests for the vendored qwen4_moe port: tiny dims, no weights.
 
+import importlib
+
 import mlx.core as mx
 
 from fusion_mlx.patches.qwen4 import apply_qwen4_patch
@@ -212,3 +214,24 @@ def test_sanitize_applies_mtp_fold_and_block_inject_merge():
     assert "mtp.layers.0.attn_hyper_connection.block_inject_weight.weight" not in out
     merged = out["mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight"]
     assert merged.shape == (10, hc_dim)
+
+
+def test_dispatch_wrapper_forwards_to_vendored_module():
+    from fusion_mlx.patches.qwen4.inject import (
+        inject_qwen4_mtp,
+        validate_qwen4_mtp,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+    assert validate_qwen4_mtp(model) is True
+    assert inject_qwen4_mtp(model) is True
+    assert hasattr(model, "mtp")
+
+
+def test_mtp_dispatch_table_resolves_wrapper_module():
+    from fusion_mlx.speculative.mtp import dispatch
+
+    module_path, func_name = dispatch._MTP_INJECT_DISPATCH["qwen4_moe"]
+    mod = importlib.import_module(module_path)
+    assert callable(getattr(mod, func_name))
