@@ -60,14 +60,19 @@ def fake_gen(head, hidden=8, taps=2, block=8):
 
 
 def make_stream():
-    # cycle0: anchor out[0], accepted 2 of [5,6,7], bonus 9 -> consumes 3
-    # cycle1: copied, accepted 1 -> consumes 2 (no training)
-    # cycle2: anchor out[5], accepted 1 of [11,12], bonus 13 -> consumes 2
-    output_ids = [1, 5, 6, 9, 4, 11, 11, 13, 8, 9, 10]
+    # Harvest contract: "accepted" counts COMMITTED tokens of the cycle
+    # (real accepts + the correction token), matching omx_generator's
+    # "accepted": len(out) recording.
+    # cycle0: anchor out[0], 2 of [5,6,7] accepted + correction 9 ->
+    #         committed 3, consumes out[1:4]
+    # cycle1: copied, committed 1 -> consumes out[4] (no training)
+    # cycle2: anchor out[4], 1 of [11,12] accepted + correction 13 ->
+    #         committed 2, consumes out[5:7]
+    output_ids = [1, 5, 6, 9, 4, 11, 13, 8, 9, 10]
     cycles = [
-        {"proposed": [5, 6, 7], "accepted": 2, "copied": False},
+        {"proposed": [5, 6, 7], "accepted": 3, "copied": False},
         {"proposed": [4, 4, 4], "accepted": 1, "copied": True},
-        {"proposed": [11, 12], "accepted": 1, "copied": False},
+        {"proposed": [11, 12], "accepted": 2, "copied": False},
     ]
     return output_ids, cycles
 
@@ -80,7 +85,27 @@ def test_replay_trains_only_drafter_cycles():
     stats = replay_cycles(gen, output_ids, cycles, opt)
     assert stats is not None
     assert stats["n_cycles"] == 2
+    # accept reports real accepts per trainable cycle (2 + 1) / 2
     assert stats["accept"] == pytest.approx(1.5)
+
+
+def test_replay_committed_consumption_alignment():
+    # A committed-1 cycle (all proposals rejected, bonus only) must
+    # consume exactly one token, and the next cycle's anchor must line up
+    # with the drift guard — the old real-accept reading of "accepted"
+    # double-counted the correction token and skipped every stream.
+    head, _ = tiny_head()
+    gen = fake_gen(head)
+    output_ids = [1, 7, 5, 6, 2]
+    cycles = [
+        {"proposed": [7, 8], "accepted": 1, "copied": False},
+        {"proposed": [5, 6], "accepted": 2, "copied": False},
+    ]
+    opt = Adam(0.0)
+    stats = replay_cycles(gen, output_ids, cycles, opt)
+    assert stats is not None
+    assert stats["n_cycles"] == 2
+    assert stats["accept"] == pytest.approx(0.5)
 
 
 def test_replay_updates_head_params():
@@ -163,7 +188,7 @@ def test_replay_stream_grads_end_to_end():
         "prompt_ids": [1, 2, 3],
         "output_ids": [1, 5, 6, 9, 4],
         "n_cycles": 1,
-        "cycles": [{"proposed": [5, 6, 7], "accepted": 2, "copied": False}],
+        "cycles": [{"proposed": [5, 6, 7], "accepted": 3, "copied": False}],
     }
     opt = Adam(0.01)
     stats = replay_stream_grads(gen, stream, opt)
@@ -177,6 +202,6 @@ def test_replay_stream_rejects_first_token_mismatch():
     stream = {
         "prompt_ids": [1, 2, 3],
         "output_ids": [1, 5, 6],
-        "cycles": [{"proposed": [5], "accepted": 1, "copied": False}],
+        "cycles": [{"proposed": [5, 6], "accepted": 2, "copied": False}],
     }
     assert replay_stream_grads(gen, stream, Adam(0.01)) is None
