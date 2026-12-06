@@ -41,6 +41,13 @@ class Inkling2OmlxGenerator:
     """Single-stream propose-verify generator for Inkling-2 + DSpark draft
     on the oMLX row-exact backend."""
 
+    # Verify qmm dispatch mode: "row_exact" (default) reproduces one-row
+    # decode arithmetic on every verify row (spec output equals plain
+    # decode byte for byte, at per-row cost); "route" dispatches multi-row
+    # projections to the vendored batched vk/mma kernels like the oMLX
+    # inkling2 serving path does (stock multi-row rounding, batched cost).
+    VERIFY_QMM_ROUTE = os.environ.get("FUSION_INKLING2_VERIFY_QMM", "row_exact")
+
     def __init__(self, target_model, tokenizer, draft_model):
         self.model = target_model
         self.tokenizer = tokenizer
@@ -88,10 +95,14 @@ class Inkling2OmlxGenerator:
 
     # ---------- target forward ----------
 
-    def _target_forward(self, tokens, caches, row_exact: bool = False):
+    def _target_forward(
+        self, tokens, caches, row_exact: bool = False, qmm_route: bool = False
+    ):
         # Verify rows must equal serial decode rows: the multi-row forward
         # runs one-row decode arithmetic per row only while row-exact is
         # armed; the plain prefill and single-token forwards stay unarmed.
+        # qmm_route arms the batched vk/mma verify kernels instead (oMLX
+        # inkling2 serving regime: multi-row rounding, batched cost).
         import os as _os
 
         _dbg = _os.environ.get("FUSION_INKLING2_DEBUG") == "1"
@@ -99,7 +110,10 @@ class Inkling2OmlxGenerator:
 
         if _dbg:
             _f0 = _t.perf_counter()
-        set_verify_qmm_armed(row_exact, row_exact=row_exact)
+        if qmm_route:
+            set_verify_qmm_armed(True, row_exact=False)
+        else:
+            set_verify_qmm_armed(row_exact, row_exact=row_exact)
         if _dbg:
             _f1 = _t.perf_counter()
         try:
@@ -465,7 +479,10 @@ class Inkling2OmlxGenerator:
         k = int(props_arr.shape[0])
         anchor_arr = mx.array([anchor], dtype=mx.int32)
         v_visits, v_final, v_logits = self._target_forward(
-            mx.concatenate([anchor_arr, props_arr])[None], caches, row_exact=True
+            mx.concatenate([anchor_arr, props_arr])[None],
+            caches,
+            row_exact=self.VERIFY_QMM_ROUTE != "route",
+            qmm_route=self.VERIFY_QMM_ROUTE == "route",
         )
         # One host sync for the whole cycle: accept count computed on
         # device as the prefix-match length, so the draft chain never
