@@ -1295,6 +1295,11 @@ def inject_qwen4_mtp(
         return False
     if getattr(model, "mtp", None) is not None:
         logger.info("[qwen4-mtp] native MTP head present with checkpoint weights")
+        # BatchGenerator and the scheduler's per-request router gate MTP
+        # decode on this per-instance marker (same contract as the qwen3.5
+        # vendored model); without it the router downgrades qwen4 to n-gram
+        # suffix even after a successful dispatch injection.
+        model._fusion_mlx_mtp_decode_enabled = True
         return True
     if not allow_random_init:
         logger.warning(
@@ -1305,6 +1310,7 @@ def inject_qwen4_mtp(
 
     model.mtp = MTPHead(_build_mtp_text_args(text_args))
     mx.eval(model.mtp.parameters())
+    model._fusion_mlx_mtp_decode_enabled = True
     logger.warning("[qwen4-mtp] RANDOM-init MTP head (accept ~0%%); test-only path")
     return True
 
