@@ -116,7 +116,7 @@
   "patches/qwen3_6_nested_visual.py": "adcec0b56bd3808694a302386206c5f8dafb59a0af55ec29d8344953f56c631d",
   "patches/qwen4/__init__.py": "f5a81fe87b8fb5dec762b268426fd13ce28f6c48017dd2d860ef52f8e7391432",
   "patches/qwen4/inject.py": "a444d6956460ea77f7f9fc26079e5630c9af3639c96d8cff837516691fc10965",
-  "patches/qwen4/qwen4_moe_model.py": "c51dfe8d74209aac3a0337bd350530e5d90b6bee685e7190c9c8a8720e044c5b",
+  "patches/qwen4/qwen4_moe_model.py": "9a8d231d0db88534c30fca1a7ad75eb1640d9b9b33a1858a4bad89c60c917fd2",
   "patches/registry.py": "676ba46d2f37c44b9234d7629c7b7191ed84784121ad2a6216a0a0138dc44717",
   "patches/specprefill.py": "9e1f62b88ca7a30aae2cad4a1db40ae9aa1c1e15300596d6fa9231783b71dcfe",
   "patches/step3p7/__init__.py": "8a56179a95ab061baf2a24c5e825e54756863308786636f512e97936dd9daa61",
