@@ -4,6 +4,24 @@
     "" : {
 
     },
+    "server.host.unsupported" : {
+      "comment" : "Listen-address popup entry for a saved non-loopback address the engine refuses; placeholder is the address",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (legacy, no longer supported)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（旧设置，已不再支持）"
+          }
+        }
+      }
+    },
     "—" : {
 
     },
@@ -10881,24 +10899,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "处理中…"
-          }
-        }
-      }
-    },
-    "server.host.all_networks" : {
-      "comment" : "Listen-address popup option for binding to all interfaces",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "0.0.0.0 (All networks)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "0.0.0.0（所有网络）"
           }
         }
       }
