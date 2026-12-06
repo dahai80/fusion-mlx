@@ -128,9 +128,14 @@ class Qwen3TPShard:
         out = out * in_range[..., None].astype(out.dtype)
         return reduce(out)
 
-    def logits(self, hidden, reduce):
-        # Local vocab columns only [B, S, local_vocab].
-        return reduce(hidden @ self.embed.T)
+    def logits(self, hidden):
+        # LOCAL vocab columns only [B, S, local_vocab]. NEVER reduce here:
+        # vocab-parallel logits are CONCAT across ranks (all_gather in the
+        # sampler / emulated_step_logits), never all_sum — all_sum over
+        # disjoint column ranges leaves every rank an identical view of
+        # only its own shard (rank r's columns are zeros on the others),
+        # silently halving the sampling vocab on tp>1.
+        return hidden @ self.embed.T
 
     def attention(self, blk, x, cos, sin, reduce, cache=None, layer_idx=0):
         cfg = self.cfg
@@ -193,7 +198,7 @@ class Qwen3TPShard:
         # Decode step: S == 1 (or a small chunk), full history from cache.
         # Returns the LOCAL logit shard [B, S, local_vocab].
         hidden = self.forward_hidden(ids, reduce, start_pos=cache.offset, cache=cache)
-        return self.logits(hidden, reduce)
+        return self.logits(hidden)
 
 
 def emulated_forward_hidden(shards, ids, caches, start_pos=0):
@@ -236,4 +241,4 @@ def emulated_step_logits(shards, ids, caches):
     # ranges) — never a plain sum, which would collide column ranges.
     hidden = emulated_forward_hidden(shards, ids, caches, start_pos=caches[0].offset)
     ident = lambda o: o
-    return mx.concatenate([s.logits(hidden, ident) for s in shards], axis=-1)
+    return mx.concatenate([s.logits(hidden) for s in shards], axis=-1)

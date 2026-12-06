@@ -56,7 +56,7 @@ def forward_emulated(shards, ids):
     x = _rn(x, shards[0].norm_w, cfg.rms_norm_eps)
     # Vocab-parallel logits: concat local columns (all_sum only within a
     # rank's head/proj partials; column ranges are disjoint).
-    logits = mx.concatenate([s.logits(x, lambda t: t) for s in shards], axis=-1)
+    logits = mx.concatenate([s.logits(x) for s in shards], axis=-1)
     return logits
 
 
@@ -75,7 +75,7 @@ def main():
         ref = Qwen3TPShard(cfg1, ref_params, 0, 1)
         ids = make_ids(cfg1.vocab, args.tokens, 20261204)
         ref_hidden = ref.forward_hidden(ids, lambda t: t)
-        ref_logits = ref.logits(ref_hidden, lambda t: t)
+        ref_logits = ref.logits(ref_hidden)
         mx.eval(ref_logits)
         print(f"[tp1 reference] built in {time.perf_counter() - t0:.1f}s", flush=True)
 
@@ -108,7 +108,7 @@ def main():
         hidden = shard.forward_hidden(ids, reduce_fn)
         # Vocab-parallel logits: local columns are disjoint -> all_gather +
         # concat (all_sum would be wrong here).
-        local_logits = shard.logits(hidden, lambda t: t)
+        local_logits = shard.logits(hidden)
         gathered = mx.distributed.all_gather(local_logits, group=group)
         tp_logits = mx.concatenate([gathered[i] for i in range(tp)], axis=-1)
         mx.eval(tp_logits)
@@ -119,7 +119,7 @@ def main():
             _, ref_params = shard_qwen3(args.model_dir, 0, 1)
             ref = Qwen3TPShard(cfg1, ref_params, 0, 1)
             ref_hidden = ref.forward_hidden(ids, lambda t: t)
-            ref_logits = ref.logits(ref_hidden, lambda t: t)
+            ref_logits = ref.logits(ref_hidden)
             mx.eval(ref_logits)
 
     if args.mode == "distributed" and rank != 0:

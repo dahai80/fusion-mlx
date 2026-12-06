@@ -505,6 +505,7 @@ def __init__(
             ),
             eos_token_id=int(eos_id) if eos_id is not None else -1,
             watchdog=watchdog,
+            vocab_starts=tuple(r * per for r in range(self.config.tp_size)),
         )
         logger.info(
             "tp driver online: rank %d/%d vocab [%d, %d)",

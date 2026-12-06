@@ -69,8 +69,17 @@ def greedy_next_token(logits_shard, group):
     # logits can be negative.
     masked = mx.where(logits_shard == m, logits_shard, mx.array(-mx.inf))
     local_ids = mx.argmax(masked, axis=-1, keepdims=True)
-    # all_gather (max, local_id) pairs — small fixed cost.
-    pairs = mx.concatenate([m, local_ids.astype(mx.float32)], axis=-1)
+    # Per-rank second-largest value: lets the reducer derive the GLOBAL
+    # top1-top2 margin (fork audit, plan dual-track gate) from the same
+    # gather — a shard's runner-up only matters when its max is the global
+    # top1, and the 2*tp value pool covers exactly that.
+    sorted_vals = mx.sort(logits_shard, axis=-1)
+    m2 = sorted_vals[:, -2:-1]
+    # all_gather (local_max, local_id, second_max) triples — small fixed
+    # cost. Column 0 stays LOCAL (pre-all_max): the reducer derives both
+    # the winner and the global top1-top2 margin from the 2*tp value pool;
+    # the all_max result m is only used for masking above.
+    pairs = mx.concatenate([local_max, local_ids.astype(mx.float32), m2], axis=-1)
     gathered = mx.distributed.all_gather(pairs, group=group)
     return gathered  # every rank reduces identically, deterministically
 
