@@ -24,7 +24,6 @@ _SUPPORTED_MODEL_TYPES: frozenset[str] = frozenset(
         "qwen3_5_moe",
         "qwen4_moe",
         "gemma4_unified",
-        "qwen4_moe",
     }
 )
 
