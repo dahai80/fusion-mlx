@@ -274,6 +274,12 @@ class BoundarySnapshotSSDStore:
         self._write_queue: queue.Queue = queue.Queue(
             maxsize=_DEFAULT_MAX_PENDING_WRITES
         )
+        # Per-request rmtree ops drained by the writer thread between
+        # write items. cleanup_request() must never block the scheduler
+        # on _writer_busy — measured (#1879): the writer spends ~1s per
+        # item serializing the next request's ~50-60MB snapshot, so a
+        # blocking acquire stalled the scheduler ~0.9s per request.
+        self._cleanup_queue: queue.Queue = queue.Queue()
         self._shutdown = threading.Event()
         # Held by the writer for the duration of each item's processing.
         # cleanup_all() acquires it after draining the queue so the writer
@@ -540,18 +546,15 @@ class BoundarySnapshotSSDStore:
         :class:`fusion_mlx.scheduler.Scheduler` defers this call until the
         ``store_future`` for ``request_id`` is done.
 
-        Acquires ``_writer_busy`` after marking the request cancelled so
-        the writer thread can finish any item it is mid-processing first.
-        Without this barrier the writer can pull an item, ``mkdir`` the
-        request directory, write its temp file, then ``os.rename`` it
-        into the final path *after* we have rmtree'd — leaving an
-        orphaned file behind. The ``_cancelled_requests`` counter (held
-        under ``_cancelled_lock``) catches the late-rename case if
-        ``_writer_busy.acquire`` times out.
-
-        Bounded with a timeout so a stuck I/O on the writer thread
-        cannot deadlock request abort paths (called from scheduler's
-        hot path at ~3 sites).
+        Marks the request cancelled, then hands the ``rmtree`` to the
+        writer thread via ``_cleanup_queue`` (non-blocking). The writer
+        serializes the removal with in-flight write items under
+        ``_writer_busy``, so a late ``os.rename`` cannot recreate files
+        after the removal runs — the same guarantee the old blocking
+        ``_writer_busy.acquire`` provided, without stalling the caller
+        (scheduler hot path) while the writer serializes a large
+        snapshot (~1s per item, #1879). If the writer thread is dead,
+        removal runs inline.
 
         The cancelled-counter is bumped additively and only when at
         least one pending item exists for the rid — see the inline
@@ -615,42 +618,34 @@ class BoundarySnapshotSSDStore:
         with self._registry_lock:
             self._file_registry.pop(request_id, None)
 
-        # Wait briefly for the writer to finish any item it had already
-        # pulled. If it's genuinely stuck (slow disk, dead thread) fall
-        # back to the cancelled-counter rescue rather than blocking the
-        # caller.
-        acquired = self._writer_busy.acquire(timeout=self._CLEANUP_REQUEST_TIMEOUT_S)
-        try:
-            # Remove files.
-            req_dir = self._snapshot_dir / request_id
-            if req_dir.exists():
-                try:
-                    shutil.rmtree(req_dir)
-                except Exception as e:
-                    logger.debug(
-                        "Failed to clean up snapshots for %s: %s", request_id, e
-                    )
-        finally:
-            if acquired:
-                self._writer_busy.release()
-                # Counter entry has done its job — we own the lock so all
-                # _is_cancelled-gated work has either run or skipped. Drop
-                # the counter so a future racing save() can't leave it
-                # elevated forever. CRITICAL: only pop on the acquired
-                # path. On timeout the writer is still mid-item and may
-                # not yet have consulted ``_is_cancelled``; popping here
-                # would defeat the late-rename rescue that the docstring
-                # advertises as the timeout-fallback safety net.
-                with self._cancelled_lock:
-                    self._cancelled_requests.pop(request_id, None)
-            else:
-                logger.warning(
-                    "cleanup_request(%s): writer thread did not yield "
-                    "within %.1fs; relying on cancelled-counter rescue "
-                    "for late-rename safety",
-                    request_id,
-                    self._CLEANUP_REQUEST_TIMEOUT_S,
-                )
+        # Hand the rmtree to the writer thread instead of blocking on
+        # _writer_busy. The old blocking acquire (timeout 2.0s) stalled
+        # the scheduler hot path for ~0.9s per request whenever the
+        # writer was mid-item (#1879). FIFO serialization on the writer
+        # thread gives the same late-rename safety by construction: by
+        # the time the op runs, every write item enqueued before this
+        # cleanup has consulted ``_is_cancelled`` (and been decremented
+        # from the counter), so popping the counter here matches the
+        # old acquired-path semantics. If the writer thread is dead,
+        # remove inline — there is no writer left to race.
+        if self._writer_thread.is_alive():
+            self._cleanup_queue.put_nowait(request_id)
+        else:
+            logger.warning(
+                "cleanup_request(%s): writer thread dead — removing files inline",
+                request_id,
+            )
+            self._rmtree_request_dir(request_id)
+            with self._cancelled_lock:
+                self._cancelled_requests.pop(request_id, None)
+
+    def _rmtree_request_dir(self, request_id: str) -> None:
+        req_dir = self._snapshot_dir / request_id
+        if req_dir.exists():
+            try:
+                shutil.rmtree(req_dir)
+            except Exception as e:
+                logger.debug("Failed to clean up snapshots for %s: %s", request_id, e)
 
     def cleanup_all(self) -> None:
         """Delete all snapshot files (for reset/startup).
@@ -742,6 +737,14 @@ class BoundarySnapshotSSDStore:
         except queue.Full:
             pass
         self._writer_thread.join(timeout=5.0)
+        # Writer may have exited on the sentinel with cleanup ops still
+        # queued — drain them inline (no writer left to race).
+        while True:
+            try:
+                request_id = self._cleanup_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._rmtree_request_dir(request_id)
         if self._prefix_persist and self._prefix_writer_thread is not None:
             self._prefix_shutdown.set()
             if self._prefix_write_queue is not None:
@@ -1280,19 +1283,38 @@ class BoundarySnapshotSSDStore:
         while not self._shutdown.is_set():
             try:
                 item = self._write_queue.get(timeout=1.0)
+                got_item = True
             except queue.Empty:
-                continue
+                got_item = False
 
-            if item is None:  # Sentinel
-                break
+            if got_item:
+                if item is None:  # Sentinel
+                    break
 
-            # Hold _writer_busy for the entire item's lifetime so
-            # cleanup_all() can serialize with us — otherwise it can
-            # rmtree the snapshot directory while we're mid-write and
-            # we'd recreate ``req-X/`` underneath it, leaving an
-            # orphaned file after the cleanup returns.
+                # Hold _writer_busy for the entire item's lifetime so
+                # cleanup_all() can serialize with us — otherwise it can
+                # rmtree the snapshot directory while we're mid-write and
+                # we'd recreate ``req-X/`` underneath it, leaving an
+                # orphaned file after the cleanup returns.
+                with self._writer_busy:
+                    self._process_write_item(item)
+            # Deferred per-request cleanups run between items, under the
+            # same _writer_busy serialization as writes.
+            self._drain_cleanup_queue()
+
+    def _drain_cleanup_queue(self) -> None:
+        while True:
+            try:
+                request_id = self._cleanup_queue.get_nowait()
+            except queue.Empty:
+                return
             with self._writer_busy:
-                self._process_write_item(item)
+                self._rmtree_request_dir(request_id)
+                # All writes enqueued before this op already consulted
+                # the cancelled counter (FIFO); drop it so a future
+                # racing save() can't leave it elevated forever.
+                with self._cancelled_lock:
+                    self._cancelled_requests.pop(request_id, None)
 
     def _factorize_gdn_state_tensors(self, tensors_raw, metadata):
         """Replace dense GDN state tensors with low-rank factors (writer thread).
