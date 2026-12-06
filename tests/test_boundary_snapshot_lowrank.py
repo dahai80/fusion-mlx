@@ -132,6 +132,44 @@ def test_roundtrip_reconstruction_error_below_tail_energy():
     assert diff.max() / scale < 0.01
 
 
+def test_f32_source_state_roundtrip_bf16_factors():
+    # F32-source GDN states (real Kimi path: ssm accumulators stay F32)
+    # previously serialized F32 factors — ~31MB/request on Kimi-48B.
+    # Factors must now store BF16 (half the bytes) and reconstruction
+    # must widen back to F32 via the spec's orig_dtype.
+    import mlx.core as mx
+
+    store = BoundarySnapshotSSDStore(
+        base_dir=__import__("pathlib").Path("/tmp/fusion-mlx-test-lowrank"),
+        lowrank_gdn_state=True,
+    )
+    state = _make_gdn_state(seed=17).astype(mx.float32)
+    tensors_raw, metadata = _serialize(store, _make_extracted(state))
+    tensors_raw, metadata = store._factorize_gdn_state_tensors(
+        dict(tensors_raw), dict(metadata)
+    )
+    assert tensors_raw["layer_0_state_0_u"][1] == "BF16"
+    # BF16 factors: exactly half the F32 factor bytes (heads=4, floor
+    # rank 8, dim=128 -> 4*8*128*2).
+    assert len(tensors_raw["layer_0_state_0_u"][0]) == 4 * 8 * 128 * 2
+    assert len(tensors_raw["layer_0_state_0_v"][0]) == 4 * 8 * 128 * 2
+    spec = json.loads(_factorized_metadata_info(metadata)["lowrank_0"])
+    assert spec["orig_dtype"] == "F32"
+
+    rebuilt = store._deserialize(tensors_raw, metadata)
+    out = rebuilt[0]["state"][0]
+    assert out.dtype == mx.float32
+    diff = np.abs(
+        np.array(out.astype(mx.float32).tolist(), dtype=np.float64)
+        - np.array(state.astype(mx.float32).tolist(), dtype=np.float64)
+    )
+    scale = np.abs(np.array(state.astype(mx.float32).tolist(), dtype=np.float64)).max()
+    # BF16 factor rounding on top of 0.1% tail truncation stays near the
+    # BF16-source tolerance (probe9: generation robust to far larger).
+    assert diff.max() / scale < 0.02
+    store.shutdown()
+
+
 def test_rank_floor_respected():
     store = BoundarySnapshotSSDStore(
         base_dir=__import__("pathlib").Path("/tmp/fusion-mlx-test-lowrank"),
