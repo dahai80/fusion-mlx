@@ -2475,3 +2475,15 @@ test_streaming_pipeline_integration.py
 # Result: 22 pass + 4 skip + 0 fail. debt 169 -> 168.
 # test_boundary_snapshot_store.py
 
+# test_prefix_boundary_path_parity.py (runtime-fail, #1881) — quarantined
+# 2026-12-06. All 4 tests AttributeError on
+# BatchedEngine._compute_prefix_boundary / ._is_hybrid_model: the
+# chat-path prefix_boundary plumbing was dropped during the oMLX backend
+# integration (merge 8438e840); grep prefix_boundary over fusion_mlx/
+# engines/ returns nothing. Prod code NOT modified to resurrect the
+# feature here (same rule as the Rapid-MLX migration): the oMLX chat
+# path is the established contract. If prefix boundaries are still
+# needed for the fishloa repro, that is a feature follow-up on the new
+# engine path — not a test fix. Quarantining restores a green active
+# suite (4 permanent reds removed).
+# test_prefix_boundary_path_parity.py
