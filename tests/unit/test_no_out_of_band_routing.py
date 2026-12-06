@@ -478,6 +478,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # toggle for the snapshot writer only — never selects a model /
         # parser / tier.
         "FUSION_MLX_BOUNDARY_SNAPSHOT_LOWRANK",
+        # Short-prompt request-scoped snapshot skip threshold
+        # (config.py boundary_snapshot_min_prompt_tokens) — snapshot
+        # writer policy only, never selects model/routing.
+        "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS",
         # Default per-request ``max_tokens`` ceiling (request.py:11).
         # Request-validation default only — never chooses model/routing;
         # the explicit per-request value always wins.

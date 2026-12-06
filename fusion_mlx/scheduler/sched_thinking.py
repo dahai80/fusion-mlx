@@ -106,6 +106,10 @@ def _emit_prefill_boundary_snapshot(
         c if type(c).__name__ not in _KNOWN_SLICEABLE_CACHE_TYPES else None
         for c in prompt_cache
     ]
+    # #1879 follow-up: short-prompt skip policy — re-prefill is cheaper
+    # than the snapshot pipeline for short prompts.
+    if self._boundary_snapshot_skip_short_prompt(request):
+        return
     self._on_prefill_boundary_snapshot(
         request.request_id,
         snapshot_cache,
