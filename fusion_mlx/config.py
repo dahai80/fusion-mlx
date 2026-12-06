@@ -283,6 +283,14 @@ class SchedulerConfig:
     # shrink snapshots further at the cost of bit-exactness and need a
     # quality gate before production use.
     boundary_snapshot_lowrank_tail_energy: float = 1e-3
+    # Skip request-scoped boundary snapshots when the prompt is short enough
+    # that post-preemption re-prefill is cheaper than the snapshot pipeline
+    # (inference-thread extract + ~50MB writer item that cleanup_request
+    # usually cancels before the writer lands it on short requests — #1879
+    # follow-up measurement). 0 = policy disabled (current behavior).
+    # Cross-request value is unaffected: prefix persist (save_prefix) and
+    # tail snapshots (#1532) ignore this threshold.
+    boundary_snapshot_min_prompt_tokens: int = 0
     # GC / cache-clear cadence (steps between calls).
     gc_cleanup_interval: int = 0  # 0 = disabled
     mlx_cache_cleanup_interval: int = 256
@@ -369,6 +377,24 @@ class SchedulerConfig:
                         "FUSION_MLX_BOUNDARY_PREFIX_MAX_BYTES=%r is not an integer; "
                         "using the store default",
                         _env_mb,
+                    )
+        # Request-scoped snapshot skip threshold (#1879 follow-up). Env
+        # applies only when the field stayed at its default (0 = disabled),
+        # so programmatic callers are not overridden.
+        if self.boundary_snapshot_min_prompt_tokens == 0:
+            _env_spt = os.environ.get(
+                "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS", ""
+            )
+            if _env_spt.strip():
+                try:
+                    self.boundary_snapshot_min_prompt_tokens = max(
+                        0, int(_env_spt.strip())
+                    )
+                except ValueError:
+                    logger.warning(
+                        "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS=%r is not "
+                        "an integer; policy stays disabled",
+                        _env_spt,
                     )
         # #1606 admission guard knobs: an explicit constructor value wins;
         # FUSION_MLX_* env vars apply only when the field stayed at its

@@ -51,6 +51,36 @@ def _cache_list_needs_boundary_snapshot(self, cache_list: list[Any]) -> bool:
     )
 
 
+def _boundary_snapshot_skip_short_prompt(self, request: Any) -> bool:
+    """Return True when the request-scoped snapshot should be skipped.
+
+    Policy (#1879 follow-up): a request-scoped boundary snapshot costs an
+    inference-thread extract plus a ~50MB writer item, and on short requests
+    ``cleanup_request`` usually cancels the queued write before the writer
+    lands it — pure waste. When the prompt is short enough that a
+    post-preemption re-prefill is cheaper than that pipeline, skip the
+    snapshot entirely (no SSD write, no in-memory fallback); preemption
+    recovery re-prefills. Cross-request value (prefix persist, tail
+    snapshots) is unaffected — those paths do not consult this gate.
+    """
+    threshold = getattr(self.config, "boundary_snapshot_min_prompt_tokens", 0) or 0
+    if threshold <= 0 or request is None:
+        return False
+    prompt_ids = getattr(request, "prompt_token_ids", None)
+    if not prompt_ids:
+        return False
+    if len(prompt_ids) >= threshold:
+        return False
+    logger.debug(
+        "Skipping boundary snapshot for %s: prompt %d tokens < "
+        "boundary_snapshot_min_prompt_tokens=%d",
+        getattr(request, "request_id", "?"),
+        len(prompt_ids),
+        threshold,
+    )
+    return True
+
+
 def _on_prefill_boundary_snapshot(
     self,
     request_id: str,
@@ -217,6 +247,17 @@ def _maybe_capture_boundary_snapshot(self, request: Request, uid: int) -> None:
     if total_tokens <= 0 or total_tokens % block_size != 0:
         return
 
+    # #1879 follow-up: short-prompt skip policy — re-prefill is cheaper
+    # than the snapshot pipeline for short prompts. Only the request-scoped
+    # save is gated: prefix persist (save_prefix) carries cross-request
+    # value and its writes are not cancelled by cleanup_request, so when it
+    # is enabled we still extract and persist the prefix copy.
+    skip_request_scoped = self._boundary_snapshot_skip_short_prompt(request)
+    if skip_request_scoped and not getattr(
+        self.config, "boundary_prefix_persist", False
+    ):
+        return
+
     if not self._detect_boundary_snapshot_need():
         return
 
@@ -229,20 +270,30 @@ def _maybe_capture_boundary_snapshot(self, request: Request, uid: int) -> None:
 
     # Offload to SSD with in-memory fallback.
     if self._boundary_snapshot_store is not None:
-        with self._phase_timer("boundary_snapshot_save"):
-            saved = self._boundary_snapshot_store.save(
+        if skip_request_scoped:
+            # Policy skip: no request-scoped entry at all — preemption
+            # recovery re-prefills, which is cheaper for short prompts.
+            logger.debug(
+                "Boundary snapshot request-scoped save skipped for %s "
+                "(short-prompt policy) at %d tokens",
                 request.request_id,
                 total_tokens,
-                snapshot_cache,
-                self._extract_cache_states,
             )
-        if saved:
-            self._boundary_cache_snapshots[request.request_id][total_tokens] = None
         else:
-            # P2-18 (#0909 audit): deep copy to prevent mutation by later prefill.
-            self._boundary_cache_snapshots[request.request_id][total_tokens] = (
-                copy.deepcopy(snapshot_cache)
-            )
+            with self._phase_timer("boundary_snapshot_save"):
+                saved = self._boundary_snapshot_store.save(
+                    request.request_id,
+                    total_tokens,
+                    snapshot_cache,
+                    self._extract_cache_states,
+                )
+            if saved:
+                self._boundary_cache_snapshots[request.request_id][total_tokens] = None
+            else:
+                # P2-18 (#0909 audit): deep copy to prevent mutation by later prefill.
+                self._boundary_cache_snapshots[request.request_id][total_tokens] = (
+                    copy.deepcopy(snapshot_cache)
+                )
         # Cross-restart prefix persistence (issue #257): persist a prefix-keyed
         # snapshot so a future request or a restart with the same prompt prefix
         # can warm-start without re-prefilling. VLM image requests are skipped
