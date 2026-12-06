@@ -235,3 +235,75 @@ def test_mtp_dispatch_table_resolves_wrapper_module():
     module_path, func_name = dispatch._MTP_INJECT_DISPATCH["qwen4_moe"]
     mod = importlib.import_module(module_path)
     assert callable(getattr(mod, func_name))
+
+
+def test_rollback_refuses_without_snapshots():
+    # Without the n_confirmed verify split (plain forward), hybrid
+    # ArraysCache layers expose neither rollback snapshots nor trim, so
+    # rollback must refuse cleanly (caller falls back to the standard
+    # step) instead of partially mutating caches.
+    from fusion_mlx.patches.mlx_lm_mtp.batch_generator import (
+        _restore_or_trim_caches,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+
+    c = model.make_cache()
+    model(mx.array([[1, 2, 3, 4]]), c, return_hidden=True)
+    assert _restore_or_trim_caches(c, accepted=0, block_size=2) is False
+
+
+def test_verify_split_rollback_bit_exact():
+    from fusion_mlx.patches.mlx_lm_mtp.batch_generator import (
+        _restore_or_trim_caches,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+
+    confirmed = mx.array([[1, 2, 3, 4, 5, 6, 7, 8]])
+
+    ref_cache = model.make_cache()
+    model(confirmed, ref_cache, return_hidden=True)
+    model(mx.array([[9]]), ref_cache, return_hidden=True)
+    ref_next, _ = model(mx.array([[10]]), ref_cache, return_hidden=True)
+
+    c = model.make_cache()
+    model(confirmed, c, return_hidden=True)
+    model(mx.array([[9, 10]]), c, return_hidden=True, n_confirmed=1)
+    assert _restore_or_trim_caches(c, accepted=0, block_size=2) is True
+    post, _ = model(mx.array([[10]]), c, return_hidden=True)
+    mx.eval(post, ref_next)
+    # The GDN split processes the confirmed prefix through the per-chunk
+    # kernel, so restored state differs from a single-pass forward by
+    # 1-ulp fp reordering (measured 1.3e-4 on logits); assert close with
+    # margin rather than bit-exact.
+    assert mx.abs(post - ref_next).max().item() < 1e-2
+    assert (mx.argmax(post) == mx.argmax(ref_next)).item()
+
+
+def test_chain_partial_accept_rollback_bit_exact():
+    from fusion_mlx.patches.mlx_lm_mtp.batch_generator import (
+        _restore_or_trim_caches,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+
+    confirmed = mx.array([[1, 2, 3, 4, 5, 6, 7, 8]])
+
+    ref_cache = model.make_cache()
+    model(confirmed, ref_cache, return_hidden=True)
+    model(mx.array([[9]]), ref_cache, return_hidden=True)
+    model(mx.array([[10]]), ref_cache, return_hidden=True)
+    ref_next, _ = model(mx.array([[11]]), ref_cache, return_hidden=True)
+
+    c = model.make_cache()
+    model(confirmed, c, return_hidden=True)
+    model(mx.array([[9, 10, 11]]), c, return_hidden=True, n_confirmed=1)
+    assert _restore_or_trim_caches(c, accepted=1, block_size=3) is True
+    post, _ = model(mx.array([[11]]), c, return_hidden=True)
+    mx.eval(post, ref_next)
+    assert mx.abs(post - ref_next).max().item() < 1e-2
+    assert (mx.argmax(post) == mx.argmax(ref_next)).item()

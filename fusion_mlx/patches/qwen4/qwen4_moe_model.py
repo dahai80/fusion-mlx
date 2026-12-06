@@ -189,11 +189,46 @@ class GatedDeltaNet(nn.Module):
         )
         self.out_proj = nn.Linear(self.value_dim, d, bias=False)
 
+    def _process_chunk(
+        self,
+        qkv_chunk: mx.array,
+        a_chunk: mx.array,
+        b_chunk: mx.array,
+        conv_state: mx.array,
+        ssm_state: mx.array | None,
+        mask: mx.array | None,
+    ) -> tuple[mx.array, mx.array, mx.array]:
+        B, S_chunk = qkv_chunk.shape[:2]
+        conv_in = mx.concatenate([conv_state, qkv_chunk], axis=1)
+        new_conv_state = mx.contiguous(conv_in[:, -(self.conv_kernel_size - 1) :])
+        conv_out = nn.silu(self.conv1d(conv_in))
+
+        q, k, v = mx.split(conv_out, [self.key_dim, 2 * self.key_dim], axis=-1)
+        q = q.reshape(B, S_chunk, self.n_k, self.dk)
+        k = k.reshape(B, S_chunk, self.n_k, self.dk)
+        v = v.reshape(B, S_chunk, self.n_v, self.dv)
+        q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
+
+        out, new_ssm_state = gated_delta_update(
+            q,
+            k,
+            v,
+            a=a_chunk,
+            b=b_chunk,
+            A_log=self.A_log,
+            dt_bias=self.dt_bias,
+            state=ssm_state,
+            mask=mask,
+            use_kernel=not self.training,
+        )
+        return out, new_conv_state, new_ssm_state
+
     def __call__(
         self,
         x: mx.array,
         mask: mx.array | None = None,
         cache: Any | None = None,
+        n_confirmed: int = 0,
     ) -> mx.array:
         B, S, _ = x.shape
         mixed_qkv = self.in_proj_qkv(x)
@@ -206,36 +241,94 @@ class GatedDeltaNet(nn.Module):
             if (cache is not None and cache[0] is not None)
             else mx.zeros((B, self.conv_kernel_size - 1, self.conv_dim), dtype=x.dtype)
         )
+        ssm_state = cache[1] if cache is not None else None
+
+        if isinstance(mask, str):
+            mask = None
         if mask is not None:
             mixed_qkv = mx.where(mask[..., None], mixed_qkv, 0)
-        conv_input = mx.concatenate([conv_state, mixed_qkv], axis=1)
+
+        if n_confirmed > 0 and n_confirmed < S:
+            mask_c = mask[:, :n_confirmed] if mask is not None else None
+            out_c, conv_c, ssm_c = self._process_chunk(
+                mixed_qkv[:, :n_confirmed],
+                a[:, :n_confirmed],
+                b[:, :n_confirmed],
+                conv_state,
+                ssm_state,
+                mask_c,
+            )
+            D = S - n_confirmed
+            if cache is not None:
+                cache.rollback_state = (conv_c, ssm_c)
+            if D > 1:
+                # Chain-of-K: per-position snapshots so a mid-chain reject
+                # can restore the state after any accepted prefix.
+                out_d_list = []
+                cur_conv, cur_ssm = conv_c, ssm_c
+                snap_list = []
+                for i in range(D):
+                    p = n_confirmed + i
+                    mask_i = mask[:, p : p + 1] if mask is not None else None
+                    out_i, cur_conv, cur_ssm = self._process_chunk(
+                        mixed_qkv[:, p : p + 1],
+                        a[:, p : p + 1],
+                        b[:, p : p + 1],
+                        cur_conv,
+                        cur_ssm,
+                        mask_i,
+                    )
+                    out_d_list.append(out_i)
+                    if i < D - 1:
+                        snap_list.append((cur_conv, cur_ssm))
+                out_d = mx.concatenate(out_d_list, axis=1)
+                conv_f, ssm_f = cur_conv, cur_ssm
+                if cache is not None:
+                    cache.rollback_state_list = snap_list
+            else:
+                mask_d = mask[:, n_confirmed:] if mask is not None else None
+                out_d, conv_f, ssm_f = self._process_chunk(
+                    mixed_qkv[:, n_confirmed:],
+                    a[:, n_confirmed:],
+                    b[:, n_confirmed:],
+                    conv_c,
+                    ssm_c,
+                    mask_d,
+                )
+            out = mx.concatenate([out_c, out_d], axis=1)
+        else:
+            lengths = cache.lengths if cache is not None else None
+            conv_input = mx.concatenate([conv_state, mixed_qkv], axis=1)
+            conv_f = None
+            if cache is not None:
+                conv_f = _keep_last(
+                    conv_input, n=self.conv_kernel_size - 1, lengths=lengths
+                )
+            conv_out = nn.silu(self.conv1d(conv_input))
+
+            q, k, v = mx.split(conv_out, [self.key_dim, 2 * self.key_dim], axis=-1)
+            q = q.reshape(B, S, self.n_k, self.dk)
+            k = k.reshape(B, S, self.n_k, self.dk)
+            v = v.reshape(B, S, self.n_v, self.dv)
+
+            q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
+
+            out, ssm_f = gated_delta_update(
+                q,
+                k,
+                v,
+                a=a,
+                b=b,
+                A_log=self.A_log,
+                dt_bias=self.dt_bias,
+                state=ssm_state,
+                mask=mask,
+                use_kernel=not self.training,
+            )
+
         if cache is not None:
-            n_keep = self.conv_kernel_size - 1
-            cache[0] = _keep_last(conv_input, n=n_keep, lengths=cache.lengths)
-        conv_out = nn.silu(self.conv1d(conv_input))
-
-        q, k, v = mx.split(conv_out, [self.key_dim, 2 * self.key_dim], axis=-1)
-        q = q.reshape(B, S, self.n_k, self.dk)
-        k = k.reshape(B, S, self.n_k, self.dk)
-        v = v.reshape(B, S, self.n_v, self.dv)
-
-        q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
-
-        state = cache[1] if cache is not None else None
-        out, state = gated_delta_update(
-            q,
-            k,
-            v,
-            a=a,
-            b=b,
-            A_log=self.A_log,
-            dt_bias=self.dt_bias,
-            state=state,
-            mask=mask,
-            use_kernel=not self.training,
-        )
-        if cache is not None:
-            cache[1] = state
+            cache[0] = conv_f
+            cache[1] = ssm_f
             cache.advance(S)
 
         return self.out_proj(self.norm(out, gate=z).reshape(B, S, -1))
@@ -677,6 +770,42 @@ class PLELayer(nn.Module):
             cache[2] = _keep_last(full, n=n, lengths=cache.lengths)
         return nn.silu(self.conv1d(full))
 
+    def forward_split(
+        self,
+        hidden: mx.array,
+        ids: mx.array,
+        cache: Any | None,
+        mask: mx.array | None,
+        n_confirmed: int,
+    ) -> tuple[mx.array, list | None, list | None]:
+        # MTP verify path: process the confirmed chunk, snapshot the
+        # mutable slots (2 = short-conv context, 3 = ngram history), then
+        # run draft positions one by one with a snapshot after each, so a
+        # mid-chain reject can restore PLE state after any accepted
+        # prefix. Slot snapshots are safe to keep: cache slots are
+        # replaced, never mutated in place.
+        S = hidden.shape[1]
+        D = S - n_confirmed
+
+        def _run(start: int, end: int) -> mx.array:
+            m = mask[:, start:end] if mask is not None else None
+            return self(hidden[:, start:end], ids[:, start:end], cache, mask=m)
+
+        out_c = _run(0, n_confirmed)
+        conf_snap = [(2, cache[2]), (3, cache[3])] if cache is not None else None
+        if D == 1:
+            out_d = _run(n_confirmed, S)
+            return mx.concatenate([out_c, out_d], axis=1), conf_snap, None
+
+        outs = []
+        snaps = []
+        for i in range(D):
+            p = n_confirmed + i
+            outs.append(_run(p, p + 1))
+            if i < D - 1 and cache is not None:
+                snaps.append([(2, cache[2]), (3, cache[3])])
+        return mx.concatenate([out_c] + outs, axis=1), conf_snap, snaps
+
 
 class GatedResidual(nn.Module):
     def __init__(self, args: TextArgs, *, use_combine: bool = True):
@@ -733,13 +862,26 @@ class DecoderLayer(nn.Module):
         conv_mask: mx.array | None,
         cache: Any | None,
         ids: mx.array,
+        n_confirmed: int = 0,
     ) -> mx.array:
         if self.ple is not None:
-            h = h + self.ple(h, ids, cache, mask=conv_mask)
+            if n_confirmed > 0 and n_confirmed < h.shape[1]:
+                ple_out, ple_conf_snap, ple_snaps = self.ple.forward_split(
+                    h, ids, cache, conv_mask, n_confirmed
+                )
+                if cache is not None:
+                    cache.rollback_ple_state = ple_conf_snap
+                    cache.rollback_ple_state_list = ple_snaps
+                h = h + ple_out
+            else:
+                h = h + self.ple(h, ids, cache, mask=conv_mask)
 
         x, inject = self.attn_hyper_connection(h)
         if self.layer_type == "linear_attention":
-            x = self.linear_attn(x, conv_mask, cache)
+            if n_confirmed:
+                x = self.linear_attn(x, conv_mask, cache, n_confirmed=n_confirmed)
+            else:
+                x = self.linear_attn(x, conv_mask, cache)
         else:
             x = self.self_attn(x, mask, cache)
         h = _inject(h, x, inject)
@@ -912,6 +1054,7 @@ class Qwen4MoeModel(nn.Module):
         cache: list[Any] | None = None,
         input_embeddings: mx.array | None = None,
         return_hidden: bool = False,
+        n_confirmed: int = 0,
     ) -> mx.array:
         h = self.embed_tokens(ids) if input_embeddings is None else input_embeddings
         if cache is None:
@@ -925,7 +1068,14 @@ class Qwen4MoeModel(nn.Module):
 
         h = mx.tile(h, (1, 1, self.hc))
         for layer, c in zip(self.layers, cache, strict=True):
-            h = layer(h, mask=mask, conv_mask=conv_mask, cache=c, ids=ids)
+            h = layer(
+                h,
+                mask=mask,
+                conv_mask=conv_mask,
+                cache=c,
+                ids=ids,
+                n_confirmed=n_confirmed,
+            )
         # The MTP draft head re-enters at full hc-bundle width, so it needs
         # the pre-mixer state; the mixer output is the lm_head input.
         pre_mixer = h
@@ -962,8 +1112,15 @@ class Model(nn.Module):
         cache: list[Any] | None = None,
         input_embeddings: mx.array | None = None,
         return_hidden: bool = False,
+        n_confirmed: int = 0,
     ) -> mx.array:
-        out, pre_mixer = self.model(inputs, cache, input_embeddings, return_hidden=True)
+        out, pre_mixer = self.model(
+            inputs,
+            cache,
+            input_embeddings,
+            return_hidden=True,
+            n_confirmed=n_confirmed,
+        )
         if self.args.text.tie_word_embeddings:
             logits = self.model.embed_tokens.as_linear(out)
         else:
