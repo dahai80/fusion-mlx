@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import math
+import os
 import weakref
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -30,19 +31,26 @@ import numpy as np
 from mlx_lm.models.base import BaseModelArgs
 from mlx_lm.models.cache import ArraysCache, KVCache
 
-from . import row_exact_gemv
+from . import cache as windows
+from . import expert_mma, fused, kernels, loopcd, row_exact_gemv, verify_experts
+from .loader import sanitize_weights
 from .moe_verify_gather import pair_order
 from .qwen35_verify_qmm import is_row_exact_armed
-from . import cache as windows
-from . import expert_mma, fused, kernels, loopcd, verify_experts
-from .loader import sanitize_weights
 from .vision import VisionArgs, VisionTower
 
 _NVFP4 = {"group_size": 16, "bits": 4, "mode": "nvfp4"}
 _MXFP8 = {"group_size": 32, "bits": 8, "mode": "mxfp8"}
 # ModelOpt NVFP4 tensor scale: amax / (FP8 E4M3 max * FP4 E2M1 max).
 _NVFP4_DENOMINATOR = 448.0 * 6.0
-_LONG_ATTENTION_MIN_KEYS = 32768
+# Minimum sequence length before full-attention verify rows dispatch to
+# the fused long-decode kernel instead of the banded SDPA path. The
+# fused kernel is byte-identical on real activations down to 8k keys
+# (rig parity check, 12-06) and wins 1.3-2.2x per call at 16k-64k, but
+# loses at 8k, so the default stays at the historical 32768 until the
+# e2e gate passes.
+_LONG_ATTENTION_MIN_KEYS = int(
+    os.environ.get("FUSION_INKLING2_LONG_ATTN_MIN_KEYS", "32768")
+)
 
 
 @dataclass
