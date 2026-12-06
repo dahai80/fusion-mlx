@@ -55,6 +55,13 @@ class GRPOConfig:
     # degenerate "proper escaping, proper escaping, ..." loops that collapsed
     # usable reward density to ~10-15% on live GRPO rounds.
     repetition_penalty: float = 1.1
+    # #1877: host free-memory floor enforced DURING rollout generation (the
+    # enforcer only reacts between iterations; a runaway rollout drove the
+    # host to 0% free mid-iteration). 0 = auto (follow
+    # FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB, else max(4GB, 5% of
+    # physical)). Explicit 0 here still follows the env/auto default — set
+    # the env knob to 0 to opt out globally.
+    generation_free_floor_gb: float = 0.0
 
     def __post_init__(self):
         # Fail visibly on unknown objectives (route handlers construct this
@@ -108,11 +115,14 @@ class GRPOTrainer:
     # advantages, and runs PPO-clipped policy-gradient updates against LoRA
     # params. Reference logprobs use a load-on-demand base model (evict after).
 
-    def __init__(self, model, tokenizer, model_path, config):
+    def __init__(self, model, tokenizer, model_path, config, job_id: str = ""):
         self.model = model
         self.tokenizer = tokenizer
         self.model_path = model_path
         self.config = config
+        # #1877: job id for the in-iteration memory/abort probe (empty when
+        # the trainer is driven outside a service, e.g. tests/scripts).
+        self.job_id = job_id
         self.optimizer = optim.AdamW(learning_rate=config.learning_rate)
         self._reward_history = []
 
@@ -140,6 +150,8 @@ class GRPOTrainer:
         # #1821: repetition-penalty logit processors gate the degenerate
         # repetition loops the raw-continuation sampler produced.
         from mlx_lm.generate import generate_step
+
+        from .abort import GENERATION_PROBE_EVERY_TOKENS, check_generation_memory
 
         completions = []
         prompt_arr = (
@@ -170,6 +182,13 @@ class GRPOTrainer:
                 tokens.append(tid)
                 if tid == self.tokenizer.eos_token_id:
                     break
+                # #1877: in-iteration memory probe — the enforcer only sees
+                # pressure between iterations; a long rollout (group_size x
+                # max_completion_len tokens) can starve the host unseen.
+                if len(tokens) % GENERATION_PROBE_EVERY_TOKENS == 0:
+                    check_generation_memory(
+                        self.job_id, self.config.generation_free_floor_gb
+                    )
             completions.append(tokens)
         return completions
 

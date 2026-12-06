@@ -38,6 +38,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Fixed
+- **GRPO rollout starvation of the host** (#1877): the memory enforcer only reacted between training iterations, so a long rollout (group_size × max_completion_len tokens) could drive the host to 0% free mid-iteration and swap-thrash the box. The rollout token loop now runs a cheap host free-memory probe every 64 tokens and aborts the job cooperatively (FAILED with a resumable reason) when free memory falls below a floor. New `GRPOConfig.generation_free_floor_gb` (0 = auto) and `FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB` (explicit 0 opts out; auto floor = max(4 GB, 5% of physical)). The probe also delivers cancel/abort requests mid-generation instead of waiting for the next iteration boundary.
+
 ### Changed
 - **macOS app: bilingual UI with live switching + out-of-box onboarding.** The app now ships full Simplified Chinese alongside English (1,074 strings) and switches instantly from the window toolbar, the Welcome window or the menubar's Language submenu — no relaunch, so the managed server keeps serving. Sidebar reordered by frequency of use (Overview → Models → Server → Tools → General). Welcome flow trimmed to intro → setup (now with download source) → your Mac → starter model → done; the last step opens the app on Downloads/Models instead of sending users to the web dashboard.
 
