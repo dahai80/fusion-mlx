@@ -182,9 +182,7 @@ def test_mtp_forward_shapes():
     assert mtp_logits.shape == (1, 1, 256)
     assert head_hidden.shape[-1] == hidden.shape[-1]
     # Feeding the head hidden back in must not crash on norm broadcast.
-    logits2 = model.mtp_forward(
-        head_hidden, mx.array([[7]]), model.make_mtp_cache()
-    )
+    logits2 = model.mtp_forward(head_hidden, mx.array([[7]]), model.make_mtp_cache())
     mx.eval(logits2)
     assert logits2.shape == (1, 1, 256)
     assert not mx.isnan(logits2).any().item()
