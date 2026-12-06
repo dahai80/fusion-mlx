@@ -6,6 +6,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _MTP_INJECT_DISPATCH: dict[str, tuple[str, str]] = {
+    "qwen4_moe": ("fusion_mlx.patches.qwen4.inject", "inject_qwen4_mtp"),
     "qwen3_5": ("fusion_mlx.speculative.mtp.qwen3_5_inject", "inject_mtp_support"),
     "qwen3_5_moe": ("fusion_mlx.speculative.mtp.qwen3_5_inject", "inject_mtp_support"),
     "gemma4_unified": (
@@ -15,6 +16,7 @@ _MTP_INJECT_DISPATCH: dict[str, tuple[str, str]] = {
 }
 
 _MTP_VALIDATE_DISPATCH: dict[str, tuple[str, str]] = {
+    "qwen4_moe": ("fusion_mlx.patches.qwen4.inject", "validate_qwen4_mtp"),
     "qwen3_5": ("fusion_mlx.speculative.mtp.qwen3_5_inject", "validate_mtp_support"),
     "qwen3_5_moe": (
         "fusion_mlx.speculative.mtp.qwen3_5_inject",

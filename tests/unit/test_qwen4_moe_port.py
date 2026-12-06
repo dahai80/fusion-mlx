@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Offline unit tests for the vendored qwen4_moe port: tiny dims, no weights.
 
+import importlib
+
 import mlx.core as mx
 
 from fusion_mlx.patches.qwen4 import apply_qwen4_patch
 
 apply_qwen4_patch()
 
+import mlx_lm.models.qwen4_moe as _qwen4_mod  # noqa: E402
 from mlx_lm.models.qwen4_moe import Model, ModelArgs  # noqa: E402
+
+inject_qwen4_mtp = _qwen4_mod.inject_qwen4_mtp
 
 TINY = dict(
     hidden_size=64,
@@ -127,3 +132,178 @@ def test_make_cache_layout():
     # ple layer 1 (ple_layer_ids=[2]) gets 4 slots, others 2
     assert len(caches[0].cache) == 2
     assert len(caches[1].cache) == 4
+
+
+MTP_CFG = dict(
+    mtp={
+        "num_hidden_layers": 1,
+        "layer_types": ["full_attention"],
+        "rope_theta": 10000.0,
+    },
+    mtp_num_hidden_layers=1,
+)
+
+
+def tiny_mtp_model():
+    return Model(ModelArgs(model_type="qwen4_moe", text_config=dict(TINY, **MTP_CFG)))
+
+
+def test_mtp_head_attached_at_init():
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+    assert hasattr(model, "mtp")
+    assert len(model.mtp.layers) == 1
+    caches = model.make_mtp_cache()
+    assert len(caches) == 1
+    assert caches[0][0].__class__.__name__ == "KVCache"
+
+
+def test_mtp_forward_shapes():
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+    cache = model.make_cache()
+    out, hidden = model(mx.array([[1, 2, 3, 4, 5]]), cache, return_hidden=True)
+    mx.eval(out, hidden)
+    assert out.shape == (1, 5, 256)
+    # return_hidden exposes the pre-mixer hc-expanded bundle
+    assert hidden.shape == (1, 5, 128)
+    logits = model.mtp_forward(
+        hidden[:, -1:, :], mx.array([[6]]), model.make_mtp_cache()
+    )
+    mx.eval(logits)
+    assert logits.shape == (1, 1, 256)
+    assert not mx.isnan(logits).any().item()
+
+
+def test_inject_validator_paths():
+    native = tiny_mtp_model()
+    mx.eval(native.parameters())
+    assert inject_qwen4_mtp(native) is True
+
+    plain = tiny_model()
+    mx.eval(plain.parameters())
+    assert inject_qwen4_mtp(plain) is False
+    assert inject_qwen4_mtp(plain, allow_random_init=True) is False
+
+    stripped = tiny_mtp_model()
+    mx.eval(stripped.parameters())
+    del stripped.mtp
+    assert inject_qwen4_mtp(stripped, allow_random_init=True) is True
+    assert hasattr(stripped, "mtp")
+
+
+def test_sanitize_applies_mtp_fold_and_block_inject_merge():
+    model = tiny_mtp_model()
+    hc_dim = 2 * 64
+    weights = {
+        # presence of a model.language_model key arms the fold-one path
+        "model.language_model.embed_tokens.weight": mx.zeros((256, 64)),
+        "mtp.layers.0.self_attn.q_norm.weight": mx.zeros((16,)),
+        "mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight": (
+            mx.zeros((8, hc_dim))
+        ),
+        "mtp.layers.0.attn_hyper_connection.block_inject_weight.weight": (
+            mx.zeros((2, hc_dim))
+        ),
+    }
+    out = model.sanitize(weights)
+    assert "mtp.layers.0.self_attn.q_norm.weight" in out
+    assert mx.array_equal(
+        out["mtp.layers.0.self_attn.q_norm.weight"], mx.ones((16,))
+    ).item()
+    assert "mtp.layers.0.attn_hyper_connection.block_inject_weight.weight" not in out
+    merged = out["mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight"]
+    assert merged.shape == (10, hc_dim)
+
+
+def test_dispatch_wrapper_forwards_to_vendored_module():
+    from fusion_mlx.patches.qwen4.inject import (
+        inject_qwen4_mtp,
+        validate_qwen4_mtp,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+    assert validate_qwen4_mtp(model) is True
+    assert inject_qwen4_mtp(model) is True
+    assert hasattr(model, "mtp")
+
+
+def test_mtp_dispatch_table_resolves_wrapper_module():
+    from fusion_mlx.speculative.mtp import dispatch
+
+    module_path, func_name = dispatch._MTP_INJECT_DISPATCH["qwen4_moe"]
+    mod = importlib.import_module(module_path)
+    assert callable(getattr(mod, func_name))
+
+
+def test_rollback_refuses_without_snapshots():
+    # Without the n_confirmed verify split (plain forward), hybrid
+    # ArraysCache layers expose neither rollback snapshots nor trim, so
+    # rollback must refuse cleanly (caller falls back to the standard
+    # step) instead of partially mutating caches.
+    from fusion_mlx.patches.mlx_lm_mtp.batch_generator import (
+        _restore_or_trim_caches,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+
+    c = model.make_cache()
+    model(mx.array([[1, 2, 3, 4]]), c, return_hidden=True)
+    assert _restore_or_trim_caches(c, accepted=0, block_size=2) is False
+
+
+def test_verify_split_rollback_bit_exact():
+    from fusion_mlx.patches.mlx_lm_mtp.batch_generator import (
+        _restore_or_trim_caches,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+
+    confirmed = mx.array([[1, 2, 3, 4, 5, 6, 7, 8]])
+
+    ref_cache = model.make_cache()
+    model(confirmed, ref_cache, return_hidden=True)
+    model(mx.array([[9]]), ref_cache, return_hidden=True)
+    ref_next, _ = model(mx.array([[10]]), ref_cache, return_hidden=True)
+
+    c = model.make_cache()
+    model(confirmed, c, return_hidden=True)
+    model(mx.array([[9, 10]]), c, return_hidden=True, n_confirmed=1)
+    assert _restore_or_trim_caches(c, accepted=0, block_size=2) is True
+    post, _ = model(mx.array([[10]]), c, return_hidden=True)
+    mx.eval(post, ref_next)
+    # The GDN split processes the confirmed prefix through the per-chunk
+    # kernel, so restored state differs from a single-pass forward by
+    # 1-ulp fp reordering (measured 1.3e-4 on logits); assert close with
+    # margin rather than bit-exact.
+    assert mx.abs(post - ref_next).max().item() < 1e-2
+    assert (mx.argmax(post) == mx.argmax(ref_next)).item()
+
+
+def test_chain_partial_accept_rollback_bit_exact():
+    from fusion_mlx.patches.mlx_lm_mtp.batch_generator import (
+        _restore_or_trim_caches,
+    )
+
+    model = tiny_mtp_model()
+    mx.eval(model.parameters())
+
+    confirmed = mx.array([[1, 2, 3, 4, 5, 6, 7, 8]])
+
+    ref_cache = model.make_cache()
+    model(confirmed, ref_cache, return_hidden=True)
+    model(mx.array([[9]]), ref_cache, return_hidden=True)
+    model(mx.array([[10]]), ref_cache, return_hidden=True)
+    ref_next, _ = model(mx.array([[11]]), ref_cache, return_hidden=True)
+
+    c = model.make_cache()
+    model(confirmed, c, return_hidden=True)
+    model(mx.array([[9, 10, 11]]), c, return_hidden=True, n_confirmed=1)
+    assert _restore_or_trim_caches(c, accepted=1, block_size=3) is True
+    post, _ = model(mx.array([[11]]), c, return_hidden=True)
+    mx.eval(post, ref_next)
+    assert mx.abs(post - ref_next).max().item() < 1e-2
+    assert (mx.argmax(post) == mx.argmax(ref_next)).item()

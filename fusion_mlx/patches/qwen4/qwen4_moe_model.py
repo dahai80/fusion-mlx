@@ -10,10 +10,12 @@
 # gather (decode) and masked-SDPA (prefill) paths.
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import mlx.core as mx
@@ -28,6 +30,8 @@ from .base import (
 from .cache import ArraysCache, CacheList, KVCache
 from .gated_delta import gated_delta_update, normalize_qk
 from .switch_layers import SwitchGLU
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["Model", "ModelArgs", "TextArgs"]
 
@@ -81,6 +85,8 @@ class TextArgs(BaseModelArgs):
     sparse_attention: bool = True
     sparse_prefill_min_context: int = 32768
     sparse_prefill_fused: bool = False
+    mtp: dict[str, Any] = field(default_factory=dict)
+    mtp_num_hidden_layers: int = 0
     rope_theta: float = field(init=False)
     partial_rotary_factor: float = field(init=False)
 
@@ -183,11 +189,46 @@ class GatedDeltaNet(nn.Module):
         )
         self.out_proj = nn.Linear(self.value_dim, d, bias=False)
 
+    def _process_chunk(
+        self,
+        qkv_chunk: mx.array,
+        a_chunk: mx.array,
+        b_chunk: mx.array,
+        conv_state: mx.array,
+        ssm_state: mx.array | None,
+        mask: mx.array | None,
+    ) -> tuple[mx.array, mx.array, mx.array]:
+        B, S_chunk = qkv_chunk.shape[:2]
+        conv_in = mx.concatenate([conv_state, qkv_chunk], axis=1)
+        new_conv_state = mx.contiguous(conv_in[:, -(self.conv_kernel_size - 1) :])
+        conv_out = nn.silu(self.conv1d(conv_in))
+
+        q, k, v = mx.split(conv_out, [self.key_dim, 2 * self.key_dim], axis=-1)
+        q = q.reshape(B, S_chunk, self.n_k, self.dk)
+        k = k.reshape(B, S_chunk, self.n_k, self.dk)
+        v = v.reshape(B, S_chunk, self.n_v, self.dv)
+        q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
+
+        out, new_ssm_state = gated_delta_update(
+            q,
+            k,
+            v,
+            a=a_chunk,
+            b=b_chunk,
+            A_log=self.A_log,
+            dt_bias=self.dt_bias,
+            state=ssm_state,
+            mask=mask,
+            use_kernel=not self.training,
+        )
+        return out, new_conv_state, new_ssm_state
+
     def __call__(
         self,
         x: mx.array,
         mask: mx.array | None = None,
         cache: Any | None = None,
+        n_confirmed: int = 0,
     ) -> mx.array:
         B, S, _ = x.shape
         mixed_qkv = self.in_proj_qkv(x)
@@ -200,36 +241,94 @@ class GatedDeltaNet(nn.Module):
             if (cache is not None and cache[0] is not None)
             else mx.zeros((B, self.conv_kernel_size - 1, self.conv_dim), dtype=x.dtype)
         )
+        ssm_state = cache[1] if cache is not None else None
+
+        if isinstance(mask, str):
+            mask = None
         if mask is not None:
             mixed_qkv = mx.where(mask[..., None], mixed_qkv, 0)
-        conv_input = mx.concatenate([conv_state, mixed_qkv], axis=1)
+
+        if n_confirmed > 0 and n_confirmed < S:
+            mask_c = mask[:, :n_confirmed] if mask is not None else None
+            out_c, conv_c, ssm_c = self._process_chunk(
+                mixed_qkv[:, :n_confirmed],
+                a[:, :n_confirmed],
+                b[:, :n_confirmed],
+                conv_state,
+                ssm_state,
+                mask_c,
+            )
+            D = S - n_confirmed
+            if cache is not None:
+                cache.rollback_state = (conv_c, ssm_c)
+            if D > 1:
+                # Chain-of-K: per-position snapshots so a mid-chain reject
+                # can restore the state after any accepted prefix.
+                out_d_list = []
+                cur_conv, cur_ssm = conv_c, ssm_c
+                snap_list = []
+                for i in range(D):
+                    p = n_confirmed + i
+                    mask_i = mask[:, p : p + 1] if mask is not None else None
+                    out_i, cur_conv, cur_ssm = self._process_chunk(
+                        mixed_qkv[:, p : p + 1],
+                        a[:, p : p + 1],
+                        b[:, p : p + 1],
+                        cur_conv,
+                        cur_ssm,
+                        mask_i,
+                    )
+                    out_d_list.append(out_i)
+                    if i < D - 1:
+                        snap_list.append((cur_conv, cur_ssm))
+                out_d = mx.concatenate(out_d_list, axis=1)
+                conv_f, ssm_f = cur_conv, cur_ssm
+                if cache is not None:
+                    cache.rollback_state_list = snap_list
+            else:
+                mask_d = mask[:, n_confirmed:] if mask is not None else None
+                out_d, conv_f, ssm_f = self._process_chunk(
+                    mixed_qkv[:, n_confirmed:],
+                    a[:, n_confirmed:],
+                    b[:, n_confirmed:],
+                    conv_c,
+                    ssm_c,
+                    mask_d,
+                )
+            out = mx.concatenate([out_c, out_d], axis=1)
+        else:
+            lengths = cache.lengths if cache is not None else None
+            conv_input = mx.concatenate([conv_state, mixed_qkv], axis=1)
+            conv_f = None
+            if cache is not None:
+                conv_f = _keep_last(
+                    conv_input, n=self.conv_kernel_size - 1, lengths=lengths
+                )
+            conv_out = nn.silu(self.conv1d(conv_input))
+
+            q, k, v = mx.split(conv_out, [self.key_dim, 2 * self.key_dim], axis=-1)
+            q = q.reshape(B, S, self.n_k, self.dk)
+            k = k.reshape(B, S, self.n_k, self.dk)
+            v = v.reshape(B, S, self.n_v, self.dv)
+
+            q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
+
+            out, ssm_f = gated_delta_update(
+                q,
+                k,
+                v,
+                a=a,
+                b=b,
+                A_log=self.A_log,
+                dt_bias=self.dt_bias,
+                state=ssm_state,
+                mask=mask,
+                use_kernel=not self.training,
+            )
+
         if cache is not None:
-            n_keep = self.conv_kernel_size - 1
-            cache[0] = _keep_last(conv_input, n=n_keep, lengths=cache.lengths)
-        conv_out = nn.silu(self.conv1d(conv_input))
-
-        q, k, v = mx.split(conv_out, [self.key_dim, 2 * self.key_dim], axis=-1)
-        q = q.reshape(B, S, self.n_k, self.dk)
-        k = k.reshape(B, S, self.n_k, self.dk)
-        v = v.reshape(B, S, self.n_v, self.dv)
-
-        q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
-
-        state = cache[1] if cache is not None else None
-        out, state = gated_delta_update(
-            q,
-            k,
-            v,
-            a=a,
-            b=b,
-            A_log=self.A_log,
-            dt_bias=self.dt_bias,
-            state=state,
-            mask=mask,
-            use_kernel=not self.training,
-        )
-        if cache is not None:
-            cache[1] = state
+            cache[0] = conv_f
+            cache[1] = ssm_f
             cache.advance(S)
 
         return self.out_proj(self.norm(out, gate=z).reshape(B, S, -1))
@@ -671,6 +770,42 @@ class PLELayer(nn.Module):
             cache[2] = _keep_last(full, n=n, lengths=cache.lengths)
         return nn.silu(self.conv1d(full))
 
+    def forward_split(
+        self,
+        hidden: mx.array,
+        ids: mx.array,
+        cache: Any | None,
+        mask: mx.array | None,
+        n_confirmed: int,
+    ) -> tuple[mx.array, list | None, list | None]:
+        # MTP verify path: process the confirmed chunk, snapshot the
+        # mutable slots (2 = short-conv context, 3 = ngram history), then
+        # run draft positions one by one with a snapshot after each, so a
+        # mid-chain reject can restore PLE state after any accepted
+        # prefix. Slot snapshots are safe to keep: cache slots are
+        # replaced, never mutated in place.
+        S = hidden.shape[1]
+        D = S - n_confirmed
+
+        def _run(start: int, end: int) -> mx.array:
+            m = mask[:, start:end] if mask is not None else None
+            return self(hidden[:, start:end], ids[:, start:end], cache, mask=m)
+
+        out_c = _run(0, n_confirmed)
+        conf_snap = [(2, cache[2]), (3, cache[3])] if cache is not None else None
+        if D == 1:
+            out_d = _run(n_confirmed, S)
+            return mx.concatenate([out_c, out_d], axis=1), conf_snap, None
+
+        outs = []
+        snaps = []
+        for i in range(D):
+            p = n_confirmed + i
+            outs.append(_run(p, p + 1))
+            if i < D - 1 and cache is not None:
+                snaps.append([(2, cache[2]), (3, cache[3])])
+        return mx.concatenate([out_c] + outs, axis=1), conf_snap, snaps
+
 
 class GatedResidual(nn.Module):
     def __init__(self, args: TextArgs, *, use_combine: bool = True):
@@ -727,13 +862,26 @@ class DecoderLayer(nn.Module):
         conv_mask: mx.array | None,
         cache: Any | None,
         ids: mx.array,
+        n_confirmed: int = 0,
     ) -> mx.array:
         if self.ple is not None:
-            h = h + self.ple(h, ids, cache, mask=conv_mask)
+            if n_confirmed > 0 and n_confirmed < h.shape[1]:
+                ple_out, ple_conf_snap, ple_snaps = self.ple.forward_split(
+                    h, ids, cache, conv_mask, n_confirmed
+                )
+                if cache is not None:
+                    cache.rollback_ple_state = ple_conf_snap
+                    cache.rollback_ple_state_list = ple_snaps
+                h = h + ple_out
+            else:
+                h = h + self.ple(h, ids, cache, mask=conv_mask)
 
         x, inject = self.attn_hyper_connection(h)
         if self.layer_type == "linear_attention":
-            x = self.linear_attn(x, conv_mask, cache)
+            if n_confirmed:
+                x = self.linear_attn(x, conv_mask, cache, n_confirmed=n_confirmed)
+            else:
+                x = self.linear_attn(x, conv_mask, cache)
         else:
             x = self.self_attn(x, mask, cache)
         h = _inject(h, x, inject)
@@ -753,6 +901,8 @@ _FOLD_ONE = (
     "norm_key.weight",
     "norm_query.weight",
     "norm_conv.weight",
+    "pre_fc_norm_embedding.weight",
+    "pre_fc_norm_hidden.weight",
 )
 
 _NGRAM_CONSTANTS = (
@@ -828,10 +978,11 @@ def sanitize(model, weights: dict[str, mx.array]) -> dict[str, mx.array]:
 
     out = {}
     for k, v in weights.items():
-        # The MTP head and the vision tower are not part of this text-only
-        # port yet (P3/P4 of the port plan).
-        if k.startswith(("mtp.", "model.mtp.")):
-            continue
+        # The vision tower is not part of this text-only port (P4 cancelled:
+        # upstream qwen4_exp is text-only too). The MTP head tensors ship
+        # natively under the mtp.* prefix and match the MTPHead tree path,
+        # so they pass through untouched (fold-one / block_inject merge
+        # below apply to them exactly as to the backbone).
         if k.startswith(("model.visual.", "visual.", "vision_tower.")):
             continue
 
@@ -902,6 +1053,8 @@ class Qwen4MoeModel(nn.Module):
         ids: mx.array,
         cache: list[Any] | None = None,
         input_embeddings: mx.array | None = None,
+        return_hidden: bool = False,
+        n_confirmed: int = 0,
     ) -> mx.array:
         h = self.embed_tokens(ids) if input_embeddings is None else input_embeddings
         if cache is None:
@@ -915,8 +1068,21 @@ class Qwen4MoeModel(nn.Module):
 
         h = mx.tile(h, (1, 1, self.hc))
         for layer, c in zip(self.layers, cache, strict=True):
-            h = layer(h, mask=mask, conv_mask=conv_mask, cache=c, ids=ids)
-        return self.hyper_connection_mixer(h)
+            h = layer(
+                h,
+                mask=mask,
+                conv_mask=conv_mask,
+                cache=c,
+                ids=ids,
+                n_confirmed=n_confirmed,
+            )
+        # The MTP draft head re-enters at full hc-bundle width, so it needs
+        # the pre-mixer state; the mixer output is the lm_head input.
+        pre_mixer = h
+        out = self.hyper_connection_mixer(h)
+        if return_hidden:
+            return out, pre_mixer
+        return out
 
 
 class Model(nn.Module):
@@ -929,17 +1095,70 @@ class Model(nn.Module):
             self.lm_head = nn.Linear(
                 args.text.hidden_size, args.text.vocab_size, bias=False
             )
+        # Native MTP head: the checkpoint ships mtp.* tensors inline, so the
+        # head is part of the module tree and the standard load path
+        # (sanitize -> per-path quantize -> load_weights) fills it. No
+        # sidecar file is involved.
+        mtp_cfg = getattr(args.text, "mtp", None) or {}
+        mtp_layers = int(mtp_cfg.get("num_hidden_layers", 0) or 0) or int(
+            getattr(args.text, "mtp_num_hidden_layers", 0) or 0
+        )
+        if mtp_layers >= 1:
+            self.mtp = MTPHead(_build_mtp_text_args(args.text))
 
     def __call__(
         self,
         inputs: mx.array,
         cache: list[Any] | None = None,
         input_embeddings: mx.array | None = None,
+        return_hidden: bool = False,
+        n_confirmed: int = 0,
     ) -> mx.array:
-        out = self.model(inputs, cache, input_embeddings)
+        out, pre_mixer = self.model(
+            inputs,
+            cache,
+            input_embeddings,
+            return_hidden=True,
+            n_confirmed=n_confirmed,
+        )
         if self.args.text.tie_word_embeddings:
-            return self.model.embed_tokens.as_linear(out)
-        return self.lm_head(out)
+            logits = self.model.embed_tokens.as_linear(out)
+        else:
+            logits = self.lm_head(out)
+        if return_hidden:
+            return logits, pre_mixer
+        return logits
+
+    def mtp_forward(
+        self,
+        hidden_states: mx.array,
+        next_token_ids: mx.array,
+        mtp_cache: list[Any] | None = None,
+        return_hidden: bool = False,
+    ) -> Any:
+        head = getattr(self, "mtp", None)
+        if head is None:
+            raise ValueError("MTP head not attached; run inject_qwen4_mtp first")
+        out = head(hidden_states, next_token_ids, self.model.embed_tokens, mtp_cache)
+        if self.args.text.tie_word_embeddings:
+            logits = self.model.embed_tokens.as_linear(out)
+        else:
+            logits = self.lm_head(out)
+        if return_hidden:
+            return logits, out
+        return logits
+
+    def make_mtp_cache(self) -> list[Any]:
+        head = getattr(self, "mtp", None)
+        if head is None:
+            raise ValueError("MTP head not attached; run inject_qwen4_mtp first")
+        caches = []
+        for layer in head.layers:
+            if layer.layer_type == "full_attention":
+                caches.append(CacheList(KVCache(), KVCache()))
+            else:
+                caches.append(ArraysCache(2))
+        return caches
 
     def sanitize(self, weights: dict[str, mx.array]) -> dict[str, mx.array]:
         return sanitize(self, weights)
@@ -963,3 +1182,137 @@ class Model(nn.Module):
             else:
                 caches.append(ArraysCache(2 if layer.ple is None else 4))
         return caches
+
+
+# --- MTP head (native mtp.* tensors in the checkpoint; P3) ---
+
+
+def _build_mtp_text_args(args: TextArgs) -> TextArgs:
+    import dataclasses
+
+    mtp_cfg = getattr(args, "mtp", None) or {}
+    layer_types = list(mtp_cfg.get("layer_types") or ["full_attention"])
+    out = dataclasses.replace(
+        args,
+        layer_types=layer_types,
+        num_hidden_layers=len(layer_types),
+        ple_layer_ids=[],
+    )
+    # rope_theta is init=False (derived from rope_parameters), assign directly
+    out.rope_theta = mtp_cfg.get("rope_theta", args.rope_theta)
+    return out
+
+
+class MTPHead(nn.Module):
+    """Single-layer draft head mirroring the backbone block structure.
+
+    fc_embedding / fc_hidden project the embedding and the backbone hidden
+    state into the draft residual stream; the merged streams then run one
+    full-attention DecoderLayer (same class as the backbone) and the
+    top-level mixer, and the backbone lm_head produces the draft logits.
+    """
+
+    def __init__(self, args: TextArgs):
+        super().__init__()
+        d = args.hidden_size
+        self.hc = args.hc_count
+        hc_dim = self.hc * d
+        self.fc_embedding = nn.Linear(d, d, bias=False)
+        self.fc_hidden = nn.Linear(d, d, bias=False)
+        # Checkpoint shapes (not symmetric): the embedding-side norm runs
+        # over raw hidden_size before fc, the hidden-side norm over the
+        # hc-expanded bundle (hc_count * hidden_size) with per-stream groups.
+        self.pre_fc_norm_embedding = RMSNorm(d, eps=args.rms_norm_eps)
+        self.pre_fc_norm_hidden = RMSNorm(hc_dim, group_size=d, eps=args.rms_norm_eps)
+        self.layers = [
+            DecoderLayer(args, layer_idx=i) for i in range(args.num_hidden_layers)
+        ]
+        self.hyper_connection_mixer = GatedResidual(args, use_combine=False)
+
+    def __call__(
+        self,
+        hidden_states: mx.array,
+        next_token_ids: mx.array,
+        embed_tokens: Any,
+        mtp_cache: list[Any] | None = None,
+    ) -> mx.array:
+        # hidden_states is the backbone PRE-mixer hc-expanded state
+        # (B, S, hc_count * hidden_size): the mixer collapses the streams,
+        # the draft head must re-enter the layer at full bundle width.
+        e = embed_tokens(next_token_ids)
+        embedding = self.fc_embedding(self.pre_fc_norm_embedding(e))
+        shape = hidden_states.shape
+        branches = self.pre_fc_norm_hidden(hidden_states).reshape(
+            *shape[:-1], self.hc, shape[-1] // self.hc
+        )
+        branches = self.fc_hidden(branches)
+        h = (branches + embedding[..., None, :]).reshape(*shape[:-1], -1)
+        caches = mtp_cache if mtp_cache is not None else [None] * len(self.layers)
+        for layer, c in zip(self.layers, caches):
+            # Draft path is decode-only (S == 1): the causal constraint is
+            # trivially satisfied, no mask needed.
+            h = layer(h, mask=None, conv_mask=None, cache=c, ids=next_token_ids)
+        return self.hyper_connection_mixer(h)
+
+
+def _resolve_text_args(model: Any) -> TextArgs:
+    args = getattr(model, "args", None)
+    text = getattr(args, "text", None)
+    if text is not None:
+        return text
+    inner = getattr(model, "model", None)
+    inner_args = getattr(inner, "args", None)
+    if inner_args is not None:
+        return inner_args
+    raise ValueError("cannot resolve TextArgs from model for MTP injection")
+
+
+def inject_qwen4_mtp(
+    model: Any,
+    mtp_sidecar: str | Path | None = None,
+    *,
+    allow_random_init: bool = False,
+) -> bool:
+    """Attach the native qwen4 MTP head to a loaded Model.
+
+    The MTP tensors ship inside the main checkpoint (``mtp.*`` prefix), so
+    the head is built by ``Model.__init__`` and filled by the standard load
+    path. This hook therefore only verifies the native head is present; it
+    falls back to a random-init head solely for unit-test wiring probes.
+    """
+    if mtp_sidecar is not None:
+        logger.warning(
+            "[qwen4-mtp] mtp_sidecar ignored: qwen4 MTP weights ship in the "
+            "main checkpoint"
+        )
+    text_args = _resolve_text_args(model)
+    mtp_cfg = getattr(text_args, "mtp", None) or {}
+    num_layers = int(mtp_cfg.get("num_hidden_layers", 0) or 0) or int(
+        getattr(text_args, "mtp_num_hidden_layers", 0) or 0
+    )
+    if num_layers < 1:
+        logger.info("[qwen4-mtp] config has no MTP layers; skipping injection")
+        return False
+    if getattr(model, "mtp", None) is not None:
+        logger.info("[qwen4-mtp] native MTP head present with checkpoint weights")
+        return True
+    if not allow_random_init:
+        logger.warning(
+            "[qwen4-mtp] no native MTP head on the loaded model and "
+            "allow_random_init=False; refusing to ship a random-init head"
+        )
+        return False
+
+    model.mtp = MTPHead(_build_mtp_text_args(text_args))
+    mx.eval(model.mtp.parameters())
+    logger.warning("[qwen4-mtp] RANDOM-init MTP head (accept ~0%%); test-only path")
+    return True
+
+
+def validate_qwen4_mtp(model: Any) -> bool:
+    text_args = _resolve_text_args(model)
+    mtp_cfg = getattr(text_args, "mtp", None) or {}
+    num = int(mtp_cfg.get("num_hidden_layers", 0) or 0) or int(
+        getattr(text_args, "mtp_num_hidden_layers", 0) or 0
+    )
+    return num >= 1

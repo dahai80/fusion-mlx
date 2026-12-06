@@ -1181,6 +1181,20 @@ def _has_rollback_for(c: Any, accepted: int) -> bool:
     return _rollback_snapshot_for(c, accepted) is not None
 
 
+def _ple_snapshot_for(c: Any, accepted: int) -> list | None:
+    """PLE slot snapshots (qwen4): [(slot_idx, array), ...] or None.
+
+    Same accepted semantics as the GDN snapshots: the confirmed-chunk
+    snapshot is ``rollback_ple_state``, per-draft-position snapshots live
+    in ``rollback_ple_state_list[accepted - 1]``.
+    """
+    if accepted >= 1:
+        snap_list = getattr(c, "rollback_ple_state_list", None)
+        if snap_list is not None and accepted - 1 < len(snap_list):
+            return snap_list[accepted - 1]
+    return getattr(c, "rollback_ple_state", None)
+
+
 def _restore_or_trim_caches(
     prompt_cache: list[Any],
     accepted: int = 0,
@@ -1213,19 +1227,28 @@ def _restore_or_trim_caches(
     for c in prompt_cache:
         if _has_rollback_for(c, accepted):
             continue
+        if _ple_snapshot_for(c, accepted) is not None:
+            continue
         if hasattr(c, "is_trimmable") and c.is_trimmable():
             continue
         return False
     for c in prompt_cache:
         snap = _rollback_snapshot_for(c, accepted)
+        ple_snap = _ple_snapshot_for(c, accepted)
+        if snap is None and ple_snap is None:
+            c.trim(n_to_trim)
+            continue
         if snap is not None:
             conv_snap, ssm_snap = snap
             c[0] = conv_snap
             c[1] = ssm_snap
             c.rollback_state = None
             c.rollback_state_list = None
-            continue
-        c.trim(n_to_trim)
+        if ple_snap is not None:
+            for idx, arr in ple_snap:
+                c[idx] = arr
+            c.rollback_ple_state = None
+            c.rollback_ple_state_list = None
     return True
 
 

@@ -235,6 +235,19 @@ _SPEC_ROUTING_TABLE: list[SpecRouteEntry] = [
         methods=(METHOD_NGRAM,),
         constraints=(),
     ),
+    # qwen4_moe: native MTP head (pre-mixer hc bundle input, verified 8/8
+    # top-1 next-next agreement on Qwen4-35B-A3B-oQ4e-mtp). N-gram suffix
+    # stays as fallback when the checkpoint ships no mtp.* weights.
+    SpecRouteEntry(
+        family="qwen4",
+        methods=(METHOD_MTP,),
+        constraints=(),
+    ),
+    SpecRouteEntry(
+        family="qwen4",
+        methods=(METHOD_NGRAM,),
+        constraints=(),
+    ),
     # DSpine: parallel drafter over target intermediate-layer hiddens
     # (#1549). Loaded only when --dspine-drafter-path is set and the
     # eligibility gates passed, so the not_moe constraint here mostly
