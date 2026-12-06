@@ -11,6 +11,8 @@ Adaptations:
 
 import asyncio
 import concurrent.futures
+import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1314,6 +1316,74 @@ class TestStepBurst:
             engine.scheduler.running = {"a": object(), "b": object()}
             outs = engine._step_burst()
             assert len(outs) == 1
+        finally:
+            engine.close()
+
+    def test_ttft_flush_stops_on_first_token_in_initial_step(
+        self, mock_model, mock_tokenizer
+    ):
+        engine = self._make_engine(mock_model, mock_tokenizer, max_steps=8, budget=10.0)
+        try:
+            first = _make_step_output(
+                has_work=True, outputs=[SimpleNamespace(completion_tokens=1)]
+            )
+            engine.scheduler.step = MagicMock(return_value=first)
+            engine.scheduler.has_requests = MagicMock(return_value=True)
+            outs = engine._step_burst()
+            assert len(outs) == 1
+            assert engine.scheduler.step.call_count == 1
+        finally:
+            engine.close()
+
+    def test_ttft_flush_stops_on_first_token_mid_burst(
+        self, mock_model, mock_tokenizer
+    ):
+        engine = self._make_engine(mock_model, mock_tokenizer, max_steps=8, budget=10.0)
+        try:
+            steps = [
+                _make_step_output(has_work=True),
+                _make_step_output(has_work=True),
+                _make_step_output(
+                    has_work=True, outputs=[SimpleNamespace(completion_tokens=1)]
+                ),
+                _make_step_output(has_work=True),
+            ]
+            engine.scheduler.step = MagicMock(side_effect=steps)
+            engine.scheduler.has_requests = MagicMock(return_value=True)
+            outs = engine._step_burst()
+            assert len(outs) == 3
+            assert engine.scheduler.step.call_count == 3
+        finally:
+            engine.close()
+
+    def test_ttft_flush_ignores_later_tokens(self, mock_model, mock_tokenizer):
+        engine = self._make_engine(mock_model, mock_tokenizer, max_steps=4, budget=10.0)
+        try:
+            engine.scheduler.step = MagicMock(
+                return_value=_make_step_output(
+                    has_work=True, outputs=[SimpleNamespace(completion_tokens=3)]
+                )
+            )
+            engine.scheduler.has_requests = MagicMock(return_value=True)
+            outs = engine._step_burst()
+            assert len(outs) == 4
+        finally:
+            engine.close()
+
+    def test_ttft_flush_kill_switch_restores_full_burst(
+        self, mock_model, mock_tokenizer
+    ):
+        engine = self._make_engine(mock_model, mock_tokenizer, max_steps=4, budget=10.0)
+        try:
+            engine.scheduler.step = MagicMock(
+                return_value=_make_step_output(
+                    has_work=True, outputs=[SimpleNamespace(completion_tokens=1)]
+                )
+            )
+            engine.scheduler.has_requests = MagicMock(return_value=True)
+            with patch.dict(os.environ, {"FUSION_DECODE_BURST_TTFT_FLUSH": "0"}):
+                outs = engine._step_burst()
+            assert len(outs) == 4
         finally:
             engine.close()
 
