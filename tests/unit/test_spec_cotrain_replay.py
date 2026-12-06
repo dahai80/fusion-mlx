@@ -77,6 +77,19 @@ def make_stream():
     return output_ids, cycles
 
 
+def test_replay_bonus_only_skips_fully_accepted_cycles():
+    # bonus_only trains just the failed bonus slot; a cycle that
+    # accepted every proposal has no bonus slot and carries no signal.
+    head, _ = tiny_head()
+    gen = fake_gen(head)
+    output_ids = [1, 5, 6, 7, 2, 3]
+    cycles = [{"proposed": [5, 6, 7], "accepted": 4, "copied": False}]
+    assert replay_cycles(gen, output_ids, cycles, Adam(0.05), bonus_only=True) is None
+    # Same cycle still trains with the default slot policy.
+    stats = replay_cycles(gen, output_ids, cycles, Adam(0.05))
+    assert stats is not None and stats["n_cycles"] == 1
+
+
 def test_replay_trains_only_drafter_cycles():
     head, _ = tiny_head()
     gen = fake_gen(head)

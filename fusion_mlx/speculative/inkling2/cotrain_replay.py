@@ -97,9 +97,12 @@ def _flatten_arrays(tree):
     return out
 
 
-def replay_cycles(gen, output_ids, cycles, opt, log_every=0):
+def replay_cycles(gen, output_ids, cycles, opt, log_every=0, bonus_only=False):
     """Walk committed cycles in order, train the markov head on drafter
-    ones. Returns per-stream stats dict."""
+    ones. Returns per-stream stats dict. With bonus_only=True only the
+    bonus slot (the position the chain got wrong) is trained: accepted
+    prefix slots reinforce behavior the head already exhibits, and the
+    shared softmax weights perturb calibration on everything else."""
     mk = gen.draft.markov_head
     out_len = len(output_ids)
     pos = 0
@@ -137,10 +140,14 @@ def replay_cycles(gen, output_ids, cycles, opt, log_every=0):
             return None
         k = len(props)
         # Trainable slots: accepted prefix plus the bonus slot (the one
-        # position the chain got wrong — the informative example).
-        slots = list(range(m))
-        if m < k and pos + 1 + m < out_len:
-            slots.append(m)
+        # position the chain got wrong — the informative example). With
+        # bonus_only only the bonus slot carries gradient.
+        if bonus_only:
+            slots = [m] if (m < k and pos + 1 + m < out_len) else []
+        else:
+            slots = list(range(m))
+            if m < k and pos + 1 + m < out_len:
+                slots.append(m)
         if not slots:
             pos += consumed
             continue
@@ -185,7 +192,7 @@ def replay_cycles(gen, output_ids, cycles, opt, log_every=0):
     }
 
 
-def replay_stream_grads(gen, stream, opt):
+def replay_stream_grads(gen, stream, opt, bonus_only=False):
     """Replay one harvested stream: prefill, walk cycles, update the
     markov head. Returns stats or None when the stream is unusable."""
     prompt_ids = stream.get("prompt_ids") or []
@@ -202,4 +209,4 @@ def replay_stream_grads(gen, stream, opt):
     if anchor is None or anchor != int(output_ids[0]):
         logger.debug("cotrain: first-token mismatch, stream skipped")
         return None
-    return replay_cycles(gen, output_ids, cycles, opt)
+    return replay_cycles(gen, output_ids, cycles, opt, bonus_only=bonus_only)
