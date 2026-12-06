@@ -78,6 +78,9 @@ source_of_truth:
 - **per-request TurboQuant KV quantization signal** (#1890): mid-generation TurboQuant KV conversion (fp16 → 4-bit KV) silently changed generation precision — matched-subset eval avg 0.812 → 0.625 across 3 runs, with regressed tasks verbose-but-wrong and no client-visible indication. The scheduler now flags each request whose KV cache is converted (all 3 conversion sites) with a WARNING log carrying the request id; chat responses carry `kv_cache_quantized_bits` (non-streaming: response field + `x-fusion-kv-quantized` header; streaming: final chunk field) so precision-sensitive consumers can detect or exclude these generations. New `FUSION_MLX_KV_TQ_DISABLE=1` turns the auto-enable off entirely for evals / regression suites.
 - **macOS app loopback-only listen address + no-data stat tiles** (#1894): the server-card address picker could offer non-loopback listen addresses (violating the #1492 loopback-only rule) — it now only lists loopback hosts; idle Overview/stat tiles that have no data yet show an explicit no-data state instead of misleading zeros; model titles no longer overflow with long ids.
 
+### Changed
+- **macOS app: bilingual UI with live switching + out-of-box onboarding.** The app now ships full Simplified Chinese alongside English (1,074 strings) and switches instantly from the window toolbar, the Welcome window or the menubar's Language submenu — no relaunch, so the managed server keeps serving. Sidebar reordered by frequency of use (Overview → Models → Server → Tools → General). Welcome flow trimmed to intro → setup (now with download source) → your Mac → starter model → done; the last step opens the app on Downloads/Models instead of sending users to the web dashboard.
+
 ## [0.10.84] - 2026-12-04 — doctor native-kernel visibility + restart-stable distributed model resolution
 
 ### Behavior changes this release
