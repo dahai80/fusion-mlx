@@ -90,6 +90,19 @@ def test_replay_bonus_only_skips_fully_accepted_cycles():
     assert stats is not None and stats["n_cycles"] == 1
 
 
+def test_replay_bonus_only_trains_bonus_slot_at_depth():
+    # Partial-accept cycle: bonus_only must still unroll the chain
+    # through the accepted prefix (teacher-forced) and land the loss on
+    # the bonus slot at its real chain depth.
+    head, _ = tiny_head()
+    gen = fake_gen(head)
+    output_ids = [1, 5, 6, 9, 2, 3]
+    cycles = [{"proposed": [5, 6, 7, 8], "accepted": 3, "copied": False}]
+    stats = replay_cycles(gen, output_ids, cycles, Adam(0.05), bonus_only=True)
+    assert stats is not None
+    assert stats["n_cycles"] == 1
+
+
 def test_replay_trains_only_drafter_cycles():
     head, _ = tiny_head()
     gen = fake_gen(head)

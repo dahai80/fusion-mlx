@@ -41,19 +41,24 @@ def prepare_stream(gen, prompt_ids):
     return anchor
 
 
-def _cycle_loss_factory(mk, dh, base, rows_f, gt_ids, prev_ids, slots):
+def _cycle_loss_factory(mk, dh, base, rows_f, gt_ids, prev_ids, loss_positions):
+    """gt_ids/prev_ids are position-aligned lists covering the full
+    teacher-forced unroll 0..max_pos; loss_positions is the set of chain
+    depths that carry gradient. With bonus_only the loss lands on one
+    deep slot, but the chain must still unroll through the accepted
+    prefix to reach the state that slot was proposed from."""
     softcap = mk._softcap
     vb = mk._vocab_bias
 
     def loss_fn(_model):
         state = mx.zeros((1, mk.rank), dtype=dh.dtype)
         losses = []
-        for i in slots:
+        for pos_i, (gt, prev) in enumerate(zip(gt_ids, prev_ids)):
             inputs = mx.concatenate(
                 [
                     state,
-                    mk.markov_w1(prev_ids[i].reshape(-1)).astype(dh.dtype),
-                    dh[:, i].astype(dh.dtype),
+                    mk.markov_w1(prev.reshape(-1)).astype(dh.dtype),
+                    dh[:, pos_i].astype(dh.dtype),
                     rows_f.astype(dh.dtype),
                 ],
                 axis=-1,
@@ -66,15 +71,17 @@ def _cycle_loss_factory(mk, dh, base, rows_f, gt_ids, prev_ids, slots):
                 (1.0 - gate) * mx.tanh(proj[:, r : 2 * r]).astype(dh.dtype)
             ).astype(dh.dtype)
             state = kept + blend
+            if pos_i not in loss_positions:
+                continue
             latent = mx.tanh(proj[:, 2 * r :]).astype(dh.dtype)
             bias = latent @ mk._fold_weight.T + mk._fold_bias
-            logits = base[:, i].astype(mx.float32) + bias.astype(mx.float32)
+            logits = base[:, pos_i].astype(mx.float32) + bias.astype(mx.float32)
             if softcap:
                 logits = mx.tanh(logits / softcap) * softcap
             if vb is not None:
                 logits = logits + vb
             logp = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
-            losses.append(logp[mx.arange(logits.shape[0]), gt_ids[i]].mean())
+            losses.append(logp[mx.arange(logits.shape[0]), gt].mean())
         return -mx.mean(mx.stack(losses))
 
     return loss_fn
@@ -151,6 +158,7 @@ def replay_cycles(gen, output_ids, cycles, opt, log_every=0, bonus_only=False):
         if not slots:
             pos += consumed
             continue
+        max_pos = max(slots)
         anchor = int(output_ids[pos])
         rope_off = gen._pos0 + gen._taps.shape[1]
         dh = mx.stop_gradient(
@@ -160,9 +168,14 @@ def replay_cycles(gen, output_ids, cycles, opt, log_every=0, bonus_only=False):
         n = gen._taps.shape[1]
         mk.prepare_block(dh, gen._taps, [n], [0])
         rows_f = mk._rows_f
-        gt_ids = [int(output_ids[pos + 1 + i]) for i in slots]
-        prev_ids = [mx.array([int(output_ids[pos + i])], dtype=mx.int32) for i in slots]
-        loss_fn = _cycle_loss_factory(mk, dh, base, rows_f, gt_ids, prev_ids, slots)
+        gt_ids = [int(output_ids[pos + 1 + i]) for i in range(max_pos + 1)]
+        prev_ids = [
+            mx.array([int(output_ids[pos + i])], dtype=mx.int32)
+            for i in range(max_pos + 1)
+        ]
+        loss_fn = _cycle_loss_factory(
+            mk, dh, base, rows_f, gt_ids, prev_ids, set(slots)
+        )
 
         def wrapped(_model, _fn=loss_fn):
             return _fn(_model)
