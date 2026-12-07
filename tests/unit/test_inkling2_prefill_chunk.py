@@ -20,8 +20,8 @@ def _make_gen(monkeypatch, calls):
     def fake_forward(tokens, caches, row_exact=False):
         calls.append(int(tokens.shape[1]))
         n = int(tokens.shape[1])
-        taps = [mx.ones((1, n - 1, 2), dtype=mx.float32)]
-        final = mx.full((1, 1, 2), 2.0, dtype=mx.float32)
+        taps = [mx.ones((1, n, 2), dtype=mx.float32)]
+        final = mx.full((1, n, 2), 2.0, dtype=mx.float32)
         logits = mx.zeros((1, n, 8), dtype=mx.float32)
         return taps, final, logits
 
@@ -34,7 +34,7 @@ def test_short_prompt_single_forward(monkeypatch):
     gen = _make_gen(monkeypatch, calls)
     taps, final, logits = gen._prefill_forward(list(range(10)))
     assert calls == [10]
-    assert int(taps[0].shape[1]) == 9
+    assert int(taps[0].shape[1]) == 10
 
 
 def test_long_prompt_chunked_and_trimmed(monkeypatch):
@@ -45,8 +45,8 @@ def test_long_prompt_chunked_and_trimmed(monkeypatch):
     taps, final, logits = gen._prefill_forward(prompt)
     assert calls == [4, 4, 3]
     window = 3
-    total_rows = int(taps[0].shape[1]) + int(final.shape[1])
-    assert total_rows <= window
+    assert int(taps[0].shape[1]) == int(final.shape[1])
+    assert int(taps[0].shape[1]) <= window
     assert int(logits.shape[1]) == 3
 
 

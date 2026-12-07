@@ -528,11 +528,15 @@ class Inkling2OmlxGenerator:
                 mx.eval(tap)
             mx.eval(final)
             mx.eval(logits)
+        # Rebuild the one-shot tap layout: taps and the final hidden both
+        # carry one row per prompt position, so each is concatenated
+        # across parts along the position axis.
         visit_taps = [
             mx.concatenate([p[0][j] for p in parts], axis=1)
             for j in range(len(parts[0][0]))
         ]
-        return visit_taps, parts[-1][1], logits
+        final = mx.concatenate([p[1] for p in parts], axis=1)
+        return visit_taps, final, logits
 
     # ---------- public API ----------
 
