@@ -402,7 +402,8 @@ private struct StatTilesRow: View {
                               defaultValue: "Cache Efficiency",
                               bundle: .l10n,
                               comment: "Stat tile label for cache efficiency percentage"),
-                value: stats.map { String(format: "%.1f%%", $0.cacheEfficiency) } ?? "—"
+                // No prompt tokens yet means "no data", not a 0% hit rate.
+                value: stats.flatMap { $0.totalPromptTokens > 0 ? String(format: "%.1f%%", $0.cacheEfficiency) : nil } ?? "—"
             )
         }
         .padding(.horizontal, 14)
@@ -431,6 +432,7 @@ private struct StatTile: View {
                 .frame(maxWidth: .infinity)
             Text(value)
                 .font(.fusionText(22, weight: .semibold))
+                .monospacedDigit()
                 .kerning(-0.5)
                 .foregroundStyle(accentColor)
                 .frame(maxWidth: .infinity)
@@ -468,14 +470,14 @@ private struct AverageSpeedTilesRow: View {
                               defaultValue: "Prompt Processing (excl. cached)",
                               bundle: .l10n,
                               comment: "Tile label for average prompt-processing speed excluding cached tokens"),
-                value: stats.map { String(format: "%.1f tok/s", $0.avgPrefillTps) } ?? "—"
+                value: stats.flatMap { $0.avgPrefillTps > 0 ? String(format: "%.1f tok/s", $0.avgPrefillTps) : nil } ?? "—"
             )
             StatTile(
                 label: String(localized: "status.speed.token_generation",
                               defaultValue: "Token Generation",
                               bundle: .l10n,
                               comment: "Label for average token-generation speed"),
-                value: stats.map { String(format: "%.1f tok/s", $0.avgGenerationTps) } ?? "—"
+                value: stats.flatMap { $0.avgGenerationTps > 0 ? String(format: "%.1f tok/s", $0.avgGenerationTps) : nil } ?? "—"
             )
         }
         .padding(.horizontal, 14)

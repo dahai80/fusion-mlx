@@ -365,7 +365,19 @@ func sortModelsByName(_ models: [ModelDTO]) -> [ModelDTO] {
 
 extension ModelDTO {
     var displayTitle: String {
-        displayName ?? settings?.displayName ?? id
+        if let name = displayName ?? settings?.displayName { return name }
+        return Self.shortName(forID: id)
+    }
+
+    /// Model dirs named after an HF repo flatten "org/repo" to "org--repo"
+    /// (HF cache dirs add a "models--" prefix). Show just the repo part as
+    /// the title; the library row's second line still carries the full id,
+    /// and copy/load keep using the id.
+    static func shortName(forID id: String) -> String {
+        guard !id.contains("/"),
+              let r = id.range(of: "--", options: .backwards),
+              r.upperBound < id.endIndex else { return id }
+        return String(id[r.upperBound...])
     }
 }
 
