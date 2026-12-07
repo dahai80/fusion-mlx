@@ -15,7 +15,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ def append_usage_record(
     if not usage_audit_enabled():
         return
     try:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         record = {
             "ts": now.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
             "model": model,
@@ -58,7 +58,7 @@ def append_usage_record(
             "request_id": request_id,
         }
         _USAGE_DIR.mkdir(parents=True, exist_ok=True)
-        path = _USAGE_DIR / ("usage-%s.jsonl" % now.strftime("%Y%m%d"))
+        path = _USAGE_DIR / f"usage-{now.strftime('%Y%m%d')}.jsonl"
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=True) + "\n")
     except Exception:
