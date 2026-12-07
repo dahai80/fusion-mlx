@@ -14,6 +14,21 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [0.10.87] - 2026-12-07 — per-request usage audit + preflight phys divergence clamp
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Per-request usage audit JSONL written to `~/.fusion-mlx/usage/usage-YYYYMMDD.jsonl` (one line per completed generation, scheduler layer, all API surfaces) (#1898) | on | `FUSION_MLX_USAGE_AUDIT=0` |
+| Preflight guard clamps a stale kernel `phys_footprint` leg to `active + max(8GB, hard_limit//4)` when divergence exceeds the floor (IOGPU wired-page retention after unload made `max(active, phys)` reject all requests until restart) (#1899); clamp fires log loudly, rejection messages now split active/phys legs | on (guard paths only) | disable the prefill memory guard (`prefill_memory_guard=false`) |
+
+### Added
+- **per-request usage audit JSONL** (#1898, closes #1898): `fusion_mlx/usage_audit.py` appends one line per completed generation (model, prompt/completion/cached tokens, duration, finish reason, request id) at the scheduler layer so OpenAI / Anthropic / Ollama surfaces are covered uniformly — independent server-side evidence for token budgets after agent-studio #866 showed client self-reports undercounting by >10x. Best-effort by contract: an audit write failure never fails the request. 5 unit tests in `tests/unit/test_usage_audit_1898.py`.
+
+### Fixed
+- **preflight guard stuck after unload** (#1899): after unloading models, MLX released the Metal buffers (active 2.63GB) but the kernel `phys_footprint` stayed at 92.28GB; the guard's `max(active, phys)` then rejected even 191-token requests until a full restart. Divergence clamp + leg-split diagnostics land in `scheduler/sched_query.py`; 3 new unit tests in `tests/unit/test_scheduler_prefill_memory_guard.py`.
+
 ## [0.10.85] - 2026-12-06 — content-addressed KV serve wiring + MoE large-rows kernels + drafter co-train dataflow
 
 ### Behavior changes this release
