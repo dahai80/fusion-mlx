@@ -487,6 +487,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # (config.py boundary_snapshot_min_prompt_tokens) — snapshot
         # writer policy only, never selects model/routing.
         "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS",
+        # Stale-reschedule circuit breaker budget (#1905, config.py
+        # stale_reschedule_max_attempts) — failure-bound only, never
+        # selects model/routing.
+        "FUSION_MLX_STALE_RESCHEDULE_MAX_ATTEMPTS",
         # Default per-request ``max_tokens`` ceiling (request.py:11).
         # Request-validation default only — never chooses model/routing;
         # the explicit per-request value always wins.
