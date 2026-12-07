@@ -34,6 +34,7 @@ source_of_truth:
 - **R=4 sorted-panel gate_up kernel for the large-rows regime** (#1868): host sorts routed rows by expert id; gate_up_s2/down_s2 process same-expert row pairs so each weight word and nibble extraction amortizes over 2 rows. Targets rows>512 where weight DRAM traffic dominates — native path measured −68% vs stock at rows=1024.
 
 ### Fixed
+- **prefix-snapshot disk cap not enforced at startup** (#1896): `_scan_prefix_dir` rebuilt the prefix index from disk after a restart but never ran `_enforce_prefix_cap`, so an over-cap `_prefix_snapshots/` directory stayed over budget until the first new write; measured 21.2 GiB on disk against the 20 GiB default cap. The scan now enforces the cap immediately, removes crash-orphan `*_tmp.safetensors` temp files (found live on disk), and dedupes same-hash multi-token-count variants (index is keyed by prefix hash, so the older variant leaked forever while still counting against the budget).
 - **stale TTL tests aligned with #1815 semantics** (#1871): `test_ttl_skips_no_ttl_model` / `test_ttl_global_disabled_when_none` still asserted the pre-#1815 never-expire behavior; renamed/removed and a companion within-default-TTL case added. Test-only.
 
 ## [Unreleased]
