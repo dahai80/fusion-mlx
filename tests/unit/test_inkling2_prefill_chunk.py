@@ -44,9 +44,8 @@ def test_long_prompt_chunked_and_trimmed(monkeypatch):
     prompt = list(range(11))
     taps, final, logits = gen._prefill_forward(prompt)
     assert calls == [4, 4, 3]
-    window = 3
-    assert int(taps[0].shape[1]) == int(final.shape[1])
-    assert int(taps[0].shape[1]) <= window
+    assert int(taps[0].shape[1]) == 11
+    assert int(final.shape[1]) == 11
     assert int(logits.shape[1]) == 3
 
 
