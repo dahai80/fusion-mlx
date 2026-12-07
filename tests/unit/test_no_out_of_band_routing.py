@@ -153,6 +153,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # settings.json memory tier does; which model loads or which parser
         # fires never changes.
         "FUSION_MLX_WIRED_LIMIT_MB",
+        # Usage audit JSONL toggle (usage_audit.py). Accounting knob, not
+        # routing: it turns the per-request usage audit log on/off and never
+        # changes which model loads or which parser fires.
+        "FUSION_MLX_USAGE_AUDIT",
         # GPU heartbeat submit interval (server.py). Metal residency-keep
         # tuning knob, not routing: it paces no-op submits between requests
         # to avoid re-materialization stalls on shared hosts. Which model
@@ -487,14 +491,14 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # (config.py boundary_snapshot_min_prompt_tokens) — snapshot
         # writer policy only, never selects model/routing.
         "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS",
+        # Stale-reschedule circuit breaker budget (#1905, config.py
+        # stale_reschedule_max_attempts) — failure-bound only, never
+        # selects model/routing.
+        "FUSION_MLX_STALE_RESCHEDULE_MAX_ATTEMPTS",
         # Default per-request ``max_tokens`` ceiling (request.py:11).
         # Request-validation default only — never chooses model/routing;
         # the explicit per-request value always wins.
         "FUSION_MLX_MAX_TOKENS",
-        # #1905: circuit-breaker cap for zero-output stale reschedules
-        # (config.py max_stale_reschedules) — scheduler fail-visible
-        # policy only, never selects a model / parser / tier.
-        "FUSION_MLX_MAX_STALE_RESCHEDULES",
         # Cluster-advertise string for multi-node discovery
         # (cli_serve.py:1140). Lets a node publish an alternate advertise
         # address on a mesh. Pure mesh-topology knob — never selects a

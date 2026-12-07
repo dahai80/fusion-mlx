@@ -120,5 +120,5 @@ def _fix_cache_quota() -> FixAction:
     return FixAction(
         description="Cache quota exceeds physical but already at SAFE tier",
         success=False,
-        detail="reduce ssd_cache_max_bytes manually",
+        detail="reduce the SSD cache quota in settings.json (cache.ssd_cache_max_size) manually",
     )

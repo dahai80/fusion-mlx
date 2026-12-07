@@ -224,7 +224,41 @@ def _current_usage_bytes(self, *, refresh_mlx_active: bool = True) -> int:
         self._last_mlx_active_memory_bytes = active
     hot_cache_bytes = _hot_cache_cpu_bytes(self)
     phys = max(0, int(get_phys_footprint()) - hot_cache_bytes)
+    # #1899: after large unloads the kernel phys_footprint can stay
+    # elevated long after MLX has released the Metal buffers (IOGPU
+    # retains freed wired pages; only a process restart guarantees the
+    # drop). Measured 2026-12-07: phys 92.28GB vs active 2.63GB after
+    # unloading every model — max(active, phys) then picked the stale
+    # phys leg and rejected even 191-token requests until restart.
+    # Clamp the phys leg to the live MLX gauge plus a margin when the
+    # divergence is implausibly large, and log loudly so residual real
+    # pressure stays visible. True process pressure is still caught
+    # independently by the enforcer watermarks.
+    hard_limit = int(getattr(self, "_memory_hard_limit_bytes", 0) or 0)
+    divergence = phys - active
+    if hard_limit > 0 and divergence > _PHYS_CLAMP_MARGIN_BYTES:
+        clamp_margin = max(_PHYS_CLAMP_MARGIN_BYTES, hard_limit // 4)
+        clamped = active + clamp_margin
+        if clamped < phys:
+            logger.warning(
+                "#1899 phys divergence clamp: phys=%d active=%d "
+                "(divergence %d > margin %d) — admitting on %d "
+                "(IOGPU wired-page retention after unload)",
+                phys,
+                active,
+                divergence,
+                clamp_margin,
+                clamped,
+            )
+            phys = clamped
+    self._last_usage_legs = (active, phys)
     return max(active, phys)
+
+
+# #1899: minimum divergence before the phys leg is considered stale.
+# 8GB floor: normal phys-vs-active spread (hot cache already subtracted)
+# stays in the low single-digit GB on every observed host.
+_PHYS_CLAMP_MARGIN_BYTES = 8 * 1024**3
 
 
 def _memory_component_limit_for_rejection(self, component_limit: int) -> int:
@@ -320,7 +354,8 @@ def _format_rejection_message(
 
     return (
         f"Prefill would require ~{format_bytes(estimated)} peak "
-        f"(current {format_bytes(current)} + KV+SDPA {format_bytes(peak)}) "
+        f"(current {format_bytes(current)}{self._usage_legs_str()} "
+        f"+ KV+SDPA {format_bytes(peak)}) "
         f"but {binding_str} ceiling is {format_bytes(hard_limit)}. "
         f"{advice}."
     )
@@ -338,6 +373,18 @@ def _predicted_chunk_transient(self, n_tokens: int, kv_len: int) -> int:
     if self.memory_monitor is None:
         return 0
     return self.memory_monitor.estimate_chunk_transient_bytes(n_tokens, kv_len)
+
+
+def _usage_legs_str(self) -> str:
+    """#1899: 'active=X phys=Y' detail for rejection messages, so an
+    operator can tell a live MLX pressure rejection from a stale
+    kernel-phys_footprint one."""
+    legs = getattr(self, "_last_usage_legs", None)
+    if not legs:
+        return ""
+    from ..utils.hardware import format_bytes
+
+    return f" (active={format_bytes(legs[0])}, phys={format_bytes(legs[1])})"
 
 
 def _preflight_safety_rejection(
@@ -382,7 +429,8 @@ def _preflight_safety_rejection(
         f"(preflight safety guard, kv_len={kv_len}, "
         f"min_chunk={floor_chunk}): predicted peak would require "
         f"~{format_bytes(estimated)} "
-        f"(current {format_bytes(current_usage_bytes)} + "
+        f"(current {format_bytes(current_usage_bytes)}"
+        f"{self._usage_legs_str()} + "
         f"KV {format_bytes(new_kv)} + "
         f"min-chunk transient {format_bytes(min_transient)}) "
         f"but prefill safety cap is {format_bytes(cap)} "

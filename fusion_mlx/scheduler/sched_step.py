@@ -54,6 +54,58 @@ from .types import (
 _STORE_CACHE_SHUTDOWN_JOIN_S: float = 20.0
 
 
+def _stale_reschedule_zero_output(self, rid: str, req: Any, output: Any) -> None:
+    # #1905 breaker: a request that keeps coming back to the empty-step
+    # path with zero output tokens (broken checkpoint / spec path) would
+    # loop forever (~200k empty steps observed on Inkling-2-Mini-oQ4e-mtp);
+    # fail it visibly after the configured attempt budget instead of
+    # rescheduling again. 0 = unlimited (old behavior).
+    attempts = self._stale_reschedule_counts.get(rid, 0) + 1
+    max_attempts = getattr(self.config, "stale_reschedule_max_attempts", 0)
+    if 0 < max_attempts <= attempts:
+        logger.error(
+            "step(%d): request %s failed after %d stale reschedules with "
+            "zero output tokens (empty batch responses); failing visibly "
+            "instead of rescheduling again (#1905)",
+            self._step_counter,
+            rid,
+            attempts,
+        )
+        req.status = RequestStatus.FINISHED_ABORTED
+        req.batch_uid = None
+        self.finished_req_ids.add(rid)
+        self.requests.pop(rid, None)
+        self._stale_reschedule_counts.pop(rid, None)
+        output.outputs.append(
+            RequestOutput(
+                request_id=rid,
+                finished=True,
+                finish_reason="abort",
+                output_token_ids=[],
+                output_text="",
+            )
+        )
+        return
+    self._stale_reschedule_counts[rid] = attempts
+    req.output_token_ids = []
+    req.output_text = ""
+    req.num_computed_tokens = 0
+    req.prompt_cache = None
+    req.cached_tokens = 0
+    req.remaining_tokens = req.prompt_token_ids
+    req.think_prefix_sent = False
+    req.status = RequestStatus.WAITING
+    req.batch_uid = None
+    self.waiting.appendleft(req)
+    output.outputs.append(
+        RequestOutput(
+            request_id=rid,
+            finished=False,
+            finish_reason=None,
+        )
+    )
+
+
 def _sync_paged_pool_active(self) -> None:
     """#781: publish the batch-wide active set to the paged KV pool each step.
 
@@ -389,6 +441,7 @@ def _step_impl(self) -> SchedulerOutput:
                     # have produced zero output tokens (genuinely stale).
                     if req.output_token_ids:
                         # Already has output — finalize instead of reschedule
+                        self._stale_reschedule_counts.pop(rid, None)
                         max_tok = 0
                         try:
                             max_tok = int(req.max_tokens) if req.max_tokens else 0
@@ -424,65 +477,16 @@ def _step_impl(self) -> SchedulerOutput:
                             )
                         )
                         continue
-                    # No output yet — safe to reschedule from scratch
+                    # No output yet — safe to reschedule from scratch.
                     # #1905: a dspark-deferred request carries no scheduler
                     # KV; re-admitting it with the deferral flag intact
                     # sends it straight back to running with no prefill, so
                     # the batch generator returns nothing and this stale
                     # loop spins forever. Clear the deferral so the next
-                    # admission runs the normal prefill path.
+                    # admission runs the normal prefill path, then the
+                    # #1905 breaker (#1907) bounds any remaining loop.
                     req._spec_prefill_deferred = False
-                    # #1905 circuit breaker: bound how often a request may
-                    # come back as a zero-output stale response. Past the
-                    # cap, fail it visibly instead of rescheduling forever.
-                    stale_count = getattr(req, "_stale_reschedule_count", 0) + 1
-                    req._stale_reschedule_count = stale_count
-                    max_stale = int(
-                        getattr(self.config, "max_stale_reschedules", 8) or 0
-                    )
-                    if max_stale > 0 and stale_count >= max_stale:
-                        logger.error(
-                            "step(%d): request %s rescheduled as stale %d "
-                            "times with zero output — failing it (circuit "
-                            "breaker, FUSION_MLX_MAX_STALE_RESCHEDULES=%d)",
-                            self._step_counter,
-                            rid,
-                            stale_count,
-                            max_stale,
-                        )
-                        req.status = RequestStatus.FINISHED_ABORTED
-                        req.batch_uid = None
-                        self.finished_req_ids.add(rid)
-                        self.requests.pop(rid, None)
-                        output.outputs.append(
-                            RequestOutput(
-                                request_id=rid,
-                                finished=True,
-                                finish_reason="error",
-                                error=(
-                                    "request produced no tokens after "
-                                    f"{stale_count} stale scheduler steps"
-                                ),
-                            )
-                        )
-                        continue
-                    req.output_token_ids = []
-                    req.output_text = ""
-                    req.num_computed_tokens = 0
-                    req.prompt_cache = None
-                    req.cached_tokens = 0
-                    req.remaining_tokens = req.prompt_token_ids
-                    req.think_prefix_sent = False
-                    req.status = RequestStatus.WAITING
-                    req.batch_uid = None
-                    self.waiting.appendleft(req)
-                    output.outputs.append(
-                        RequestOutput(
-                            request_id=rid,
-                            finished=False,
-                            finish_reason=None,
-                        )
-                    )
+                    _stale_reschedule_zero_output(self, rid, req, output)
 
                 # Periodic Metal allocator cleanup during long decodes.
                 # mx.random.categorical inside the sampler allocates a
