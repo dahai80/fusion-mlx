@@ -403,6 +403,14 @@ def _schedule_waiting(
 
         request = self.waiting.popleft()
 
+        # TTFT baseline (#1265 intent): generation starts when the request
+        # leaves the waiting queue, so ttft covers admission-to-insert time
+        # plus prefill — not just the post-insert decode window. The
+        # insert-time assignments below keep first-touch semantics: they
+        # only fill the timestamp in when admission never set it.
+        if request.generation_started_at is None:
+            request.generation_started_at = time.monotonic()
+
         # DSpark prefill deferral: a dspark-routed request is self-contained
         # - the spec generator re-prefills the prompt into its own caches,
         # so the scheduler-side prefill (~0.3s at short prompts) is pure
@@ -439,7 +447,8 @@ def _schedule_waiting(
             self._ensure_batch_generator(request.sampling_params)
             now = time.monotonic()
             request.status = RequestStatus.RUNNING
-            request.generation_started_at = now
+            if request.generation_started_at is None:
+                request.generation_started_at = now
             request.last_activity_at = now
             self.total_prompt_tokens += request.num_prompt_tokens
             self.running[request.request_id] = request
@@ -1081,7 +1090,8 @@ def _schedule_waiting(
                 request.batch_uid = vlm_mtp_uid
                 request.status = RequestStatus.RUNNING
                 _release_multimodal_tensors(request)
-                request.generation_started_at = now
+                if request.generation_started_at is None:
+                    request.generation_started_at = now
                 request.last_activity_at = now
                 self.running[request.request_id] = request
                 scheduled.append(request)
@@ -1183,7 +1193,8 @@ def _schedule_waiting(
             now = time.monotonic()
             request.batch_uid = uid
             request.status = RequestStatus.RUNNING
-            request.generation_started_at = now
+            if request.generation_started_at is None:
+                request.generation_started_at = now
             request.last_activity_at = now
             self.running[request.request_id] = request
             scheduled.append(request)
@@ -1252,7 +1263,8 @@ def _schedule_waiting(
                 now = time.monotonic()
                 row.request.batch_uid = row.uid
                 row.request.status = RequestStatus.RUNNING
-                row.request.generation_started_at = now
+                if row.request.generation_started_at is None:
+                    row.request.generation_started_at = now
                 row.request.last_activity_at = now
                 self.running[rid] = row.request
                 scheduled.append(row.request)

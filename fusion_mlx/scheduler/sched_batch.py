@@ -1053,7 +1053,8 @@ def _insert_prefilled_request(
         now = time.monotonic()
         request.batch_uid = uid
         request.status = RequestStatus.RUNNING
-        request.generation_started_at = now
+        if request.generation_started_at is None:
+            request.generation_started_at = now
         request.last_activity_at = now
         self.running[request.request_id] = request
         scheduled.append(request)
