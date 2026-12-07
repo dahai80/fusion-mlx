@@ -297,8 +297,22 @@ class SchedulerConfig:
     memory_check_interval: int = 64
     admin_snapshot_interval: int = 32
     decode_clear_interval: int = 256
+    # #1905: circuit breaker for the stale-reschedule loop. A request that
+    # keeps coming back as an empty batch response with zero output tokens
+    # is failed visibly after this many reschedules instead of spinning the
+    # scheduler forever. 0 disables the breaker (old behavior).
+    max_stale_reschedules: int = 8
 
     def __post_init__(self):
+        _env_msr = os.environ.get("FUSION_MLX_MAX_STALE_RESCHEDULES", "")
+        if _env_msr:
+            try:
+                self.max_stale_reschedules = int(_env_msr)
+            except ValueError:
+                logger.warning(
+                    "FUSION_MLX_MAX_STALE_RESCHEDULES=%r not an int — ignored",
+                    _env_msr,
+                )
         # Chunked prefill coexists with prefix cache (default ON) and
         # boundary_prefix_persist (#257).
         # Validate ranges

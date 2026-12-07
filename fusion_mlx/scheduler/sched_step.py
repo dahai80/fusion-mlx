@@ -425,6 +425,47 @@ def _step_impl(self) -> SchedulerOutput:
                         )
                         continue
                     # No output yet — safe to reschedule from scratch
+                    # #1905: a dspark-deferred request carries no scheduler
+                    # KV; re-admitting it with the deferral flag intact
+                    # sends it straight back to running with no prefill, so
+                    # the batch generator returns nothing and this stale
+                    # loop spins forever. Clear the deferral so the next
+                    # admission runs the normal prefill path.
+                    req._spec_prefill_deferred = False
+                    # #1905 circuit breaker: bound how often a request may
+                    # come back as a zero-output stale response. Past the
+                    # cap, fail it visibly instead of rescheduling forever.
+                    stale_count = getattr(req, "_stale_reschedule_count", 0) + 1
+                    req._stale_reschedule_count = stale_count
+                    max_stale = int(
+                        getattr(self.config, "max_stale_reschedules", 8) or 0
+                    )
+                    if max_stale > 0 and stale_count >= max_stale:
+                        logger.error(
+                            "step(%d): request %s rescheduled as stale %d "
+                            "times with zero output — failing it (circuit "
+                            "breaker, FUSION_MLX_MAX_STALE_RESCHEDULES=%d)",
+                            self._step_counter,
+                            rid,
+                            stale_count,
+                            max_stale,
+                        )
+                        req.status = RequestStatus.FINISHED_ABORTED
+                        req.batch_uid = None
+                        self.finished_req_ids.add(rid)
+                        self.requests.pop(rid, None)
+                        output.outputs.append(
+                            RequestOutput(
+                                request_id=rid,
+                                finished=True,
+                                finish_reason="error",
+                                error=(
+                                    "request produced no tokens after "
+                                    f"{stale_count} stale scheduler steps"
+                                ),
+                            )
+                        )
+                        continue
                     req.output_token_ids = []
                     req.output_text = ""
                     req.num_computed_tokens = 0
