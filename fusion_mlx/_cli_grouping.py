@@ -28,8 +28,6 @@ _SERVE_CATEGORIES: dict[str, str] = {
     "custom_limit_mb": "Memory",
     "per_engine_pct": "Memory",
     "ssd_cache_enabled": "Memory",
-    "ssd_cache_dir": "Memory",
-    "ssd_cache_max_bytes": "Memory",
     "gpu_memory_utilization": "Memory",
     "cache_memory_mb": "Memory",
     "cache_memory_percent": "Memory",
