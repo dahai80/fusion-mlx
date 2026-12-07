@@ -14,29 +14,6 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
-## [0.10.85] - 2026-12-06 — content-addressed KV serve wiring + MoE large-rows kernels + drafter co-train dataflow
-
-### Behavior changes this release
-
-| Change | Default | Rollback |
-|---|---|---|
-| Content-addressed block reuse wired into the serve path (#1869): mid-prompt-edit requests warm-start from the content index (rope derotate/rerotate + splice) instead of falling straight through to full prefill | on for models passing the rope/geometry probe | set the store LRU byte budget to 0, or serve with VLM requests (always excluded) |
-| Native MoE FFN dispatch window extended from rows<=16 to rows<=512 (#1865), plus sorted-panel gate_up kernel for rows>512 (#1868) | on | remove `fusion_mlx/custom_kernels/moe_ffn/` metallib to fall back to stock path |
-| TTL sweep honors the 600s default even when per-model and global TTL are unset (#1815, test-only follow-up #1871) | on | `FUSION_MLX_DEFAULT_TTL_SECONDS=0` |
-
-### Added
-- **content-addressed KV block reuse, serve path** (#1869, closes #1862): `ContentCacheAdapter` in `cache/content_block_index.py` — model-config probe (rope theta/scale/KV geometry; disabled when absent), store-side gate (plain `KVCache` layers only, per-block geometry check, LRU byte budget on top of the block cap), and admission-time warm start: prefix blocks remapped (rope derotate + rerotate), the edited middle prefilled synchronously against that prefix (gap capped at 4 blocks), suffix blocks remapped and spliced in, then the request flows through the scheduler exactly like a `kv_resume` seed (#1299 protocol reused). No scheduler state machine changes. VLM requests excluded (content hash carries no image keys); full chained-equivalent hits defer to the paged path. 10 new unit tests in `tests/unit/test_content_cache_wiring.py`.
-- **opt-in token-trajectory harvest for drafter co-train (M-S1 step 1)** (#1859): `FUSION_MLX_SPEC_HARVEST_PATH=<dir>` gates per-stream JSONL trajectory dumps (prompt/output token ids plus per-cycle proposed/accepted/copied from the inkling2 omlx generator; copier cycles flagged so co-train can weight markov-drafter cycles separately). Local-only by design; non-fatal and off by default.
-- **inkling2 teacher-forced markov head replay on harvested trajectories (M-S1 step 2)** (#1867): `replay_stream_grads` re-runs the serving prefill for a harvested stream, walks committed cycles in order, and trains the DSpark markov head with cross-entropy against the committed continuation. Target model and draft hidden path enter the tape as constants (`stop_gradient`) so only `markov_w1` + `rnn_proj` receive gradients; serving behavior outside the chain is untouched. Per-cycle backward bounds tape growth.
-
-### Changed
-- **native MoE FFN dispatch window rows<=16 → rows<=512** (#1865): native per-expert fused kernels now cover the mid-rows regime.
-- **R=4 sorted-panel gate_up kernel for the large-rows regime** (#1868): host sorts routed rows by expert id; gate_up_s2/down_s2 process same-expert row pairs so each weight word and nibble extraction amortizes over 2 rows. Targets rows>512 where weight DRAM traffic dominates — native path measured −68% vs stock at rows=1024.
-
-### Fixed
-- **prefix-snapshot disk cap not enforced at startup** (#1896): `_scan_prefix_dir` rebuilt the prefix index from disk after a restart but never ran `_enforce_prefix_cap`, so an over-cap `_prefix_snapshots/` directory stayed over budget until the first new write; measured 21.2 GiB on disk against the 20 GiB default cap. The scan now enforces the cap immediately, removes crash-orphan `*_tmp.safetensors` temp files (found live on disk), and dedupes same-hash multi-token-count variants (index is keyed by prefix hash, so the older variant leaked forever while still counting against the budget).
-- **stale TTL tests aligned with #1815 semantics** (#1871): `test_ttl_skips_no_ttl_model` / `test_ttl_global_disabled_when_none` still asserted the pre-#1815 never-expire behavior; renamed/removed and a companion within-default-TTL case added. Test-only.
-
 ## [0.10.86] - 2026-12-06 — draft-model spec gates + GRPO rollout memory floor + TP SPMD serve worker
 
 ### Behavior changes this release
@@ -48,8 +25,11 @@ source_of_truth:
 | Serving a model by alias now applies the same KV-dtype safelist downgrade as the snapshot path (#1883): sliding-window checkpoints no longer silently serve int4 KV where bf16 is required | on | serve by full snapshot path |
 | Model types mlx-vlm does not support (e.g. qwen4_moe vision checkpoints) are served as LLMs instead of crashing at startup (#1884) | on | none |
 | Chat responses now surface a per-request TurboQuant KV quantization signal (#1890): `kv_cache_quantized_bits` field (+ `x-fusion-kv-quantized` header on non-streaming) is present when the request's KV cache was mid-generation converted to 4-bit, absent otherwise | on (signal only, no behavior change) | `FUSION_MLX_KV_TQ_DISABLE=1` disables the TurboQuant KV auto-enable entirely |
+| Completed generations are now appended to a per-request usage audit JSONL at ~/.fusion-mlx/usage/usage-YYYYMMDD.jsonl (#1898): server-side token accounting independent of client self-reports | on | FUSION_MLX_USAGE_AUDIT=0 disables the audit log |
+| The dead MemoryConfig.ssd_cache_dir / ssd_cache_max_bytes knobs were removed (#1901); the live SSD cache path/size remain settings.json cache.ssd_cache_dir / cache.ssd_cache_max_size | on (cleanup) | none — the removed fields never had an effect |
 
 ### Added
+- **per-request usage audit JSONL** (#1898): one append-only line per completed generation, written at the scheduler layer (`fusion_mlx/usage_audit.py`) so every API surface (OpenAI / Anthropic / Ollama) is covered uniformly — fields: ts, model, prompt/completion/cached/total tokens, duration, finish_reason, request_id; file `~/.fusion-mlx/usage/usage-YYYYMMDD.jsonl`. Best-effort by contract: an audit failure never fails the request. Disable with `FUSION_MLX_USAGE_AUDIT=0`. Purpose: independent server-side token accounting — client self-reports proved unreliable (23k reported vs 400k+ real).
 - **TP SPMD serve worker (M3 incr-2)** (#1878, follow-up to #1874): `TPServeWorker` (`fusion_mlx/tp/serve_worker.py`) — lockstep SPMD loop with per-rank shard, per-slot `TPKeyValueCache`, and the `TPDriver` slot table; rank0 builds StepPlans, every rank executes `run_tp_step` (vocab-parallel sampling collectives require lockstep). Decode inputs resolve GPU-side from the slot token table; prefill chunks come from the admission record on the broadcast plan. `scripts/tp_serve_smoke.py` drives 2 ranks under `mlx.launch`; slot0 output is byte-identical to tp1. Three real-group bugs the smoke exposed are fixed: vocab-parallel logits were all_sum over disjoint column ranges (every rank saw only its own shard — sampling used half the vocab on tp2; logits are CONCAT via all_gather in the sampler), greedy-pair reduction now resolves local argmax through `driver.vocab_starts` and carries the global top1-top2 margin for free, and per-rank penalty history indexing was shifted into the local vocab range.
 
 ### Changed
@@ -77,7 +57,31 @@ source_of_truth:
 - **macOS app:** Start/Restart failures in the server card are shown instead of being silently dropped; the empty model library and idle Overview now link to Downloads/Models; the library no longer repeats each model id twice and the delete icon stays quiet until hovered.
 - **per-request TurboQuant KV quantization signal** (#1890): mid-generation TurboQuant KV conversion (fp16 → 4-bit KV) silently changed generation precision — matched-subset eval avg 0.812 → 0.625 across 3 runs, with regressed tasks verbose-but-wrong and no client-visible indication. The scheduler now flags each request whose KV cache is converted (all 3 conversion sites) with a WARNING log carrying the request id; chat responses carry `kv_cache_quantized_bits` (non-streaming: response field + `x-fusion-kv-quantized` header; streaming: final chunk field) so precision-sensitive consumers can detect or exclude these generations. New `FUSION_MLX_KV_TQ_DISABLE=1` turns the auto-enable off entirely for evals / regression suites.
 - **macOS app loopback-only listen address + no-data stat tiles** (#1894): the server-card address picker could offer non-loopback listen addresses (violating the #1492 loopback-only rule) — it now only lists loopback hosts; idle Overview/stat tiles that have no data yet show an explicit no-data state instead of misleading zeros; model titles no longer overflow with long ids.
+- **Inkling-2 spec prefill resident memory scaled with prompt length** (inkling2 follow-up): the spec session prefill built one lazy graph for the whole prompt and evaled only at the end, so every layer's intermediates stayed live simultaneously — long requests climbed past the process memory ceiling, were aborted by the guard, and on a memory-constrained host the abort also triggered a hard pressure eviction of the model. `_prefill_forward` now forwards the prompt in bounded chunks (`FUSION_INKLING2_PREFILL_CHUNK_TOKENS`, default 2048, `0` = off), forcing each chunk's graph through `mx.eval` before the next is built; tap rows and the final hidden are concatenated across chunks so the one-shot tap layout is reproduced exactly.
+- **memory preflight rejected all requests after model unload** (#1899): after unloading every model, MLX active memory was 2.63 GB but the kernel `phys_footprint` stayed at 92.28 GB (IOGPU retains freed wired pages until process restart), so the preflight guard's `max(active, phys - hot_cache)` picked the stale phys leg and rejected even 191-token requests until full restart. The phys leg is now clamped to `active + max(8 GB, hard_limit // 4)` when divergence exceeds the floor, every clamp logs loudly, and rejection messages split the active/phys legs so the next incident is diagnosable from the log alone.
+- **dead MemoryConfig SSD cache knobs removed** (#1901): `MemoryConfig.ssd_cache_dir` / `ssd_cache_max_bytes` had no functional consumer — the live SSD cache path/size come from settings.json `cache.ssd_cache_dir` / `cache.ssd_cache_max_size` (wired into `scheduler_config.paged_ssd_cache_*`), so configuring the same-named MemoryConfig fields silently did nothing and doctor auto-fix pointed users at the dead knob. Both fields + the post_init clamp + CLI grouping labels removed; doctor text names the live knob.
 
+## [0.10.85] - 2026-12-06 — content-addressed KV serve wiring + MoE large-rows kernels + drafter co-train dataflow
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Content-addressed block reuse wired into the serve path (#1869): mid-prompt-edit requests warm-start from the content index (rope derotate/rerotate + splice) instead of falling straight through to full prefill | on for models passing the rope/geometry probe | set the store LRU byte budget to 0, or serve with VLM requests (always excluded) |
+| Native MoE FFN dispatch window extended from rows<=16 to rows<=512 (#1865), plus sorted-panel gate_up kernel for rows>512 (#1868) | on | remove `fusion_mlx/custom_kernels/moe_ffn/` metallib to fall back to stock path |
+| TTL sweep honors the 600s default even when per-model and global TTL are unset (#1815, test-only follow-up #1871) | on | `FUSION_MLX_DEFAULT_TTL_SECONDS=0` |
+
+### Added
+- **content-addressed KV block reuse, serve path** (#1869, closes #1862): `ContentCacheAdapter` in `cache/content_block_index.py` — model-config probe (rope theta/scale/KV geometry; disabled when absent), store-side gate (plain `KVCache` layers only, per-block geometry check, LRU byte budget on top of the block cap), and admission-time warm start: prefix blocks remapped (rope derotate + rerotate), the edited middle prefilled synchronously against that prefix (gap capped at 4 blocks), suffix blocks remapped and spliced in, then the request flows through the scheduler exactly like a `kv_resume` seed (#1299 protocol reused). No scheduler state machine changes. VLM requests excluded (content hash carries no image keys); full chained-equivalent hits defer to the paged path. 10 new unit tests in `tests/unit/test_content_cache_wiring.py`.
+- **opt-in token-trajectory harvest for drafter co-train (M-S1 step 1)** (#1859): `FUSION_MLX_SPEC_HARVEST_PATH=<dir>` gates per-stream JSONL trajectory dumps (prompt/output token ids plus per-cycle proposed/accepted/copied from the inkling2 omlx generator; copier cycles flagged so co-train can weight markov-drafter cycles separately). Local-only by design; non-fatal and off by default.
+- **inkling2 teacher-forced markov head replay on harvested trajectories (M-S1 step 2)** (#1867): `replay_stream_grads` re-runs the serving prefill for a harvested stream, walks committed cycles in order, and trains the DSpark markov head with cross-entropy against the committed continuation. Target model and draft hidden path enter the tape as constants (`stop_gradient`) so only `markov_w1` + `rnn_proj` receive gradients; serving behavior outside the chain is untouched. Per-cycle backward bounds tape growth.
+
+### Changed
+- **native MoE FFN dispatch window rows<=16 → rows<=512** (#1865): native per-expert fused kernels now cover the mid-rows regime.
+- **R=4 sorted-panel gate_up kernel for the large-rows regime** (#1868): host sorts routed rows by expert id; gate_up_s2/down_s2 process same-expert row pairs so each weight word and nibble extraction amortizes over 2 rows. Targets rows>512 where weight DRAM traffic dominates — native path measured −68% vs stock at rows=1024.
+
+### Fixed
+- **prefix-snapshot disk cap not enforced at startup** (#1896): `_scan_prefix_dir` rebuilt the prefix index from disk after a restart but never ran `_enforce_prefix_cap`, so an over-cap `_prefix_snapshots/` directory stayed over budget until the first new write; measured 21.2 GiB on disk against the 20 GiB default cap. The scan now enforces the cap immediately, removes crash-orphan `*_tmp.safetensors` temp files (found live on disk), and dedupes same-hash multi-token-count variants (index is keyed by prefix hash, so the older variant leaked forever while still counting against the budget).
+- **stale TTL tests aligned with #1815 semantics** (#1871): `test_ttl_skips_no_ttl_model` / `test_ttl_global_disabled_when_none` still asserted the pre-#1815 never-expire behavior; renamed/removed and a companion within-default-TTL case added. Test-only.
 
 ## [0.10.84] - 2026-12-04 — doctor native-kernel visibility + restart-stable distributed model resolution
 
