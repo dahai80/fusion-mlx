@@ -891,6 +891,19 @@ class BatchedEngine(BaseEngine):
         # reads become a significant fraction of total step traffic.
         if self._model_settings is not None:
             tq_enabled = self._turboquant_should_enable()
+            if tq_enabled and os.environ.get("FUSION_MLX_KV_TQ_DISABLE"):
+                # #1890: operator escape hatch — mid-generation KV conversion
+                # silently changes generation precision (measured quality
+                # drop on matched eval subsets). This knob turns the
+                # auto-enable off for precision-sensitive runs (evals,
+                # regression suites). Loud, because silent precision loss
+                # was the bug.
+                tq_enabled = False
+                logger.warning(
+                    "TurboQuant KV auto-enable DISABLED by FUSION_MLX_KV_TQ_DISABLE "
+                    "for %s (#1890: precision-sensitive runs can force fp16 KV)",
+                    self._model_name,
+                )
             if tq_enabled:
                 tq_bits = float(
                     getattr(self._model_settings, "turboquant_kv_bits", 4) or 4

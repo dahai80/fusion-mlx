@@ -458,6 +458,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # Feature flag for a mutation endpoint, not a routing knob — it
         # never selects a model, parser, or routing tier. Default off.
         "FUSION_MLX_KV_DROP_API",
+        # #1890: operator escape hatch that turns OFF the TurboQuant KV
+        # auto-enable (engines/batched.py + engines/vlm.py) for precision-
+        # sensitive runs. Disables a quantization path; never selects a
+        # model, parser, or routing tier. Default off.
+        "FUSION_MLX_KV_TQ_DISABLE",
         # b21 rescue #533 — harness-allowlist catch-up for non-routing
         # FUSION_MLX_* knobs added since the last gate refresh. None of
         # these flip ``_is_mllm`` / ``is_hybrid`` / ``is_moe`` / any

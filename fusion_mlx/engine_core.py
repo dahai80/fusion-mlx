@@ -2137,6 +2137,18 @@ class EngineCore:
 
                         for req_output in outputs:
                             rid = req_output.request_id
+                            # #1890: surface the TurboQuant KV conversion on
+                            # the output so API responses can flag
+                            # precision-affected generations to the client.
+                            _tq_map = getattr(
+                                self.scheduler, "_tq_quantized_requests", None
+                            )
+                            if _tq_map:
+                                _bits = _tq_map.get(rid)
+                                if _bits is not None:
+                                    req_output.kv_cache_quantized_bits = _bits
+                                if req_output.finished:
+                                    _tq_map.pop(rid, None)
                             ctx = contexts.get(rid)
                             if ctx is not None:
                                 is_streaming = not ctx.collector.aggregate

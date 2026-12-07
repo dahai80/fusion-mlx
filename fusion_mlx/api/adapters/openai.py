@@ -262,6 +262,13 @@ class OpenAIAdapter(BaseAdapter):
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
             )
+        # #1890: stamp the KV quantization signal on the final chunk so
+        # streaming clients see the same per-request flag as non-streaming.
+        if (
+            chunk.is_last
+            and getattr(chunk, "kv_cache_quantized_bits", None) is not None
+        ):
+            response.kv_cache_quantized_bits = float(chunk.kv_cache_quantized_bits)
 
         return f"data: {response.model_dump_json(exclude_none=True)}\n\n"
 

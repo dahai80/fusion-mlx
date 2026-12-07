@@ -906,13 +906,23 @@ def _maybe_early_tq_convert(self, state: _PrefillState) -> None:
                 state.request.request_id,
             )
             return
-        self._apply_turboquant_kv_convert(state.cache)
-        logger.info(
-            "TurboQuant: early conversion applied after first chunk for %s "
-            "(%d cache layers)",
-            state.request.request_id,
-            len(state.cache),
-        )
+        _tq_n = self._apply_turboquant_kv_convert(state.cache)
+        if _tq_n > 0:
+            # #1890: flag the request so the response can carry the
+            # quantization signal (early conversion = the whole generation
+            # runs on 4-bit KV).
+            _tq_bits = float(getattr(self, "_turboquant_kv_bits", 0) or 0)
+            state.request.kv_cache_quantized_bits = _tq_bits
+            getattr(self, "_tq_quantized_requests", {})[
+                state.request.request_id
+            ] = _tq_bits
+            logger.warning(
+                "TurboQuant: request %s KV early-converted to %s-bit after "
+                "first chunk (%d layers) — precision affected (#1890)",
+                state.request.request_id,
+                _tq_bits,
+                _tq_n,
+            )
     except Exception as e:
         logger.warning(
             "TurboQuant: early conversion failed for %s (%s) - prefill "
@@ -996,12 +1006,20 @@ def _insert_prefilled_request(
 
         _sched_cache_mod._materialize_cache_storage(state.cache)
         _sync_and_clear_cache(self._stream)
-        self._apply_turboquant_kv_convert(state.cache)
-        logger.debug(
-            "Chunked prefill TQ epilogue applied for %s (%d cache layers)",
-            request.request_id,
-            len(state.cache),
-        )
+        _tq_n = self._apply_turboquant_kv_convert(state.cache)
+        if _tq_n > 0 and request.kv_cache_quantized_bits is None:
+            # #1890: flag the request so the response can carry the
+            # quantization signal.
+            _tq_bits = float(getattr(self, "_turboquant_kv_bits", 0) or 0)
+            request.kv_cache_quantized_bits = _tq_bits
+            getattr(self, "_tq_quantized_requests", {})[request.request_id] = _tq_bits
+            logger.warning(
+                "TurboQuant: request %s KV converted to %s-bit at prefill "
+                "epilogue (%d layers) — precision affected (#1890)",
+                request.request_id,
+                _tq_bits,
+                _tq_n,
+            )
 
     per_row_lps = state.per_row_lps if state.per_row_lps is not None else []
     # Seed the per-row token history with the prefilled prompt prefix
