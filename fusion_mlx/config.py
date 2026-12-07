@@ -489,8 +489,10 @@ class MemoryConfig:
     per_engine_pct: float = 0.7
     # Enable SSD cold layer for evicted KV blocks
     ssd_cache_enabled: bool = False
-    ssd_cache_dir: str = "~/Library/Caches/fusion-mlx/ssd"
-    ssd_cache_max_bytes: int = 20 * 1024 * 1024 * 1024  # 20 GiB
+    # #1901: ssd_cache_dir / ssd_cache_max_bytes removed — they were dead
+    # knobs with no functional consumer. The live SSD cache path/size come
+    # from settings.json cache.ssd_cache_dir / cache.ssd_cache_max_bytes
+    # (wired via admin/helpers.py into scheduler_config.paged_ssd_cache_*).
     # Memory enforcer watermark thresholds (fraction of hard ceiling)
     soft_threshold: float = 0.85
     hard_threshold: float = 0.95
@@ -508,9 +510,6 @@ class MemoryConfig:
     def __post_init__(self):
         if self.per_engine_pct < 0 or self.per_engine_pct > 1:
             self.per_engine_pct = 0.7
-        if self.ssd_cache_max_bytes < 1024 * 1024:
-            # Min 1 MB for SSD cache
-            self.ssd_cache_max_bytes = 1024 * 1024
         # OP-3 (#0907 audit): validate custom tier. A CUSTOM tier with no
         # explicit limit silently falls back to balanced heuristics, which
         # surprises operators who expect their custom value to apply. Fail
