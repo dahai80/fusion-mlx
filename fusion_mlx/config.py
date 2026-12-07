@@ -291,6 +291,13 @@ class SchedulerConfig:
     # Cross-request value is unaffected: prefix persist (save_prefix) and
     # tail snapshots (#1532) ignore this threshold.
     boundary_snapshot_min_prompt_tokens: int = 0
+    # Circuit breaker for the empty-step stale-reschedule path (#1905): a
+    # request that produced zero output tokens gets reset+rescheduled when a
+    # step returns empty responses; a broken checkpoint/spec path can keep
+    # that loop alive indefinitely (~200k empty steps observed). After this
+    # many attempts the request fails visibly with finish_reason "abort"
+    # instead of being rescheduled again. 0 = unlimited (old behavior).
+    stale_reschedule_max_attempts: int = 5
     # GC / cache-clear cadence (steps between calls).
     gc_cleanup_interval: int = 0  # 0 = disabled
     mlx_cache_cleanup_interval: int = 256
@@ -395,6 +402,20 @@ class SchedulerConfig:
                         "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS=%r is not "
                         "an integer; policy stays disabled",
                         _env_spt,
+                    )
+        # Stale-reschedule circuit breaker (#1905). Env applies only when
+        # the field stayed at its default, so programmatic callers and
+        # tests are not overridden.
+        if self.stale_reschedule_max_attempts == 5:
+            _env_sra = os.environ.get("FUSION_MLX_STALE_RESCHEDULE_MAX_ATTEMPTS", "")
+            if _env_sra.strip():
+                try:
+                    self.stale_reschedule_max_attempts = max(0, int(_env_sra.strip()))
+                except ValueError:
+                    logger.warning(
+                        "FUSION_MLX_STALE_RESCHEDULE_MAX_ATTEMPTS=%r is not "
+                        "an integer; breaker keeps the default (5)",
+                        _env_sra,
                     )
         # #1606 admission guard knobs: an explicit constructor value wins;
         # FUSION_MLX_* env vars apply only when the field stayed at its

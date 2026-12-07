@@ -622,6 +622,10 @@ def __init__(
     self._contention_detected: bool = False
     self._contention_log_interval: int = 50  # log every N steps when contended
     self._last_contention_log_step: int = 0
+    # #1905 breaker: per-request count of stale reschedules (empty batch
+    # response with zero output tokens). Failed visibly when the count
+    # reaches config.stale_reschedule_max_attempts.
+    self._stale_reschedule_counts: dict[str, int] = {}
 
     # Cache XTC special tokens (newline + EOS) — stable per tokenizer.
     # Must be after _is_harmony_model / _generation_config_eos init

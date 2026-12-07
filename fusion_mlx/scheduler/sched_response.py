@@ -547,6 +547,11 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
     for rid in finished_ids:
         tracker.remove(rid)
 
+    # #1905 breaker bookkeeping: a normally finished request must not carry
+    # a stale-reschedule count into a future request with the same id.
+    for rid in finished_ids:
+        self._stale_reschedule_counts.pop(rid, None)
+
     for request_id in finished_ids:
         request = self.running.get(request_id)
 
