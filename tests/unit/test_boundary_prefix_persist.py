@@ -398,3 +398,82 @@ def test_warm_start_success_sets_request_fields(tmp_path) -> None:
         assert pcm.deleted == []
     finally:
         store.shutdown()
+
+
+def test_scan_removes_tmp_orphans(tmp_path) -> None:
+    store_a = BoundarySnapshotSSDStore(base_dir=tmp_path, prefix_persist=True)
+    h = _prefix_hash(64)
+    try:
+        assert store_a.save_prefix(h, 64, _make_extracted(64), _extract_fn, _MODEL_NAME)
+        assert _wait_for(store_a, h, 64)
+    finally:
+        store_a.shutdown()
+    prefix_dir = tmp_path / "_prefix_snapshots"
+    real = next(prefix_dir.rglob(f"{h.hex()}_64.safetensors"))
+    orphan = real.with_name(f"{h.hex()}_64_tmp.safetensors")
+    orphan.write_bytes(b"junk")
+    assert orphan.exists()
+    store_b = BoundarySnapshotSSDStore(base_dir=tmp_path, prefix_persist=True)
+    try:
+        assert orphan.exists() is False
+        assert store_b.has_prefix(h, 64) is True
+    finally:
+        store_b.shutdown()
+
+
+def test_scan_dedupes_same_hash_stale_variant(tmp_path) -> None:
+    store_a = BoundarySnapshotSSDStore(base_dir=tmp_path, prefix_persist=True)
+    h = _prefix_hash(64)
+    try:
+        assert store_a.save_prefix(h, 64, _make_extracted(64), _extract_fn, _MODEL_NAME)
+        assert _wait_for(store_a, h, 64)
+    finally:
+        store_a.shutdown()
+    prefix_dir = tmp_path / "_prefix_snapshots"
+    real = next(prefix_dir.rglob(f"{h.hex()}_64.safetensors"))
+    stale = real.with_name(f"{h.hex()}_128.safetensors")
+    stale.write_bytes(real.read_bytes())
+    store_b = BoundarySnapshotSSDStore(base_dir=tmp_path, prefix_persist=True)
+    try:
+        # The stale variant was created after the real snapshot, so it has
+        # the newer mtime and wins the keep-newest dedupe.
+        assert stale.exists() is True
+        assert real.exists() is False
+        stats = store_b.get_prefix_stats()
+        assert stats["entries"] == 1
+        assert store_b.has_prefix(h, 128) is True
+        assert store_b.has_prefix(h, 64) is False
+    finally:
+        store_b.shutdown()
+
+
+def test_scan_enforces_cap_immediately(tmp_path) -> None:
+    hashes = [_prefix_hash(tc) for tc in (64, 128, 192)]
+    store_a = BoundarySnapshotSSDStore(base_dir=tmp_path, prefix_persist=True)
+    try:
+        for tc, h in zip((64, 128, 192), hashes):
+            assert store_a.save_prefix(
+                h, tc, _make_extracted(tc), _extract_fn, _MODEL_NAME
+            )
+            assert _wait_for(store_a, h, tc)
+            time.sleep(0.02)
+    finally:
+        store_a.shutdown()
+    snap_size = next(
+        p.stat().st_size
+        for p in (tmp_path / "_prefix_snapshots").rglob("*.safetensors")
+    )
+    tight_cap = int(snap_size * 1.5)
+    store_b = BoundarySnapshotSSDStore(
+        base_dir=tmp_path, prefix_persist=True, prefix_max_bytes=tight_cap
+    )
+    try:
+        stats = store_b.get_prefix_stats()
+        assert stats["evictions"] >= 1
+        assert stats["total_bytes"] <= tight_cap
+        assert stats["entries"] == 1
+        assert store_b.has_prefix(hashes[2], 192) is True
+        assert store_b.has_prefix(hashes[0], 64) is False
+        assert store_b.has_prefix(hashes[1], 128) is False
+    finally:
+        store_b.shutdown()

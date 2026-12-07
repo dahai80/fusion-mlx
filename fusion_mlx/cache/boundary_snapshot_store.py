@@ -1022,8 +1022,21 @@ class BoundarySnapshotSSDStore:
             return
         scanned = 0
         total = 0
+        tmp_orphans = 0
+        dedupe_drops = 0
+        stale: list[Path] = []
         for path in self._prefix_dir.rglob("*.safetensors"):
             name = path.stem
+            if name.endswith("_tmp"):
+                # Crash orphan from a killed writer: temp file never renamed.
+                # Not a valid snapshot (token_count suffix missing) and never
+                # accounted — unlink so the space is reclaimed.
+                try:
+                    path.unlink()
+                    tmp_orphans += 1
+                except OSError as e:
+                    logger.debug("Failed to unlink tmp snapshot %s: %s", path, e)
+                continue
             if "_" not in name:
                 continue
             hex_hash, tc_str = name.rsplit("_", 1)
@@ -1039,25 +1052,51 @@ class BoundarySnapshotSSDStore:
                 mtime = path.stat().st_mtime
             except OSError:
                 continue
-            entry = _PrefixEntry(
-                prefix_hash=prefix_hash,
-                token_count=token_count,
-                file_path=path,
-                size_bytes=size_bytes,
-                last_access=mtime,
-            )
             with self._prefix_lock:
+                existing = self._prefix_index.get(prefix_hash)
+                if existing is not None:
+                    # One snapshot per prefix hash (index is keyed by hash).
+                    # A second file for the same hash means an overwrite left
+                    # two token_count variants on disk across restarts; keep
+                    # the newest and drop the other or it leaks forever while
+                    # inflating _prefix_total_bytes.
+                    if existing.last_access >= mtime:
+                        stale.append(path)
+                        continue
+                    stale.append(existing.file_path)
+                    self._prefix_total_bytes -= existing.size_bytes
+                    scanned -= 1
+                    total -= existing.size_bytes
+                entry = _PrefixEntry(
+                    prefix_hash=prefix_hash,
+                    token_count=token_count,
+                    file_path=path,
+                    size_bytes=size_bytes,
+                    last_access=mtime,
+                )
                 self._prefix_index[prefix_hash] = entry
                 self._prefix_total_bytes += size_bytes
             scanned += 1
             total += size_bytes
-        if scanned:
+        for p in stale:
+            try:
+                p.unlink()
+                dedupe_drops += 1
+            except OSError as e:
+                logger.debug("Failed to unlink stale snapshot %s: %s", p, e)
+        if scanned or tmp_orphans or dedupe_drops:
             logger.info(
-                "Recovered %d prefix snapshots (%.2f MiB) from %s",
+                "Recovered %d prefix snapshots (%.2f MiB) from %s "
+                "(tmp orphans removed: %d, stale duplicates removed: %d)",
                 scanned,
                 total / (1024 * 1024),
                 self._prefix_dir,
+                tmp_orphans,
+                dedupe_drops,
             )
+        # Cap was not enforced while the process was down; disk may already be
+        # over budget. Evict now instead of waiting for the first new write.
+        self._enforce_prefix_cap()
 
     def _prefix_writer_loop(self) -> None:
         while not self._prefix_shutdown.is_set():
