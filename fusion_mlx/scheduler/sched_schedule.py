@@ -1122,7 +1122,24 @@ def _schedule_waiting(
             and getattr(self, "_turboquant_kv_bits", None) is not None
             and _turboquant_eligible(self, cache_to_use)
         ):
-            self._apply_turboquant_kv_convert(cache_to_use)
+            _tq_n = self._apply_turboquant_kv_convert(cache_to_use)
+            if _tq_n > 0:
+                # #1890: this request's KV is now 4-bit — flag it so the
+                # response can tell the client (precision-sensitive consumers
+                # like evals must be able to exclude these generations).
+                bits_now = float(self._turboquant_kv_bits)
+                request.kv_cache_quantized_bits = bits_now
+                getattr(self, "_tq_quantized_requests", {})[
+                    request.request_id
+                ] = bits_now
+                logger.warning(
+                    "TurboQuant: request %s KV converted to %s-bit after "
+                    "prefill (%d layers) — generation precision affected "
+                    "(#1890)",
+                    request.request_id,
+                    bits_now,
+                    _tq_n,
+                )
 
         per_row_lps = list(logits_processors) if logits_processors else []
         # Seed BatchGenerator's per-row token history with the already-prefilled

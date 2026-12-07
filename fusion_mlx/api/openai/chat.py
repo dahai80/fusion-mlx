@@ -88,6 +88,20 @@ def _agent_degenerate_retry_enabled() -> bool:
     return os.environ.get("FUSION_MLX_AGENT_DEGENERATE_RETRY", "1").strip() != "0"
 
 
+def _attach_kv_quant_signal(resp_dict: dict, headers: dict, gen: Any) -> None:
+    # #1890: stamp the TurboQuant KV quantization bits onto the response
+    # object and header so clients can detect precision-affected requests.
+    _bits = getattr(gen, "kv_cache_quantized_bits", None)
+    if _bits is None or not isinstance(resp_dict, dict):
+        return
+    try:
+        resp_dict["kv_cache_quantized_bits"] = float(_bits)
+    except Exception:
+        logger.debug("kv quant signal attach failed", exc_info=True)
+        return
+    headers["x-fusion-kv-quantized"] = str(_bits)
+
+
 def _post_think_content(gen: Any) -> str:
     # Mirror _gen_to_internal's thinking extraction so the detection sees
     # the final content, not the raw text with the <think> block embedded.
@@ -674,7 +688,20 @@ async def _run_chat(
             from starlette.responses import JSONResponse
 
             _resp_dict = resp.model_dump() if hasattr(resp, "model_dump") else resp
+            _attach_kv_quant_signal(_resp_dict, _ctx_budget_headers, gen)
             return JSONResponse(content=_resp_dict, headers=_ctx_budget_headers)
+
+        # #1890: per-request TurboQuant KV quantization signal — header plus
+        # a top-level field so accuracy-sensitive consumers (evals, bench)
+        # can flag or exclude precision-affected generations.
+        _kv_bits = getattr(gen, "kv_cache_quantized_bits", None)
+        if _kv_bits is not None:
+            from starlette.responses import JSONResponse
+
+            _resp_dict = resp.model_dump() if hasattr(resp, "model_dump") else resp
+            _kv_headers = {"x-fusion-kv-quantized": str(_kv_bits)}
+            _attach_kv_quant_signal(_resp_dict, _kv_headers, gen)
+            return JSONResponse(content=_resp_dict, headers=_kv_headers)
 
         return resp
     except HTTPException:

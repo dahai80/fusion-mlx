@@ -409,6 +409,9 @@ async def _stream_chat_generator(
         _stream_ttft: float | None = None
         _stream_tps: float | None = None
         _stream_model_load: float | None = None
+        # #1890: KV quantization bits captured from the engine output funnel
+        # (RequestOutput field) and stamped onto the final stream chunk.
+        _stream_kv_bits: float | None = None
 
         ct_kwargs_stream = dict(getattr(request, "chat_template_kwargs", {}) or {})
         # AtomCode 专题优化: enable_thinking 默认禁思考收敛单点 (流式路径, 2026-07-19)
@@ -487,6 +490,10 @@ async def _stream_chat_generator(
             # so the final stream chunk's Usage is not null.
             if getattr(gen, "model_load_duration", None) is not None:
                 _stream_model_load = gen.model_load_duration
+            # #1890: capture the TurboQuant KV conversion signal when the
+            # funnel sets it on the RequestOutput.
+            if getattr(gen, "kv_cache_quantized_bits", None) is not None:
+                _stream_kv_bits = gen.kv_cache_quantized_bits
             if gen.new_text:
                 if keepalive:
                     keepalive.reset()
@@ -795,6 +802,7 @@ async def _stream_chat_generator(
             time_to_first_token=_stream_ttft,
             generation_tokens_per_second=_stream_tps,
             model_load_duration=_stream_model_load,
+            kv_cache_quantized_bits=_stream_kv_bits,
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)

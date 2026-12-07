@@ -133,6 +133,11 @@ def __init__(
     self._turboquant_kv_bits: float | None = None
     self._turboquant_skip_last: bool = True
     self._turboquant_kv_mode: str = "v4"
+    # #1890: request_id -> bits for requests whose KV cache was converted to
+    # TurboQuant (mid-generation precision loss must be client-visible). The
+    # engine output funnel copies this onto each RequestOutput and pops the
+    # entry when the request finishes.
+    self._tq_quantized_requests: dict[str, float] = {}
 
     # Request management - following vLLM's design
     self.waiting: deque[Request] = deque()  # Waiting queue (FCFS)

@@ -128,6 +128,11 @@ class Request:
     cached_tokens: int = 0
     remaining_tokens: list[int] | None = None
 
+    # #1890: bits of the TurboQuant KV conversion applied to this request's
+    # cache (set by the scheduler at conversion time). Surfaced per-request
+    # so clients can flag/exclude precision-affected generations.
+    kv_cache_quantized_bits: float | None = None
+
     # Paged cache fields
     block_table: Any | None = None
     shared_prefix_blocks: int = 0
@@ -294,6 +299,10 @@ class RequestOutput:
     error_metadata: dict | None = None
     logprobs: Any = None
     matched_stop: str | None = None
+    # #1890: TurboQuant KV bits applied to this request's cache, copied from
+    # the scheduler-side request flag by the engine output funnel. None =
+    # fp16 / not tracked.
+    kv_cache_quantized_bits: float | None = None
     # Audit M22: number of earlier outputs this request's collector dropped
     # under backpressure (oldest first). Non-zero means the delivered stream
     # has holes.

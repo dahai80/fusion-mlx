@@ -960,3 +960,6 @@ class ChatCompletionChunk(BaseModel):
     model: str
     choices: list[ChatCompletionChunkChoice]
     usage: Usage | None = None  # Present on last chunk when include_usage=true
+    # #1890: TurboQuant KV quantization bits applied to this request's cache.
+    # Present on the final chunk only; absent (None) = fp16 / not tracked.
+    kv_cache_quantized_bits: float | None = None

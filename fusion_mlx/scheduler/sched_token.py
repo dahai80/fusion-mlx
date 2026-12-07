@@ -588,7 +588,7 @@ def _turboquant_kv_outlier_layers(self, prompt_cache: list[Any]) -> list[int]:
     return outliers
 
 
-def _apply_turboquant_kv_convert(self, prompt_cache: list[Any]) -> None:
+def _apply_turboquant_kv_convert(self, prompt_cache: list[Any]) -> int:
     # #1770: the conversion (outlier probe + make_turboquant_kv_cache) runs
     # MLX ops on the executor thread OUTSIDE any mx.stream context. On a
     # thread whose default-stream table entry was disturbed by eviction
@@ -598,15 +598,16 @@ def _apply_turboquant_kv_convert(self, prompt_cache: list[Any]) -> None:
     # leaving the engine half-dead while /health stays green. Pin the whole
     # conversion to the engine's own stream: the same stream every decode
     # step on this thread already uses successfully via mx.stream contexts.
+    # Returns the number of layers converted (0 = nothing changed; the
+    # #1890 per-request quantization signal only fires on a real convert).
     stream = getattr(self, "_stream", None)
     if stream is not None:
         with mx.stream(stream):
-            _apply_turboquant_kv_convert_impl(self, prompt_cache)
-    else:
-        _apply_turboquant_kv_convert_impl(self, prompt_cache)
+            return _apply_turboquant_kv_convert_impl(self, prompt_cache)
+    return _apply_turboquant_kv_convert_impl(self, prompt_cache)
 
 
-def _apply_turboquant_kv_convert_impl(self, prompt_cache: list[Any]) -> None:
+def _apply_turboquant_kv_convert_impl(self, prompt_cache: list[Any]) -> int:
     """Convert existing KVCache data to TurboQuantKVCache via from_cache().
 
     merge() blocker resolved via monkeypatches.py (BatchTurboQuantKVCache.merge).
@@ -633,7 +634,7 @@ def _apply_turboquant_kv_convert_impl(self, prompt_cache: list[Any]) -> None:
             "detected (threshold %.1f, #1423); cache stays fp16",
             _TQ_KV_OUTLIER_KEY_MAX,
         )
-        return
+        return 0
 
     kv_indices = [i for i, c in enumerate(prompt_cache) if isinstance(c, KVCache)]
     # See _apply_turboquant_kv_empty: partial restores must keep the final
@@ -666,7 +667,8 @@ def _apply_turboquant_kv_convert_impl(self, prompt_cache: list[Any]) -> None:
         mode_msg = f" (mode={mode})" if mode != "v4" else ""
         logger.info(
             f"TurboQuant: converted {converted}/{len(prompt_cache)} "
-            f"cache layers to {bits}-bit{skip_msg}{mode_msg}"
+            f"cache layers to {bits}-bit{skip_msg}{mode_msg} "
+            f"(#1890: affected in-flight requests flagged)"
         )
         # Module-level call, not self.<name>: the function was never attached
         # to Scheduler (core.py only wraps public underscore fns explicitly,
@@ -674,6 +676,7 @@ def _apply_turboquant_kv_convert_impl(self, prompt_cache: list[Any]) -> None:
         # AttributeError on every real conversion and silently killed the
         # #1236 SSD signature sync.
         _sync_expected_layer_signature(self, prompt_cache)
+    return converted
 
 
 def _sync_expected_layer_signature(self, prompt_cache: list[Any]) -> None:
