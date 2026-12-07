@@ -491,6 +491,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # Request-validation default only — never chooses model/routing;
         # the explicit per-request value always wins.
         "FUSION_MLX_MAX_TOKENS",
+        # #1905: circuit-breaker cap for zero-output stale reschedules
+        # (config.py max_stale_reschedules) — scheduler fail-visible
+        # policy only, never selects a model / parser / tier.
+        "FUSION_MLX_MAX_STALE_RESCHEDULES",
         # Cluster-advertise string for multi-node discovery
         # (cli_serve.py:1140). Lets a node publish an alternate advertise
         # address on a mesh. Pure mesh-topology knob — never selects a
