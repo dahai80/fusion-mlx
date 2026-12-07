@@ -153,6 +153,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # settings.json memory tier does; which model loads or which parser
         # fires never changes.
         "FUSION_MLX_WIRED_LIMIT_MB",
+        # Usage audit JSONL toggle (usage_audit.py). Accounting knob, not
+        # routing: it turns the per-request usage audit log on/off and never
+        # changes which model loads or which parser fires.
+        "FUSION_MLX_USAGE_AUDIT",
         # GPU heartbeat submit interval (server.py). Metal residency-keep
         # tuning knob, not routing: it paces no-op submits between requests
         # to avoid re-materialization stalls on shared hosts. Which model

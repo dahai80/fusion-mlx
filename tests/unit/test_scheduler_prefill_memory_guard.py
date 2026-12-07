@@ -820,3 +820,66 @@ def test_exception_during_descent_is_swallowed():
     # Monitor exists but dims stayed None — estimator returns 0 / guard skips.
     assert sched.memory_monitor is not None
     assert sched.memory_monitor._num_layers is None
+
+
+def test_current_usage_clamps_stale_phys_after_unload_1899():
+    # #1899: after unloading every model the kernel phys_footprint stayed
+    # at 92.28GB while MLX active was 2.63GB — max(active, phys) picked
+    # the stale phys leg and rejected even tiny requests until restart.
+    # A divergence beyond the 8GB floor (hard limit // 4 dominates here)
+    # must clamp the phys leg to active + margin.
+    scheduler = _make_scheduler()
+    scheduler._memory_hard_limit_bytes = 96 * 1024**3
+
+    with (
+        patch(
+            "fusion_mlx.scheduler.sched_query.mx.get_active_memory",
+            return_value=2 * 1024**3,
+        ),
+        patch(
+            "fusion_mlx.scheduler.sched_query.get_phys_footprint",
+            return_value=92 * 1024**3,
+        ),
+    ):
+        usage = scheduler._current_usage_bytes()
+
+    margin = max(8 * 1024**3, 96 * 1024**3 // 4)
+    assert usage == 2 * 1024**3 + margin
+
+
+def test_current_usage_keeps_phys_when_divergence_plausible():
+    # Normal phys-vs-active spread (hot cache subtracted) stays below the
+    # clamp floor — no clamp, no warning.
+    scheduler = _make_scheduler()
+    scheduler._memory_hard_limit_bytes = 96 * 1024**3
+
+    with (
+        patch(
+            "fusion_mlx.scheduler.sched_query.mx.get_active_memory",
+            return_value=6 * 1024**3,
+        ),
+        patch(
+            "fusion_mlx.scheduler.sched_query.get_phys_footprint",
+            return_value=10 * 1024**3,
+        ),
+    ):
+        assert scheduler._current_usage_bytes() == 10 * 1024**3
+    assert scheduler._last_usage_legs == (6 * 1024**3, 10 * 1024**3)
+
+
+def test_current_usage_no_clamp_without_hard_limit():
+    # Guard disabled (hard limit 0): clamp never fires.
+    scheduler = _make_scheduler()
+    scheduler._memory_hard_limit_bytes = 0
+
+    with (
+        patch(
+            "fusion_mlx.scheduler.sched_query.mx.get_active_memory",
+            return_value=2 * 1024**3,
+        ),
+        patch(
+            "fusion_mlx.scheduler.sched_query.get_phys_footprint",
+            return_value=92 * 1024**3,
+        ),
+    ):
+        assert scheduler._current_usage_bytes() == 92 * 1024**3

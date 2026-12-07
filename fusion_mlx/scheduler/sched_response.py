@@ -332,11 +332,19 @@ def _process_batch_responses(
             # Ollama-style completion summary. The model id makes a mixed
             # pool log readable: without it, per-model throughput triage
             # means cross-referencing the request id against the entry log.
-            _log_completion_summary(
-                request,
-                output,
-                _model_label(getattr(getattr(self, "config", None), "model_name", "")),
+            _model_name = _model_label(
+                getattr(getattr(self, "config", None), "model_name", "")
             )
+            _log_completion_summary(request, output, _model_name)
+
+            # #1898: server-side per-request usage audit (third-party token
+            # accounting; client self-reports are unreliable). Best-effort.
+            try:
+                from ..usage_audit import audit_from_completion_summary
+
+                audit_from_completion_summary(request, output, _model_name)
+            except Exception:
+                logger.debug("usage audit hook failed", exc_info=True)
 
             if parser_session is not None:
                 final_result = parser_session.finalize()
