@@ -499,6 +499,41 @@ class Inkling2OmlxGenerator:
             )
         return props[:m] + [bonus], m, bonus
 
+    def _prefill_forward(self, prompt_tokens):
+        # A long prompt must not build one lazy graph for the whole
+        # sequence: the single eval at the end keeps every layer's
+        # intermediates alive at once, so the resident set scales with
+        # prompt length. Forward the prompt in bounded chunks and force
+        # each chunk's graph through eval before the next one is built.
+        # The drafter only seeds from the last `window` tap rows
+        # (_init_from_prefill trims to the sliding window), so dropping
+        # older tap chunks is invisible to the decode path.
+        chunk = int(os.environ.get("FUSION_INKLING2_PREFILL_CHUNK_TOKENS", "2048") or 0)
+        if chunk <= 0 or len(prompt_tokens) <= chunk:
+            return self._target_forward(mx.array([prompt_tokens]), self._caches)
+        window = self.draft.config.sliding_window - 1
+        parts = []
+        kept = 0
+        for i0 in range(0, len(prompt_tokens), chunk):
+            part = prompt_tokens[i0 : i0 + chunk]
+            visit_taps, final, logits = self._target_forward(
+                mx.array([part]), self._caches
+            )
+            parts.append((visit_taps, final, len(part)))
+            kept += len(part)
+            while len(parts) > 1 and kept - parts[0][2] >= window:
+                kept -= parts[0][2]
+                parts.pop(0)
+            for tap in visit_taps:
+                mx.eval(tap)
+            mx.eval(final)
+            mx.eval(logits)
+        visit_taps = [
+            mx.concatenate([p[0][j] for p in parts], axis=1)
+            for j in range(len(parts[0][0]))
+        ]
+        return visit_taps, parts[-1][1], logits
+
     # ---------- public API ----------
 
     def stream_from_tokens(
@@ -528,9 +563,7 @@ class Inkling2OmlxGenerator:
         mx.eval(_dummy)
         _td = time.perf_counter()
         self._caches = self.model.make_cache()
-        visit_taps, final, logits = self._target_forward(
-            mx.array([prompt_tokens]), self._caches
-        )
+        visit_taps, final, logits = self._prefill_forward(prompt_tokens)
         _tpf = time.perf_counter()
         self._init_from_prefill(visit_taps, final)
         _tpi = time.perf_counter()
