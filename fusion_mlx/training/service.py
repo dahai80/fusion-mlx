@@ -511,6 +511,19 @@ class _ProgressCallback(_BaseProgressCallback):
         from .abort import check_abort
 
         check_abort(self._job.job_id)
+        # #1911: memory lease step gate — applies the engine's directive
+        # (THROTTLE sleep / SOFT_PAUSE wait / PREEMPT raise) between steps.
+        # No lease = immediate no-op, zero behavior change.
+        try:
+            from ..admin.memory_lease import gate_for_job
+
+            gate_for_job(self._job.job_id)
+        except Exception as exc:
+            from ..admin.memory_lease import MemoryLeasePreempted
+
+            if isinstance(exc, MemoryLeasePreempted):
+                raise
+            logger.debug("memory lease step gate skipped (non-fatal): %s", exc)
         self._job.events.append(event)
 
         async def _notify():
