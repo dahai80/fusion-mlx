@@ -93,7 +93,16 @@ _PHYSICAL_RAM_WIRED_CAP_FRACTION = 0.80
 # Sitting exactly on the cap turns an over-limit Metal allocation into an
 # indefinite stall (no exception, frozen worker thread); this margin makes
 # the allocation raise instead so the scheduler/enforcer can react.
-_WIRED_LIMIT_KERNEL_HEADROOM_BYTES = 12 * 1024**3
+# Env FUSION_MLX_WIRED_HEADROOM_GB (default 12) lowers the margin for
+# memory-pinned single-request long-context serving on dedicated machines
+# (#1930): with iogpu.wired_limit_mb=131072 the wall was always 116 GB
+# regardless of memory_guard_custom_ceiling_gb, so the decode-start phys
+# spike (~116 GB on 128 GB Macs) aborted before Metal itself would.
+# Operators trade fail-fast margin for reachability explicitly; the
+# default stays conservative.
+_WIRED_LIMIT_KERNEL_HEADROOM_BYTES = int(
+    float(os.environ.get("FUSION_MLX_WIRED_HEADROOM_GB", "12") or "12") * 1024**3
+)
 
 # MLX compile cache / buffer pool hard top. Without this, mx.get_cache_memory()
 # grows monotonically — only released by explicit mx.clear_cache(). O3.1

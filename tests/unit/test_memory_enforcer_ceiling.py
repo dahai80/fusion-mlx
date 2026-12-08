@@ -263,3 +263,19 @@ class TestWiredLimitTarget:
 
     def test_kernel_headroom_constant(self):
         assert _WIRED_LIMIT_KERNEL_HEADROOM_BYTES == 12 * 1024**3
+
+    def test_kernel_headroom_env_override(self, monkeypatch):
+        # #1930: operators on dedicated memory-pinned machines can trade
+        # fail-fast margin for reachability; default stays 12.
+        import importlib
+
+        import fusion_mlx.pool.memory_enforcer as me
+
+        monkeypatch.setenv("FUSION_MLX_WIRED_HEADROOM_GB", "4")
+        mod = importlib.reload(me)
+        try:
+            assert mod._WIRED_LIMIT_KERNEL_HEADROOM_BYTES == 4 * 1024**3
+        finally:
+            monkeypatch.undo()
+            importlib.reload(me)
+        assert me._WIRED_LIMIT_KERNEL_HEADROOM_BYTES == 12 * 1024**3

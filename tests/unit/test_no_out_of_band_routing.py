@@ -153,6 +153,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # settings.json memory tier does; which model loads or which parser
         # fires never changes.
         "FUSION_MLX_WIRED_LIMIT_MB",
+        # #1930: fail-fast margin below the kernel iogpu.wired_limit_mb cap
+        # (memory_enforcer.py). Memory-tuning knob, not routing: it trades
+        # over-limit abort margin for reachability on dedicated long-context
+        # machines; which model loads or which parser fires never changes.
+        "FUSION_MLX_WIRED_HEADROOM_GB",
         # Usage audit JSONL toggle (usage_audit.py). Accounting knob, not
         # routing: it turns the per-request usage audit log on/off and never
         # changes which model loads or which parser fires.
