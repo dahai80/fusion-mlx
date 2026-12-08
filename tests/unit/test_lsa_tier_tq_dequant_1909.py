@@ -97,6 +97,4 @@ def test_real_k8v4_cache_dequantizes_for_tier():
     assert type(values) is mx.array
     assert keys.shape == keys_in.shape
     assert keys.dtype == mx.float16
-    np.testing.assert_allclose(
-        np.array(keys), np.array(keys_in), atol=0.2, rtol=0.2
-    )
+    np.testing.assert_allclose(np.array(keys), np.array(keys_in), atol=0.2, rtol=0.2)
