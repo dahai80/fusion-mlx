@@ -90,17 +90,6 @@ def _st_bytes_to_np(raw: bytes, dtype_str: str, shape: list[int]):
     return np.frombuffer(raw, dtype=np_dtype).reshape(shape)
 
 
-def _np_to_st_bytes(arr) -> tuple[bytes, str]:
-    # Inverse of _st_bytes_to_np for the factor arrays we emit.
-    import numpy as np
-
-    if arr.dtype == np.float32:
-        return arr.tobytes(), "F32"
-    if arr.dtype == np.float16:
-        return arr.tobytes(), "F16"
-    raise ValueError(f"unsupported lowrank factor dtype {arr.dtype}")
-
-
 def _bf16_bytes_from_np_f32(arr) -> bytes:
     # Round fp32 values to BF16 by truncating the mantissa via uint16
     # view of the top halves (matches MX bf16 storage closely enough for
@@ -111,15 +100,34 @@ def _bf16_bytes_from_np_f32(arr) -> bytes:
     return bits.astype(np.uint16).tobytes()
 
 
-def _lowrank_reconstruct_state(u, s, v, orig_shape):
-    # u: (H, r, D), s: (H, r), v: (H, r, D) -> dense (1, H, D, D) in u.dtype.
+def _lowrank_reconstruct_state(u, s, v, orig_shape, out_dtype=None):
+    # u: (H, r, D), s: (H, r), v: (H, r, D) -> dense (1, H, D, D).
+    # einsum runs in F32 regardless of factor storage; the result is cast
+    # to out_dtype (the source state dtype recorded in the spec) so
+    # BF16-stored factors of an F32 state widen back instead of silently
+    # downcasting the reconstructed state. Legacy specs without
+    # orig_dtype fall back to u.dtype (F32 factors -> F32 state).
     approx = mx.einsum(
         "hrd,hr,hre->hde",
         u.astype(mx.float32),
         s.astype(mx.float32),
         v.astype(mx.float32),
     )
-    return approx.reshape(orig_shape).astype(u.dtype)
+    target = out_dtype if out_dtype is not None else u.dtype
+    return approx.reshape(orig_shape).astype(target)
+
+
+def _spec_out_dtype(spec):
+    # Source state dtype recorded in the lowrank spec. Legacy specs
+    # (pre-BF16-factors) have no orig_dtype and fall back to u.dtype.
+    name = spec.get("orig_dtype")
+    if name == "F32":
+        return mx.float32
+    if name == "BF16":
+        return mx.bfloat16
+    if name == "F16":
+        return mx.float16
+    return None
 
 
 # #1543: how long has_prefix waits for an async prefix write to flush before
@@ -1014,8 +1022,21 @@ class BoundarySnapshotSSDStore:
             return
         scanned = 0
         total = 0
+        tmp_orphans = 0
+        dedupe_drops = 0
+        stale: list[Path] = []
         for path in self._prefix_dir.rglob("*.safetensors"):
             name = path.stem
+            if name.endswith("_tmp"):
+                # Crash orphan from a killed writer: temp file never renamed.
+                # Not a valid snapshot (token_count suffix missing) and never
+                # accounted — unlink so the space is reclaimed.
+                try:
+                    path.unlink()
+                    tmp_orphans += 1
+                except OSError as e:
+                    logger.debug("Failed to unlink tmp snapshot %s: %s", path, e)
+                continue
             if "_" not in name:
                 continue
             hex_hash, tc_str = name.rsplit("_", 1)
@@ -1031,25 +1052,51 @@ class BoundarySnapshotSSDStore:
                 mtime = path.stat().st_mtime
             except OSError:
                 continue
-            entry = _PrefixEntry(
-                prefix_hash=prefix_hash,
-                token_count=token_count,
-                file_path=path,
-                size_bytes=size_bytes,
-                last_access=mtime,
-            )
             with self._prefix_lock:
+                existing = self._prefix_index.get(prefix_hash)
+                if existing is not None:
+                    # One snapshot per prefix hash (index is keyed by hash).
+                    # A second file for the same hash means an overwrite left
+                    # two token_count variants on disk across restarts; keep
+                    # the newest and drop the other or it leaks forever while
+                    # inflating _prefix_total_bytes.
+                    if existing.last_access >= mtime:
+                        stale.append(path)
+                        continue
+                    stale.append(existing.file_path)
+                    self._prefix_total_bytes -= existing.size_bytes
+                    scanned -= 1
+                    total -= existing.size_bytes
+                entry = _PrefixEntry(
+                    prefix_hash=prefix_hash,
+                    token_count=token_count,
+                    file_path=path,
+                    size_bytes=size_bytes,
+                    last_access=mtime,
+                )
                 self._prefix_index[prefix_hash] = entry
                 self._prefix_total_bytes += size_bytes
             scanned += 1
             total += size_bytes
-        if scanned:
+        for p in stale:
+            try:
+                p.unlink()
+                dedupe_drops += 1
+            except OSError as e:
+                logger.debug("Failed to unlink stale snapshot %s: %s", p, e)
+        if scanned or tmp_orphans or dedupe_drops:
             logger.info(
-                "Recovered %d prefix snapshots (%.2f MiB) from %s",
+                "Recovered %d prefix snapshots (%.2f MiB) from %s "
+                "(tmp orphans removed: %d, stale duplicates removed: %d)",
                 scanned,
                 total / (1024 * 1024),
                 self._prefix_dir,
+                tmp_orphans,
+                dedupe_drops,
             )
+        # Cap was not enforced while the process was down; disk may already be
+        # over budget. Evict now instead of waiting for the first new write.
+        self._enforce_prefix_cap()
 
     def _prefix_writer_loop(self) -> None:
         while not self._prefix_shutdown.is_set():
@@ -1390,20 +1437,27 @@ class BoundarySnapshotSSDStore:
                         u_p[h, :r] = u_h[h]
                         s_p[h, :r] = s_h[h]
                         v_p[h, :r] = v_h[h]
-                    if dtype_str == "BF16":
-                        u_raw = _bf16_bytes_from_np_f32(u_p)
-                        v_raw = _bf16_bytes_from_np_f32(v_p)
-                        factor_dtype = "BF16"
-                    else:
-                        u_raw, factor_dtype = _np_to_st_bytes(u_p)
-                        v_raw, _ = _np_to_st_bytes(v_p)
+                    # BF16 factors for both BF16- and F32-source states:
+                    # halves the dominant snapshot cost (~31MB/request on
+                    # Kimi-48B F32 ssm accumulators). Reconstruction
+                    # widens back via orig_dtype; bf16-epsilon factor
+                    # error is probe9-bounded well below what generation
+                    # tolerates.
+                    u_raw = _bf16_bytes_from_np_f32(u_p)
+                    v_raw = _bf16_bytes_from_np_f32(v_p)
                     s_raw = s_p.tobytes()
-                    tensors_raw[key + "_u"] = (u_raw, factor_dtype, [heads, rmax, dim])
+                    tensors_raw[key + "_u"] = (u_raw, "BF16", [heads, rmax, dim])
                     tensors_raw[key + "_s"] = (s_raw, "F32", [heads, rmax])
-                    tensors_raw[key + "_v"] = (v_raw, factor_dtype, [heads, rmax, dim])
+                    tensors_raw[key + "_v"] = (v_raw, "BF16", [heads, rmax, dim])
                     del tensors_raw[key]
                     info[f"lowrank_{k}"] = json.dumps(
-                        {"orig_shape": shape, "rmax": rmax, "h": heads, "d": dim}
+                        {
+                            "orig_shape": shape,
+                            "orig_dtype": dtype_str,
+                            "rmax": rmax,
+                            "h": heads,
+                            "d": dim,
+                        }
                     )
                     saved_bytes += max(
                         0, len(raw) - (len(u_raw) + len(v_raw) + len(s_raw))
@@ -1970,7 +2024,9 @@ class BoundarySnapshotSSDStore:
             if any(p is None for p in parts):
                 return None
             u, s, v = parts
-            return _lowrank_reconstruct_state(u, s, v, spec["orig_shape"])
+            return _lowrank_reconstruct_state(
+                u, s, v, spec["orig_shape"], _spec_out_dtype(spec)
+            )
         except Exception as e:
             logger.warning(
                 "lowrank snapshot reconstruction failed for layer %d state %d: %s",
@@ -1997,7 +2053,9 @@ class BoundarySnapshotSSDStore:
                     return None
                 parts.append(tensor)
             u, s, v = parts
-            return _lowrank_reconstruct_state(u, s, v, spec["orig_shape"])
+            return _lowrank_reconstruct_state(
+                u, s, v, spec["orig_shape"], _spec_out_dtype(spec)
+            )
         except Exception as e:
             logger.warning(
                 "lowrank snapshot reconstruction failed for layer %d state %d: %s",

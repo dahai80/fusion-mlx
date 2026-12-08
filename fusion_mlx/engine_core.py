@@ -1421,6 +1421,29 @@ class EngineCore:
                             target_name,
                         )
                         return
+                    # #1879: the default draft_model method loads a small
+                    # Qwen3 draft (FUSION_DRAFT_MODEL_PATH or the built-in
+                    # default path). Speculating with it against a different
+                    # model family (e.g. Kimi-Linear-48B) yields ~0%
+                    # acceptance, and a draft in the target's own size class
+                    # can only lose — both are pure wasted draft + verify
+                    # forwards on every decode step (~6 ms/token on the
+                    # #1879 bench, exceeding the model time itself). Family
+                    # + size-asymmetry gates, same intent as the eagle3
+                    # guard above.
+                    if spec_method == "draft_model":
+                        from .scheduler.spec_decode import (
+                            draft_spec_incompatibility_reason,
+                        )
+
+                        _why = draft_spec_incompatibility_reason(draft.model, model)
+                        if _why:
+                            logger.warning(
+                                "Speculative decode: draft_model incompatible "
+                                "(%s), disabling spec decode (#1879)",
+                                _why,
+                            )
+                            return
                     hidden_capture = None
                     from .speculative.hidden_capture import resolve_text_inner
 
@@ -1779,6 +1802,35 @@ class EngineCore:
         outputs = [self.scheduler.step()]
         if max_steps <= 1:
             return outputs
+        if not self._burst_ttft_flush_enabled():
+            return self._burst_extend(outputs, max_steps)
+        # TTFT flush (#1879 first-burst finding): a burst holds its outputs
+        # on the executor thread until all max_steps run or the budget
+        # elapses, so a request's first token waits (burst-1) extra decode
+        # steps (~8.5ms each at 16 steps on M5 Max). When any step just
+        # produced the first token of a request, return immediately so the
+        # engine loop flushes it; later bursts run full length for
+        # throughput.
+        if self._burst_has_first_token(outputs[-1]):
+            return outputs
+        return self._burst_extend(outputs, max_steps)
+
+    def _burst_ttft_flush_enabled(self) -> bool:
+        return os.environ.get("FUSION_DECODE_BURST_TTFT_FLUSH", "1") not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+
+    @staticmethod
+    def _burst_has_first_token(last_output) -> bool:
+        for req_output in getattr(last_output, "outputs", None) or []:
+            if getattr(req_output, "completion_tokens", 0) == 1:
+                return True
+        return False
+
+    def _burst_extend(self, outputs: list, max_steps: int) -> list:
         running = getattr(self.scheduler, "running", None)
         single = running is None or len(running) <= 1
         budget = (
@@ -1797,6 +1849,8 @@ class EngineCore:
                 or last.prefill_eviction_request is not None
                 or time.monotonic() >= deadline
             ):
+                break
+            if self._burst_ttft_flush_enabled() and self._burst_has_first_token(last):
                 break
             # P2-03 (#0909 audit): if the Nth step raises, deliver the
             # N-1 already-generated outputs instead of losing them.
@@ -2083,6 +2137,18 @@ class EngineCore:
 
                         for req_output in outputs:
                             rid = req_output.request_id
+                            # #1890: surface the TurboQuant KV conversion on
+                            # the output so API responses can flag
+                            # precision-affected generations to the client.
+                            _tq_map = getattr(
+                                self.scheduler, "_tq_quantized_requests", None
+                            )
+                            if _tq_map:
+                                _bits = _tq_map.get(rid)
+                                if _bits is not None:
+                                    req_output.kv_cache_quantized_bits = _bits
+                                if req_output.finished:
+                                    _tq_map.pop(rid, None)
                             ctx = contexts.get(rid)
                             if ctx is not None:
                                 is_streaming = not ctx.collector.aggregate
@@ -2178,7 +2244,14 @@ class EngineCore:
                             await asyncio.wait_for(event.wait(), timeout=step_interval)
 
             except asyncio.CancelledError:
-                break
+                # #1879: re-raise — swallowing the cancel here made the task
+                # complete "successfully" while _running was still True, so
+                # the #1261 done-callback saw exception()=None and marked a
+                # live engine dead ("ended unexpectedly (None)") during
+                # start/stop churn. Re-raising restores task.cancelled()
+                # semantics so the callback's cancelled() guard fires.
+                self._running = False
+                raise
             except Exception as e:
                 import traceback
 

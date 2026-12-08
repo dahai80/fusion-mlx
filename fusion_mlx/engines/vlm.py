@@ -4,6 +4,7 @@
 import asyncio
 import copy
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
@@ -586,6 +587,16 @@ class VLMBatchedEngine(BaseEngine):
                 getattr(self._model_settings, "turboquant_kv_enabled", False)
             )
         if not tq_enabled:
+            return
+        if os.environ.get("FUSION_MLX_KV_TQ_DISABLE"):
+            # #1890: operator escape hatch — see engines/batched.py for the
+            # rationale. Disable before any scheduler state is armed.
+            tq_enabled = False
+            logger.warning(
+                "TurboQuant KV DISABLED by FUSION_MLX_KV_TQ_DISABLE for VLM %s "
+                "(#1890: precision-sensitive runs can force fp16 KV)",
+                self._model_name,
+            )
             return
         # Mirror the text-LM path (engines/batched.py): activate TurboQuant by
         # setting kv bits/skip/mode on the scheduler, which swaps KVCache ->

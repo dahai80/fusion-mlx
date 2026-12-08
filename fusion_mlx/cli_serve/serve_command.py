@@ -766,6 +766,7 @@ def serve_command(args):
     # eligibility check so a resolved "mtp" still gets validated below.
     if getattr(args, "spec_decode", "none") == "auto":
         from fusion_mlx.speculative.auto_resolve import (
+            _family_methods,
             apply_resolution,
             resolve_spec_auto,
         )
@@ -816,6 +817,18 @@ def serve_command(args):
         args.enable_dspark = False
         apply_resolution(args, _resolution)
         print(f"Spec-decode: auto → {_resolution.cli_target} ({_resolution.reason})")
+        # This banner names only the startup default; the per-request router
+        # may still route individual requests to a family-specific method
+        # (e.g. dspark for inkling2 checkpoints on repetitive traffic), so
+        # list those here or the banner reads as if every request runs the
+        # startup method.
+        _family_spec_methods = sorted(_family_methods(_resolution.model_family))
+        _other = [m for m in _family_spec_methods if m != _resolution.method]
+        if _other:
+            print(
+                "Spec-decode: per-request router may also pick "
+                f"{', '.join(_other)} by traffic signals"
+            )
         # Back-fill scheduler_config: it was built above (before auto-resolve
         # mutated args), so a resolved n-gram suffix never reached
         # enable_suffix_decoding. MTP-eligible models are handled by the

@@ -109,10 +109,14 @@ def replay_cycles(gen, output_ids, cycles, opt, log_every=0):
     for c_idx, cyc in enumerate(cycles):
         if pos >= out_len:
             break
-        m = int(cyc.get("accepted", 0))
+        # Harvest contract (omlx_generator records "accepted": len(out)):
+        # the accepted field counts COMMITTED tokens of the cycle, i.e.
+        # real accepts plus the correction token the chain got wrong.
+        committed = int(cyc.get("accepted", 0))
+        m = committed - 1
         props = cyc.get("proposed", [])
         copied = bool(cyc.get("copied"))
-        consumed = m + 1
+        consumed = committed
         if copied:
             pos += consumed
             continue

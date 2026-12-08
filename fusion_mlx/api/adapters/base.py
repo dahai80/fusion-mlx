@@ -120,6 +120,16 @@ class StreamChunk:
     time_to_first_token: float | None = None
     generation_tokens_per_second: float | None = None
 
+    # #1890: TurboQuant KV bits applied to this request's cache. Set on the
+    # final chunk only; None = fp16 / not tracked.
+    kv_cache_quantized_bits: float | None = None
+
+    # #1915 RFC-012 stage 1a: reasoning-token share of completion_tokens
+    # (split, not additive) and generation-loop wall seconds. Set on the
+    # final chunk only.
+    reasoning_tokens: int = 0
+    generation_duration: float | None = None
+
 
 class BaseAdapter(ABC):
     """

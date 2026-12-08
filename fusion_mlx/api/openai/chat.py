@@ -88,6 +88,20 @@ def _agent_degenerate_retry_enabled() -> bool:
     return os.environ.get("FUSION_MLX_AGENT_DEGENERATE_RETRY", "1").strip() != "0"
 
 
+def _attach_kv_quant_signal(resp_dict: dict, headers: dict, gen: Any) -> None:
+    # #1890: stamp the TurboQuant KV quantization bits onto the response
+    # object and header so clients can detect precision-affected requests.
+    _bits = getattr(gen, "kv_cache_quantized_bits", None)
+    if _bits is None or not isinstance(resp_dict, dict):
+        return
+    try:
+        resp_dict["kv_cache_quantized_bits"] = float(_bits)
+    except Exception:
+        logger.debug("kv quant signal attach failed", exc_info=True)
+        return
+    headers["x-fusion-kv-quantized"] = str(_bits)
+
+
 def _post_think_content(gen: Any) -> str:
     # Mirror _gen_to_internal's thinking extraction so the detection sees
     # the final content, not the raw text with the <think> block embedded.
@@ -607,6 +621,33 @@ async def _run_chat(
             logger.debug("telemetry request emit failed", exc_info=True)
         resp = _adapter.format_response(internal, request)
 
+        # #1915 RFC-012 stage 1a: per-request compute evidence — split
+        # reasoning tokens out of completion (never double counted) and
+        # stamp generation-loop wall seconds. gpu_wall_seconds stays None
+        # (explicit missing marker) until GPU-exclusive timing exists.
+        if resp.usage is not None:
+            _reasoning_text = getattr(internal, "reasoning_content", None) or ""
+            _reasoning_tokens = None
+            if _reasoning_text:
+                _tok = getattr(engine, "_tokenizer", None) or getattr(
+                    engine, "tokenizer", None
+                )
+                if _tok is not None:
+                    try:
+                        _reasoning_tokens = len(_tok.encode(_reasoning_text))
+                    except Exception:
+                        logger.debug("reasoning token count failed", exc_info=True)
+            if _reasoning_tokens is not None:
+                from ...api.openai_models import CompletionTokensDetails
+
+                resp.usage.completion_tokens_details = CompletionTokensDetails(
+                    reasoning_tokens=_reasoning_tokens
+                )
+            _gen_wall = time.perf_counter() - _start
+            if _gen_wall > 0:
+                resp.usage.generation_duration = _gen_wall
+                resp.usage.timing_basis = "generation_loop_wall"
+
         # Context scaling for Claude Code via OpenAI API
         if headers and is_claude_code_request(headers):
             from ...service.helpers import get_model_max_context
@@ -674,7 +715,20 @@ async def _run_chat(
             from starlette.responses import JSONResponse
 
             _resp_dict = resp.model_dump() if hasattr(resp, "model_dump") else resp
+            _attach_kv_quant_signal(_resp_dict, _ctx_budget_headers, gen)
             return JSONResponse(content=_resp_dict, headers=_ctx_budget_headers)
+
+        # #1890: per-request TurboQuant KV quantization signal — header plus
+        # a top-level field so accuracy-sensitive consumers (evals, bench)
+        # can flag or exclude precision-affected generations.
+        _kv_bits = getattr(gen, "kv_cache_quantized_bits", None)
+        if _kv_bits is not None:
+            from starlette.responses import JSONResponse
+
+            _resp_dict = resp.model_dump() if hasattr(resp, "model_dump") else resp
+            _kv_headers = {"x-fusion-kv-quantized": str(_kv_bits)}
+            _attach_kv_quant_signal(_resp_dict, _kv_headers, gen)
+            return JSONResponse(content=_resp_dict, headers=_kv_headers)
 
         return resp
     except HTTPException:

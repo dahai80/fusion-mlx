@@ -40,6 +40,19 @@ final class ModelsScreenSortingTests: XCTestCase {
         XCTAssertEqual(ids, ["Qwen", "gemma", "llama"])
     }
 
+    func testDisplayTitleDropsFlattenedRepoOrg() {
+        XCTAssertEqual(makeModel("mlx-community--Qwen3-32B-4bit").displayTitle, "Qwen3-32B-4bit")
+        XCTAssertEqual(makeModel("models--mlx-community--Qwen3.5-4B-MLX-4bit").displayTitle, "Qwen3.5-4B-MLX-4bit")
+        XCTAssertEqual(makeModel("Qwen--Qwen3-8B").displayTitle, "Qwen3-8B")
+    }
+
+    func testDisplayTitleKeepsPlainIdsAndExplicitNames() {
+        XCTAssertEqual(makeModel("Qwen3-0.6B-4bit-fused").displayTitle, "Qwen3-0.6B-4bit-fused")
+        XCTAssertEqual(makeModel("mlx-community/Qwen3-8B-4bit").displayTitle, "mlx-community/Qwen3-8B-4bit")
+        XCTAssertEqual(makeModel("trailing--").displayTitle, "trailing--")
+        XCTAssertEqual(makeModel("org--repo", displayName: "Custom").displayTitle, "Custom")
+    }
+
     private func makeModel(_ id: String, displayName: String? = nil) -> ModelDTO {
         ModelDTO(
             id: id,

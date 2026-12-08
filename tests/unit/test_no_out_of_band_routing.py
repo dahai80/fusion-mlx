@@ -153,6 +153,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # settings.json memory tier does; which model loads or which parser
         # fires never changes.
         "FUSION_MLX_WIRED_LIMIT_MB",
+        # Usage audit JSONL toggle (usage_audit.py). Accounting knob, not
+        # routing: it turns the per-request usage audit log on/off and never
+        # changes which model loads or which parser fires.
+        "FUSION_MLX_USAGE_AUDIT",
         # GPU heartbeat submit interval (server.py). Metal residency-keep
         # tuning knob, not routing: it paces no-op submits between requests
         # to avoid re-materialization stalls on shared hosts. Which model
@@ -458,6 +462,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # Feature flag for a mutation endpoint, not a routing knob — it
         # never selects a model, parser, or routing tier. Default off.
         "FUSION_MLX_KV_DROP_API",
+        # #1890: operator escape hatch that turns OFF the TurboQuant KV
+        # auto-enable (engines/batched.py + engines/vlm.py) for precision-
+        # sensitive runs. Disables a quantization path; never selects a
+        # model, parser, or routing tier. Default off.
+        "FUSION_MLX_KV_TQ_DISABLE",
         # b21 rescue #533 — harness-allowlist catch-up for non-routing
         # FUSION_MLX_* knobs added since the last gate refresh. None of
         # these flip ``_is_mllm`` / ``is_hybrid`` / ``is_moe`` / any
@@ -478,6 +487,14 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # toggle for the snapshot writer only — never selects a model /
         # parser / tier.
         "FUSION_MLX_BOUNDARY_SNAPSHOT_LOWRANK",
+        # Short-prompt request-scoped snapshot skip threshold
+        # (config.py boundary_snapshot_min_prompt_tokens) — snapshot
+        # writer policy only, never selects model/routing.
+        "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS",
+        # Stale-reschedule circuit breaker budget (#1905, config.py
+        # stale_reschedule_max_attempts) — failure-bound only, never
+        # selects model/routing.
+        "FUSION_MLX_STALE_RESCHEDULE_MAX_ATTEMPTS",
         # Default per-request ``max_tokens`` ceiling (request.py:11).
         # Request-validation default only — never chooses model/routing;
         # the explicit per-request value always wins.
@@ -721,6 +738,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # training job whose process RSS stays over the limit; never
         # selects a model, parser, or routing tier.
         "FUSION_MLX_TRAIN_HARD_STOP_RSS_GB",
+        # #1877: host free-memory floor enforced during training rollout
+        # generation (fusion_mlx/training/abort.py). Pure safety knob —
+        # aborts a job cooperatively when host free memory drops below the
+        # floor; never selects a model, parser, or routing tier.
+        "FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB",
         # #1192: FD watchdog pressure thresholds (fusion_mlx/fd_watchdog.py).
         # Fractions of RLIMIT_NOFILE deciding when the watchdog warns and
         # when NEW streams are rejected; pure fd-capacity knob (#1192).

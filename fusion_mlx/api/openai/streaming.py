@@ -251,6 +251,24 @@ async def _context_preflight(
     return messages, prompt_token_estimate
 
 
+def _reasoning_token_count(reasoning_text: str, encoder: Any, engine: Any) -> int:
+    # #1915 RFC-012 stage 1a: exact reasoning-token split for the final
+    # usage chunk. 0 when there is no reasoning text or no tokenizer — an
+    # uncountable split must not silently read as zero reasoning; the
+    # completion_tokens_details field stays absent in that case.
+    if not reasoning_text:
+        return 0
+    tok = getattr(engine, "_tokenizer", None) or getattr(engine, "tokenizer", None)
+    if tok is None:
+        logger.debug("reasoning token count unavailable: no tokenizer on engine")
+        return 0
+    try:
+        return len(tok.encode(reasoning_text))
+    except Exception:
+        logger.debug("reasoning token count failed", exc_info=True)
+        return 0
+
+
 def _context_budget_headers(engine: Any, prompt_tokens: int) -> dict[str, str]:
     # #1445: the X-Context-Budget header used to re-count the request's raw
     # model_dump() messages, which leave tool_calls[].function.arguments as
@@ -381,6 +399,12 @@ async def _stream_chat_generator(
         prompt_tokens = 0
         completion_tokens = 0
         cached_tokens = 0
+        # #1915 RFC-012 stage 1a: reasoning text actually emitted through
+        # the reasoning channel (channel-parser deltas + ThinkingParser
+        # deltas + finish() tail). Tokenized once at the final chunk for
+        # completion_tokens_details.reasoning_tokens — a split of
+        # completion_tokens, never an addition.
+        _reasoning_emitted = ""
         # Streaming thinking parser: splits <think...</think > blocks into
         # reasoning_content vs content so OpenAI clients can tell thinking
         # from the real answer (issue #21). No-op for tag-free text.
@@ -409,6 +433,9 @@ async def _stream_chat_generator(
         _stream_ttft: float | None = None
         _stream_tps: float | None = None
         _stream_model_load: float | None = None
+        # #1890: KV quantization bits captured from the engine output funnel
+        # (RequestOutput field) and stamped onto the final stream chunk.
+        _stream_kv_bits: float | None = None
 
         ct_kwargs_stream = dict(getattr(request, "chat_template_kwargs", {}) or {})
         # AtomCode 专题优化: enable_thinking 默认禁思考收敛单点 (流式路径, 2026-07-19)
@@ -487,6 +514,10 @@ async def _stream_chat_generator(
             # so the final stream chunk's Usage is not null.
             if getattr(gen, "model_load_duration", None) is not None:
                 _stream_model_load = gen.model_load_duration
+            # #1890: capture the TurboQuant KV conversion signal when the
+            # funnel sets it on the RequestOutput.
+            if getattr(gen, "kv_cache_quantized_bits", None) is not None:
+                _stream_kv_bits = gen.kv_cache_quantized_bits
             if gen.new_text:
                 if keepalive:
                     keepalive.reset()
@@ -539,6 +570,7 @@ async def _stream_chat_generator(
                     else:
                         content_for_downstream = ""
                 if reasoning_delta_pre:
+                    _reasoning_emitted += reasoning_delta_pre
                     rchunk_pre = StreamChunk(
                         text="",
                         reasoning_content=reasoning_delta_pre,
@@ -619,6 +651,7 @@ async def _stream_chat_generator(
                                         chunk, request, encoder=encoder
                                     )
                                 if thinking_delta:
+                                    _reasoning_emitted += thinking_delta
                                     rchunk = StreamChunk(
                                         text="",
                                         reasoning_content=thinking_delta,
@@ -657,6 +690,7 @@ async def _stream_chat_generator(
                                 chunk, request, encoder=encoder
                             )
                         if thinking_delta:
+                            _reasoning_emitted += thinking_delta
                             rchunk = StreamChunk(
                                 text="",
                                 reasoning_content=thinking_delta,
@@ -753,6 +787,7 @@ async def _stream_chat_generator(
             )
             yield _adapter.format_stream_chunk(cchunk, request, encoder=encoder)
         if t_tail:
+            _reasoning_emitted += t_tail
             tchunk = StreamChunk(
                 text="",
                 reasoning_content=t_tail,
@@ -795,6 +830,11 @@ async def _stream_chat_generator(
             time_to_first_token=_stream_ttft,
             generation_tokens_per_second=_stream_tps,
             model_load_duration=_stream_model_load,
+            kv_cache_quantized_bits=_stream_kv_bits,
+            reasoning_tokens=_reasoning_token_count(
+                _reasoning_emitted, encoder, engine
+            ),
+            generation_duration=time.perf_counter() - _start,
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)

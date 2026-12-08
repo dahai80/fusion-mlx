@@ -173,23 +173,42 @@ def test_mtp_forward_shapes():
     mx.eval(logits)
     assert logits.shape == (1, 1, 256)
     assert not mx.isnan(logits).any().item()
+    # return_hidden exposes the PRE-mixer bundle for chain-of-K re-entry;
+    # the post-mixer state (hidden_size wide) cannot re-enter the head.
+    mtp_logits, head_hidden = model.mtp_forward(
+        hidden[:, -1:, :], mx.array([[6]]), model.make_mtp_cache(), return_hidden=True
+    )
+    mx.eval(mtp_logits, head_hidden)
+    assert mtp_logits.shape == (1, 1, 256)
+    assert head_hidden.shape[-1] == hidden.shape[-1]
+    # Feeding the head hidden back in must not crash on norm broadcast.
+    logits2 = model.mtp_forward(head_hidden, mx.array([[7]]), model.make_mtp_cache())
+    mx.eval(logits2)
+    assert logits2.shape == (1, 1, 256)
+    assert not mx.isnan(logits2).any().item()
 
 
 def test_inject_validator_paths():
     native = tiny_mtp_model()
     mx.eval(native.parameters())
     assert inject_qwen4_mtp(native) is True
+    # Router/generator gate MTP decode on this per-instance marker; a
+    # successful injection must arm it or qwen4 silently downgrades to
+    # n-gram suffix (1206 attribution: has_mtp=False -> suffix route).
+    assert getattr(native, "_fusion_mlx_mtp_decode_enabled", False) is True
 
     plain = tiny_model()
     mx.eval(plain.parameters())
     assert inject_qwen4_mtp(plain) is False
     assert inject_qwen4_mtp(plain, allow_random_init=True) is False
+    assert getattr(plain, "_fusion_mlx_mtp_decode_enabled", False) is False
 
     stripped = tiny_mtp_model()
     mx.eval(stripped.parameters())
     del stripped.mtp
     assert inject_qwen4_mtp(stripped, allow_random_init=True) is True
     assert hasattr(stripped, "mtp")
+    assert getattr(stripped, "_fusion_mlx_mtp_decode_enabled", False) is True
 
 
 def test_sanitize_applies_mtp_fold_and_block_inject_merge():

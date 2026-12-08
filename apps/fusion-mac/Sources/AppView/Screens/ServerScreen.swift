@@ -14,6 +14,31 @@ struct ServerScreen: View {
     @Environment(AppServices.self) private var services
     @State private var vm = ServerScreenVM()
 
+    /// Loopback-only choices: the engine refuses any non-loopback bind
+    /// (#1492), so a wildcard option would only produce a server that fails
+    /// to start. A legacy non-loopback value already on disk stays visible as
+    /// its own entry, flagged, so the popup never renders blank.
+    private var listenAddressOptions: [(String, String)] {
+        var options: [(String, String)] = [
+            ("127.0.0.1", String(localized: "server.host.local_only",
+                                  defaultValue: "127.0.0.1 (Local only)",
+                                  bundle: .l10n,
+                                  comment: "Listen-address popup option for loopback only")),
+            ("localhost", String(localized: "server.host.localhost",
+                                  defaultValue: "localhost",
+                                  bundle: .l10n,
+                                  comment: "Listen-address popup option for localhost")),
+        ]
+        let current = vm.host
+        if !current.isEmpty, !options.contains(where: { $0.0 == current }) {
+            options.append((current, String(localized: "server.host.unsupported",
+                                             defaultValue: "\(current) (legacy, no longer supported)",
+                                             bundle: .l10n,
+                                             comment: "Listen-address popup entry for a saved non-loopback address the engine refuses; placeholder is the address")))
+        }
+        return options
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ServerHeroCard(vm: vm)
@@ -30,20 +55,7 @@ struct ServerScreen: View {
                     Popup(
                         selection: vm.bind($vm.host, save: { vm.saveHost(services: services) }),
                         width: 220,
-                        options: [
-                            ("127.0.0.1", String(localized: "server.host.local_only",
-                                                  defaultValue: "127.0.0.1 (Local only)",
-                                                  bundle: .l10n,
-                                                  comment: "Listen-address popup option for loopback only")),
-                            ("0.0.0.0", String(localized: "server.host.all_networks",
-                                                defaultValue: "0.0.0.0 (All networks)",
-                                                bundle: .l10n,
-                                                comment: "Listen-address popup option for binding to all interfaces")),
-                            ("localhost", String(localized: "server.host.localhost",
-                                                  defaultValue: "localhost",
-                                                  bundle: .l10n,
-                                                  comment: "Listen-address popup option for localhost")),
-                        ]
+                        options: listenAddressOptions
                     )
                 }
                 Row(

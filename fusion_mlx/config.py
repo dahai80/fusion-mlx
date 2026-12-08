@@ -283,6 +283,21 @@ class SchedulerConfig:
     # shrink snapshots further at the cost of bit-exactness and need a
     # quality gate before production use.
     boundary_snapshot_lowrank_tail_energy: float = 1e-3
+    # Skip request-scoped boundary snapshots when the prompt is short enough
+    # that post-preemption re-prefill is cheaper than the snapshot pipeline
+    # (inference-thread extract + ~50MB writer item that cleanup_request
+    # usually cancels before the writer lands it on short requests — #1879
+    # follow-up measurement). 0 = policy disabled (current behavior).
+    # Cross-request value is unaffected: prefix persist (save_prefix) and
+    # tail snapshots (#1532) ignore this threshold.
+    boundary_snapshot_min_prompt_tokens: int = 0
+    # Circuit breaker for the empty-step stale-reschedule path (#1905): a
+    # request that produced zero output tokens gets reset+rescheduled when a
+    # step returns empty responses; a broken checkpoint/spec path can keep
+    # that loop alive indefinitely (~200k empty steps observed). After this
+    # many attempts the request fails visibly with finish_reason "abort"
+    # instead of being rescheduled again. 0 = unlimited (old behavior).
+    stale_reschedule_max_attempts: int = 5
     # GC / cache-clear cadence (steps between calls).
     gc_cleanup_interval: int = 0  # 0 = disabled
     mlx_cache_cleanup_interval: int = 256
@@ -369,6 +384,38 @@ class SchedulerConfig:
                         "FUSION_MLX_BOUNDARY_PREFIX_MAX_BYTES=%r is not an integer; "
                         "using the store default",
                         _env_mb,
+                    )
+        # Request-scoped snapshot skip threshold (#1879 follow-up). Env
+        # applies only when the field stayed at its default (0 = disabled),
+        # so programmatic callers are not overridden.
+        if self.boundary_snapshot_min_prompt_tokens == 0:
+            _env_spt = os.environ.get(
+                "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS", ""
+            )
+            if _env_spt.strip():
+                try:
+                    self.boundary_snapshot_min_prompt_tokens = max(
+                        0, int(_env_spt.strip())
+                    )
+                except ValueError:
+                    logger.warning(
+                        "FUSION_MLX_BOUNDARY_SNAPSHOT_MIN_PROMPT_TOKENS=%r is not "
+                        "an integer; policy stays disabled",
+                        _env_spt,
+                    )
+        # Stale-reschedule circuit breaker (#1905). Env applies only when
+        # the field stayed at its default, so programmatic callers and
+        # tests are not overridden.
+        if self.stale_reschedule_max_attempts == 5:
+            _env_sra = os.environ.get("FUSION_MLX_STALE_RESCHEDULE_MAX_ATTEMPTS", "")
+            if _env_sra.strip():
+                try:
+                    self.stale_reschedule_max_attempts = max(0, int(_env_sra.strip()))
+                except ValueError:
+                    logger.warning(
+                        "FUSION_MLX_STALE_RESCHEDULE_MAX_ATTEMPTS=%r is not "
+                        "an integer; breaker keeps the default (5)",
+                        _env_sra,
                     )
         # #1606 admission guard knobs: an explicit constructor value wins;
         # FUSION_MLX_* env vars apply only when the field stayed at its
@@ -463,8 +510,10 @@ class MemoryConfig:
     per_engine_pct: float = 0.7
     # Enable SSD cold layer for evicted KV blocks
     ssd_cache_enabled: bool = False
-    ssd_cache_dir: str = "~/Library/Caches/fusion-mlx/ssd"
-    ssd_cache_max_bytes: int = 20 * 1024 * 1024 * 1024  # 20 GiB
+    # #1901: ssd_cache_dir / ssd_cache_max_bytes removed — they were dead
+    # knobs with no functional consumer. The live SSD cache path/size come
+    # from settings.json cache.ssd_cache_dir / cache.ssd_cache_max_bytes
+    # (wired via admin/helpers.py into scheduler_config.paged_ssd_cache_*).
     # Memory enforcer watermark thresholds (fraction of hard ceiling)
     soft_threshold: float = 0.85
     hard_threshold: float = 0.95
@@ -482,9 +531,6 @@ class MemoryConfig:
     def __post_init__(self):
         if self.per_engine_pct < 0 or self.per_engine_pct > 1:
             self.per_engine_pct = 0.7
-        if self.ssd_cache_max_bytes < 1024 * 1024:
-            # Min 1 MB for SSD cache
-            self.ssd_cache_max_bytes = 1024 * 1024
         # OP-3 (#0907 audit): validate custom tier. A CUSTOM tier with no
         # explicit limit silently falls back to balanced heuristics, which
         # surprises operators who expect their custom value to apply. Fail
