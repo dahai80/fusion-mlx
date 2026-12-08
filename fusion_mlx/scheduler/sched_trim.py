@@ -188,6 +188,25 @@ def _do_abort_request(self, request_id: str) -> bool:
     if request is None:
         return False
 
+    # #1915 RFC-012 stage 1a: cancelled requests keep their known lower
+    # bound in the usage audit (tokens generated so far, provenance=partial)
+    # — never a silent zero. Single chokepoint for every cancel surface
+    # (client disconnect, timeout, engine abort). Best-effort, before any
+    # state is torn down.
+    try:
+        from ..usage_audit import audit_cancelled_request
+        from .sched_response import _model_label
+
+        audit_cancelled_request(
+            request,
+            _model_label(
+                str(getattr(getattr(self, "config", None), "model_name", "") or "")
+            ),
+            request_id,
+        )
+    except Exception:
+        logger.debug("cancelled-request usage audit failed", exc_info=True)
+
     # Remove from waiting queue
     if request.status == RequestStatus.WAITING:
         try:

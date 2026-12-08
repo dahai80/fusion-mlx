@@ -36,6 +36,7 @@ def append_usage_record(
     duration_s: float,
     finish_reason: str,
     request_id: str = "",
+    provenance: str = "final",
 ) -> None:
     """Append one JSONL line to ~/.fusion-mlx/usage/usage-YYYYMMDD.jsonl.
 
@@ -56,6 +57,7 @@ def append_usage_record(
             "duration_s": round(float(duration_s), 3),
             "finish_reason": finish_reason,
             "request_id": request_id,
+            "provenance": provenance,
         }
         _USAGE_DIR.mkdir(parents=True, exist_ok=True)
         path = _USAGE_DIR / f"usage-{now.strftime('%Y%m%d')}.jsonl"
@@ -86,3 +88,28 @@ def audit_from_completion_summary(request, output, model_name: str) -> None:
         )
     except Exception:
         logger.warning("usage audit adapter failed (best-effort)", exc_info=True)
+
+
+def audit_cancelled_request(request, model_name: str, request_id: str) -> None:
+    """#1915 RFC-012 stage 1a: record a cancelled/aborted request with its
+    known lower bound — tokens actually generated before the abort — so a
+    cancelled task is never billed as zero. Called from the scheduler abort
+    path (the single chokepoint covering client disconnects, timeouts and
+    engine-level cancels for every API surface)."""
+    try:
+        arrival = getattr(request, "arrival_time", None)
+        total_time = (time.monotonic() - arrival) if arrival else 0.0
+        prompt_ids = getattr(request, "prompt_token_ids", None) or []
+        output_ids = getattr(request, "output_token_ids", None) or []
+        append_usage_record(
+            model=model_name,
+            prompt_tokens=len(prompt_ids),
+            completion_tokens=len(output_ids),
+            cached_tokens=max(0, int(getattr(request, "cached_tokens", 0) or 0)),
+            duration_s=total_time,
+            finish_reason="cancelled",
+            request_id=str(request_id or ""),
+            provenance="partial",
+        )
+    except Exception:
+        logger.warning("usage audit cancel adapter failed (best-effort)", exc_info=True)

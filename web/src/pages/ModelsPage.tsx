@@ -235,19 +235,24 @@ function ModelCard({
                             "-"}
                     </div>
                 </div>
-                {m.is_loading ? (
-                    <StatusBadge
-                        status="running"
-                        label={t("加载中", "loading")}
-                    />
-                ) : m.loaded ? (
-                    <StatusBadge
-                        status="success"
-                        label={t("已加载", "loaded")}
-                    />
-                ) : (
-                    <StatusBadge status="offline" label={t("空闲", "idle")} />
-                )}
+                <div className="shrink-0 whitespace-nowrap">
+                    {m.is_loading ? (
+                        <StatusBadge
+                            status="running"
+                            label={t("加载中", "loading")}
+                        />
+                    ) : m.loaded ? (
+                        <StatusBadge
+                            status="success"
+                            label={t("已加载", "loaded")}
+                        />
+                    ) : (
+                        <StatusBadge
+                            status="offline"
+                            label={t("空闲", "idle")}
+                        />
+                    )}
+                </div>
             </div>
             <div className="mt-2 flex justify-end">
                 {m.loaded ? (
