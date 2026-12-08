@@ -15,6 +15,21 @@ Cache`` to confirm the compressed-request path never calls into it.
 
 from unittest.mock import MagicMock
 
+import pytest
+
+# #1918: pins PFlash scheduler/engine ROUTING that prod does not implement
+# (compress_request_tokens has zero callers outside pflash.py; Request
+# carries no pflash_metadata). KEEP_QUARANTINED verdict in
+# tests/unit/debt_modules.txt (eval round13 2026-08-24, re-confirmed
+# 2026-12-08): prod wins, PFlash routing unshipped. The debt quarantine
+# skips this file during suite collection, but an explicitly passed path
+# bypasses pytest collect_ignore by design — module-level skip keeps the
+# direct run honest (skip, not 12 failures).
+pytest.skip(
+    "KEEP_QUARANTINED: PFlash routing unshipped (see debt_modules.txt, #1918)",
+    allow_module_level=True,
+)
+
 from fusion_mlx.pflash import PFlashConfig
 from fusion_mlx.request import Request, SamplingParams
 from fusion_mlx.scheduler import Scheduler, SchedulerConfig
