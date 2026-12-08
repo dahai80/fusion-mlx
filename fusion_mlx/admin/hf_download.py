@@ -283,9 +283,9 @@ async def list_hf_models(is_admin: bool = Depends(require_admin)):
                 # HF Hub cache entry: models--Org--Name/snapshots/<hash>/
                 hf_resolved = _resolve_hf_cache_entry(subdir)
                 if hf_resolved is not None:
-                    snapshot_path, model_name = hf_resolved
+                    snapshot_path = hf_resolved.snapshot_path
                     if (snapshot_path / "config.json").exists():
-                        _add_model(snapshot_path, model_name)
+                        _add_model(snapshot_path, hf_resolved.model_id)
                     continue
 
                 # Level 2: organization folder — scan children
@@ -300,6 +300,39 @@ async def list_hf_models(is_admin: bool = Depends(require_admin)):
     return {"models": models}
 
 
+def _locate_deletable_model(
+    model_dirs: list[Path], model_name: str
+) -> tuple[Path, Path] | None:
+    # Mirror every layout discover_models registers so anything the library
+    # lists can be deleted: flat folder (or symlink to one), HF Hub cache
+    # entry models--Org--Name (route-safe id Org--Name; the whole entry is
+    # returned), and organization folder <org>/<id>.
+    from ..pool.model_discovery import _resolve_hf_cache_entry
+
+    for model_dir in model_dirs:
+        if not model_dir.is_dir():
+            continue
+        candidate = model_dir / model_name
+        if candidate.is_dir() and (candidate / "config.json").exists():
+            return candidate, model_dir
+        hf_entry = model_dir / f"models--{model_name}"
+        if hf_entry.is_dir() and not hf_entry.is_symlink():
+            resolved = _resolve_hf_cache_entry(hf_entry)
+            if resolved is not None and resolved.model_id == model_name:
+                return hf_entry, model_dir
+        for subdir in model_dir.iterdir():
+            if (
+                not subdir.is_dir()
+                or subdir.name.startswith(".")
+                or subdir.name.startswith("models--")
+            ):
+                continue
+            candidate = subdir / model_name
+            if candidate.is_dir() and (candidate / "config.json").exists():
+                return candidate, model_dir
+    return None
+
+
 @_router.delete("/api/hf/models/{model_name}")
 async def delete_hf_model(
     model_name: str,
@@ -312,35 +345,30 @@ async def delete_hf_model(
     if not model_dirs:
         raise HTTPException(status_code=503, detail="No model directories configured")
 
-    # Search for model across all directories in both flat and org-folder layouts
-    model_path = None
-    parent_model_dir = None
-    for model_dir in model_dirs:
-        if not model_dir.exists():
-            continue
-        candidate = model_dir / model_name
-        if candidate.is_dir() and (candidate / "config.json").exists():
-            model_path = candidate
-            parent_model_dir = model_dir
-            break
-        # Try two-level: search inside organization folders
-        for subdir in model_dir.iterdir():
-            if not subdir.is_dir() or subdir.name.startswith("."):
-                continue
-            candidate = subdir / model_name
-            if candidate.is_dir() and (candidate / "config.json").exists():
-                model_path = candidate
-                parent_model_dir = model_dir
-                break
-        if model_path is not None:
-            break
+    if (
+        not model_name
+        or model_name in (".", "..")
+        or "/" in model_name
+        or "\\" in model_name
+    ):
+        raise HTTPException(status_code=400, detail="Invalid model name")
 
-    if model_path is None:
+    located = _locate_deletable_model(model_dirs, model_name)
+    if located is None:
         raise HTTPException(status_code=404, detail="Model not found")
+    model_path, parent_model_dir = located
+    is_link = model_path.is_symlink()
 
-    # Validate path traversal against parent model directory
+    # Validate path traversal against parent model directory. A symlinked
+    # model only has its link removed, so the link itself (not its target,
+    # which may live in another app's store) must sit inside the model dir.
     try:
-        if not model_path.resolve().is_relative_to(parent_model_dir.resolve()):
+        anchor = (
+            model_path.parent.resolve() / model_path.name
+            if is_link
+            else model_path.resolve()
+        )
+        if not anchor.is_relative_to(parent_model_dir.resolve()):
             raise HTTPException(status_code=400, detail="Invalid model name")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid model name")
@@ -375,14 +403,25 @@ async def delete_hf_model(
         raise exc_info[1].with_traceback(exc_info[2])
 
     try:
-        if sys.version_info >= (3, 12):
+        if is_link:
+            # Only drop the link; the target may be shared with another app.
+            model_path.unlink()
+            logger.info(f"Removed model symlink: {model_path}")
+        elif sys.version_info >= (3, 12):
             shutil.rmtree(model_path, onexc=_handle_onexc)
+            logger.info(f"Deleted model directory: {model_path}")
         else:
             shutil.rmtree(model_path, onerror=_handle_onerror)
-        logger.info(f"Deleted model directory: {model_path}")
+            logger.info(f"Deleted model directory: {model_path}")
     except Exception as e:
         logger.error(f"Failed to delete model directory {model_path}: {e}")
         raise HTTPException(status_code=500, detail="Failed to delete model")
+
+    # HF Hub cache entries keep a sibling lock dir; drop it with the entry.
+    if not is_link and model_path.name.startswith("models--"):
+        stale_locks = parent_model_dir / ".locks" / model_path.name
+        if stale_locks.is_dir():
+            shutil.rmtree(stale_locks, ignore_errors=True)
 
     # If the model was inside an org folder (organized layout) and that
     # folder is now empty, drop it so the listing stays tidy.
