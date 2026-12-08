@@ -75,6 +75,28 @@ class LsaAttention(nn.Module):
         self._state_rows = 0
         self._tq_indexed = False
 
+    def _dequantize_for_tier(self, cache, dtype) -> tuple:
+        # #1909: under --kv-cache-turboquant (k8v4) the prefill
+        # update_and_fetch above returns packed quantized state proxies
+        # (_QuantizedStateProxy) — the tier kernel indexes raw key/value
+        # arrays and crashed with "'_QuantizedStateProxy' object is not
+        # subscriptable". Dequantize the whole history for this layer's
+        # tier prefill instead. Memory cost is the full dequantized K+V for
+        # this layer's history — the same shape the dense path reads through
+        # cache-aware SDPA — logged once per wrapper so a memory spike can
+        # be correlated with this path.
+        keys, values = cache.dequantize()
+        if not getattr(self, "_tq_tier_warned", False):
+            self._tq_tier_warned = True
+            logger.warning(
+                "LSA tier prefill: KV cache is TurboQuant-quantized — "
+                "dequantizing the full history for the tier kernel "
+                "(layer %d); expect a transient fp16 K+V allocation per "
+                "tier-prefill chunk (#1909)",
+                self.layer_index,
+            )
+        return keys.astype(dtype), values.astype(dtype)
+
     def _tier_prefill(self, queries, gate, keys, values, attn) -> mx.array:
         # Three-tier attention over the whole history for this chunk's query
         # rows (HSA Pivot A prefill path). queries (1, Hq, L, D) post-RoPE;
@@ -174,6 +196,10 @@ class LsaAttention(nn.Module):
                 and cache is not None
                 and int(cache.offset) > TIER_THRESHOLD
             ):
+                if getattr(cache, "dequantize", None) is not None:
+                    # #1909: k8v4 caches return quantized state proxies from
+                    # update_and_fetch; the tier kernel needs raw arrays.
+                    keys, values = self._dequantize_for_tier(cache, queries.dtype)
                 return self._tier_prefill(queries, gate, keys, values, attn)
             output = scaled_dot_product_attention(
                 queries, keys, values, cache, attn.scale, mask
