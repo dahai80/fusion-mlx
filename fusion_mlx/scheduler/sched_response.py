@@ -769,6 +769,14 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
         # Remove from running
         if request_id in self.running:
             del self.running[request_id]
+        from .sched_batch import _dflash_release_request
+
+        _req_tokens = None
+        if request is not None and getattr(request, "prompt_token_ids", None):
+            _req_tokens = list(request.prompt_token_ids) + list(
+                getattr(request, "output_token_ids", None) or []
+            )
+        _dflash_release_request(self, request_id, tokens=_req_tokens)
 
         # batch_generator.remove(uid): defer until the async store_cache
         # worker finishes so the BatchKVCache slot isn't reused while the
