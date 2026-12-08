@@ -3,6 +3,8 @@ from mlx_lm.models.cache import BatchKVCache
 
 from fusion_mlx.patches.inkling2.omlx_impl import (
     cache as windows,
+)
+from fusion_mlx.patches.inkling2.omlx_impl import (
     deferred_realign,
     kernels,
     moe_routes,
