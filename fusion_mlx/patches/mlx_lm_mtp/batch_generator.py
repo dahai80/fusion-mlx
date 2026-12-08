@@ -779,6 +779,8 @@ class _MtpState:
     drafts: Any | None = None
     draft_accept_lps: list[Any] = field(default_factory=list)
     depth_controller: Any | None = None
+    context_copy: Any | None = None
+    copy_drafts: bool = False
 
 
 @dataclass
@@ -1743,6 +1745,16 @@ def _post_init_block_drafter(gen_batch: Any, drafter: Any) -> None:
     state.drafts = drafts
     state.draft_accept_lps = draft_accept_lps
     state.depth_controller = controller
+    if is_greedy and getattr(drafter, "context_copy", False):
+        try:
+            from ...speculative.inkling2.context_copy import ContextCopy
+
+            max_verify = int(getattr(gen_batch.model, "_omlx_mtp_max_verify_rows", 8) or 8)
+            cc = ContextCopy(wide_window=max_verify >= 16)
+            cc.extend(gen_batch.tokens[0], [int(main_tok.tolist()[0]), int(next_main_tok.tolist()[0])])
+            state.context_copy = cc
+        except Exception:
+            state.context_copy = None
     state.stats.chain_k = controller.cur
     state.stats.mtp_head_ms += draft_ms
     state.queue.append((int(main_tok.tolist()[0]), main_lp, "init"))
@@ -1768,9 +1780,13 @@ def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
     uid = state.uid
     controller = state.depth_controller
 
-    # Clip drafts to current adaptive depth if needed.
+    # Clip drafts to current adaptive depth if needed (skip clipping wide copy drafts).
     target_depth = controller.cur if controller is not None else drafter.depth
-    k = min(int(state.drafts.shape[0]), max(1, int(target_depth)))
+    copy_cycle = bool(state.copy_drafts)
+    if copy_cycle:
+        k = int(state.drafts.shape[0])
+    else:
+        k = min(int(state.drafts.shape[0]), max(1, int(target_depth)))
     drafts = state.drafts[:k]
     draft_accept_lps = state.draft_accept_lps[:k] if state.draft_accept_lps else []
 
@@ -1805,7 +1821,7 @@ def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
         rows = mx.stack(applied)
     combined_lp = rows - mx.logsumexp(rows, axis=-1, keepdims=True)
 
-    can_predraft = procs is None and is_greedy
+    can_predraft = procs is None and is_greedy and not copy_cycle
     predrafted = False
     next_depth = controller.cur if controller is not None else drafter.depth
 
@@ -1934,7 +1950,7 @@ def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
     state.queue.append((int(emit_last_id), emit_last_lp, "bonus" if m == k else "verify"))
 
     cycle_ms = (time.perf_counter() - cycle_t0) * 1000.0
-    if controller is not None:
+    if controller is not None and not copy_cycle:
         controller.observe(k, m, cycle_ms)
         state.chain_k = controller.cur
 
@@ -1948,8 +1964,28 @@ def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
             drafter.discard_predraft()
         state.drafts = None
         state.draft_accept_lps = []
+        state.copy_drafts = False
         return
 
+    emitted_seq = [int(draft_ids[j]) for j in range(m)] + [int(emit_last_id)]
+    cc = state.context_copy
+    copy_tokens: list[int] | None = None
+    if cc is not None and is_greedy and procs is None:
+        if copy_cycle:
+            cc.observe(m, k)
+        cc.extend(gen_batch.tokens[0], emitted_seq)
+        copy_tokens = cc.propose(drafter.depth, wide_limit=15)
+
+    if copy_tokens:
+        if predrafted:
+            drafter.discard_predraft()
+        drafter.seed(uid, [layer[:, : m + 1] for layer in captured])
+        state.drafts = mx.array(copy_tokens, dtype=mx.uint32)
+        state.draft_accept_lps = []
+        state.copy_drafts = True
+        return
+
+    state.copy_drafts = False
     next_depth = controller.cur if controller is not None else drafter.depth
     if predrafted:
         new_drafts, new_accept_lps = drafter.adopt_predraft_one(

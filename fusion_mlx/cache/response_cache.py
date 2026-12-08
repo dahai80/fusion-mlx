@@ -116,6 +116,7 @@ class ResponseCache:
         seed: int | None = None,
         grammar: str | None = None,
         adapters: str | None = None,
+        chat_template_kwargs: dict | None = None,
         **extra: Any,
     ) -> str:
         parts = [
@@ -141,6 +142,15 @@ class ResponseCache:
             str(seed) if seed is not None else "-1",
             str(grammar or ""),
         ]
+        if chat_template_kwargs:
+            parts.append(
+                json.dumps(
+                    chat_template_kwargs,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                )
+            )
         blob = "|".join(parts)
         return hashlib.sha256(blob.encode()).hexdigest()
 

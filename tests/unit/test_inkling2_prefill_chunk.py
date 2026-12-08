@@ -242,3 +242,73 @@ def test_prefill_chunk_seeds_only_drafter_window():
     assert drafter._rows[7].pending_len == 10
     assert drafter._rows[7].fed == 10
     detach_inkling2_drafter(target)
+
+
+def test_context_copy_integration_in_block_drafter_cycle():
+    bg.apply()
+    target, drafter = _make_drafter()
+    from mlx_lm.generate import BatchGenerator
+
+    # Repeating pattern longer than _ENTER_MATCH (12) so ContextCopy triggers
+    pattern = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    prompt = pattern + pattern[:-2]
+    gen = BatchGenerator(target, max_tokens=10, stop_tokens={99})
+    try:
+        uid = gen.insert([prompt], max_tokens=[10])[0]
+        drafter.seed_request(
+            "cc-req",
+            [mx.ones((1, 15, 16), dtype=mx.bfloat16) for _ in range(2)],
+            position=len(prompt) - 16,
+        )
+        drafter.bind_uid("cc-req", uid)
+        out = []
+        for _ in range(20):
+            p_resps, resps = gen._next()
+            if not p_resps and not resps:
+                break
+            for r in resps:
+                if r.uid == uid:
+                    out.append(r.token)
+        assert len(out) == 10
+        # DummyTarget predicts (tok + 1) % 32 starting from prompt[-1] = 14
+        assert out == [(14 + i + 1) % 32 for i in range(10)]
+    finally:
+        gen.close()
+        detach_inkling2_drafter(target)
+
+
+def test_response_cache_fingerprint_includes_chat_template_kwargs():
+    from fusion_mlx.cache.response_cache import ResponseCache
+
+    rc = ResponseCache()
+    msgs = [{"role": "user", "content": "hi"}]
+    k_default = rc.fingerprint(model="m", messages=msgs, temperature=0.0)
+    k_think_on = rc.fingerprint(
+        model="m",
+        messages=msgs,
+        temperature=0.0,
+        chat_template_kwargs={"enable_thinking": True},
+    )
+    k_think_off = rc.fingerprint(
+        model="m",
+        messages=msgs,
+        temperature=0.0,
+        chat_template_kwargs={"enable_thinking": False},
+    )
+    assert k_think_on != k_think_off
+    assert k_think_on != k_default
+    assert k_think_off != k_default
+
+
+def test_inkling2_skips_default_system_prompt():
+    from fusion_mlx.engines.batched import BatchedEngine
+
+    eng = BatchedEngine.__new__(BatchedEngine)
+    eng._inkling2_flag = True
+    msgs = [{"role": "user", "content": "hello"}]
+    assert eng._sort_system_first(msgs) == msgs
+
+    eng._inkling2_flag = False
+    out = eng._sort_system_first(msgs)
+    assert out[0]["role"] == "system"
+    assert out[1]["role"] == "user"

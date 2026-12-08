@@ -29,6 +29,7 @@ _KEPT_QUANT_BITS = 8
 @dataclass
 class _RowContext:
     pending: list[mx.array] = field(default_factory=list)
+    pending_raw: deque[tuple[mx.array, ...]] = field(default_factory=deque)
     pending_len: int = 0
     fed: int = 0
     restored: mx.array | None = None
@@ -139,7 +140,7 @@ class Inkling2BlockDrafter:
         *,
         source_path: str = "",
         depth: int | None = None,
-        fixed: bool = False,
+        fixed: bool | None = None,
     ):
         self.model = model
         self.config = model.config
@@ -149,6 +150,9 @@ class Inkling2BlockDrafter:
         self.depth = (
             max(1, min(self.max_depth, int(depth))) if depth else self.max_depth
         )
+        if fixed is None:
+            adaptive_env = os.environ.get("FUSION_INKLING2_ADAPTIVE_DEPTH", "").strip()
+            fixed = adaptive_env not in ("1", "true", "yes")
         self.fixed = bool(fixed)
         self.adaptive = not self.fixed
         self.target_layer_ids = [int(i) for i in self.config.target_layer_ids]
@@ -202,7 +206,24 @@ class Inkling2BlockDrafter:
         row.pending_len += n
 
     @staticmethod
+    def _flush_raw_pending(row: _RowContext) -> None:
+        if not row.pending_raw:
+            return
+        raw_items = list(row.pending_raw)
+        row.pending_raw.clear()
+        if len(raw_items) == 1:
+            row.pending.append(_concat_captured(raw_items[0]))
+            return
+        n_taps = len(raw_items[0])
+        merged_taps = [
+            mx.concatenate([item[t] for item in raw_items], axis=1)
+            for t in range(n_taps)
+        ]
+        row.pending.append(_concat_captured(merged_taps))
+
+    @staticmethod
     def _take_pending(row: _RowContext) -> list[mx.array]:
+        Inkling2BlockDrafter._flush_raw_pending(row)
         pending = row.pending
         row.pending = []
         row.pending_len = 0
@@ -222,6 +243,15 @@ class Inkling2BlockDrafter:
                 row.pending.pop(0)
             else:
                 row.pending[0] = head[:, drop:]
+                drop = 0
+        while drop > 0 and row.pending_raw:
+            head_t = row.pending_raw[0]
+            hlen = int(head_t[0].shape[1])
+            if hlen <= drop:
+                drop -= hlen
+                row.pending_raw.popleft()
+            else:
+                row.pending_raw[0] = tuple(layer[:, drop:] for layer in head_t)
                 drop = 0
 
     def _remember(self, row: _RowContext, context: mx.array) -> None:
@@ -249,14 +279,30 @@ class Inkling2BlockDrafter:
         if not captured:
             return
         row = self._row(uid)
+        self._flush_raw_pending(row)
         self._queue(row, _concat_captured(captured))
         self._bound_pending(row)
 
     def observe(self, uids: Iterable[Any], captured: Sequence[mx.array] | None) -> None:
         if not captured:
             return
-        for index, uid in enumerate(uids):
-            self.seed(uid, [layer[index : index + 1] for layer in captured])
+        uid_list = list(uids)
+        if len(uid_list) == 1:
+            row = self._row(uid_list[0])
+            row.pending_raw.append(tuple(captured))
+            row.pending_len += int(captured[0].shape[1])
+            self._bound_pending(row)
+            return
+        # Multi-row decode: defer concatenation until (and unless) this row
+        # later transitions back to singleton MTP, avoiding per-step Metal
+        # concat overhead during pure continuous batching.
+        for index, uid in enumerate(uid_list):
+            row = self._row(uid)
+            row.pending_raw.append(
+                tuple(layer[index : index + 1] for layer in captured)
+            )
+            row.pending_len += int(captured[0].shape[1])
+            self._bound_pending(row)
 
     def seed_request(
         self,
@@ -415,7 +461,9 @@ class Inkling2BlockDrafter:
         row = self._rows.get(uid)
         if row is None:
             return False
-        return bool(row.pending or row.restored is not None or row.fed > 0)
+        return bool(
+            row.pending or row.pending_raw or row.restored is not None or row.fed > 0
+        )
 
     def _detach_cohort(self) -> None:
         cohort = self._cohort
@@ -693,6 +741,7 @@ class Inkling2BlockDrafter:
         depth: int | None = None,
     ) -> tuple[mx.array, list[mx.array], float]:
         row = self._row(uid)
+        self._flush_raw_pending(row)
         if captured:
             self._queue(row, _concat_captured(captured))
         if not row.pending:
@@ -743,6 +792,7 @@ class Inkling2BlockDrafter:
         row = self._row(uid)
         if row.restored is not None:
             return False
+        self._flush_raw_pending(row)
         unfed = row.pending_len
         context = mx.concatenate([*row.pending, _concat_captured(captured)], axis=1)
         if int(context.shape[1]) > self.ring_slots:
@@ -813,7 +863,7 @@ def load_inkling2_dspark_drafter(
     target_model: Any,
     *,
     depth: int | None = None,
-    fixed: bool = False,
+    fixed: bool | None = None,
 ) -> Inkling2BlockDrafter:
     draft_model = load_inkling2_dspark_model(model_path).bind(target_model)
     drafter = Inkling2BlockDrafter(
