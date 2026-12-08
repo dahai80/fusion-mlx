@@ -478,10 +478,14 @@ def _step_impl(self) -> SchedulerOutput:
                         )
                         continue
                     # No output yet — safe to reschedule from scratch.
-                    # #1905 breaker: a request that keeps coming back here
-                    # with zero output tokens (broken checkpoint / spec
-                    # path) would loop forever (~200k empty steps observed);
-                    # fail it visibly after the configured attempt budget.
+                    # #1905: a dspark-deferred request carries no scheduler
+                    # KV; re-admitting it with the deferral flag intact
+                    # sends it straight back to running with no prefill, so
+                    # the batch generator returns nothing and this stale
+                    # loop spins forever. Clear the deferral so the next
+                    # admission runs the normal prefill path, then the
+                    # #1905 breaker (#1907) bounds any remaining loop.
+                    req._spec_prefill_deferred = False
                     _stale_reschedule_zero_output(self, rid, req, output)
 
                 # Periodic Metal allocator cleanup during long decodes.
