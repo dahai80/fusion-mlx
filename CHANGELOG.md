@@ -33,6 +33,17 @@ source_of_truth:
 - **README Start Here section** (#1929, closes #1929): three 2-minute paths (desktop app, serve + curl, agent), a "Will it run on my Mac?" memory-tier table (16GB / 32-64GB / 64GB+), and an Authentication section with the Bearer header example. README_CN.md quick-start synced (ports corrected to 11434).
 - **first-run API key hint at serve boot** (#1929): when auth is enabled but no key is configured, the startup banner prints where to set `~/.fusion-mlx/settings.json auth.api_key` plus a working curl example, instead of the first 401 being the user's only feedback.
 
+## [0.10.90] - 2026-12-09 — env-tunable Metal wired-limit headroom
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| New env knob `FUSION_MLX_WIRED_HEADROOM_GB` tunes the kernel wired-limit headroom the enforcer reserves (previously hardcoded 12GB) (#1930) | 12 (unchanged) | unset the env var for the historical 12GB |
+
+### Added
+- **`FUSION_MLX_WIRED_HEADROOM_GB` env knob** (#1930, closes #1930): `pool/memory_enforcer.py` `_WIRED_LIMIT_KERNEL_HEADROOM_BYTES` was a compile-time constant; hosts running heavy training alongside the engine could not raise it without a code edit. Now read once at import (GB, fractional values allowed); unit test covers override + restore in `tests/unit/test_memory_enforcer_ceiling.py`.
+
 ## [0.10.88] - 2026-12-09 — RFC-012 stage 1a usage provenance + TurboQuant kernel fixes
 
 ### Behavior changes this release
