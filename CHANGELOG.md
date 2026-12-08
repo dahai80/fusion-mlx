@@ -14,6 +14,27 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [0.10.88] - 2026-12-09 — RFC-012 stage 1a usage provenance + TurboQuant kernel fixes
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Chat-completions usage gains additive `completion_tokens_details.reasoning_tokens` (flagged `reasoning_tokens_estimated=true`) and `prompt_tokens_details.cache_source`; `usage.generation_duration` carries decode wall-clock when the scheduler stamped it (#1915/#1917) | on (additive fields, `exclude_none` keeps unset details off the wire) | none — old clients see no change; ignore unknown fields |
+| Cancelled/aborted requests now leave a usage-audit JSONL row with `finish_reason="aborted"` and partial token counts as the known lower bound (#1915) | on | `FUSION_MLX_USAGE_AUDIT=0` |
+| TurboQuant KV cache dequantized for LSA tier prefill chunks above the 4096-token threshold (#1912) — serving with `--enable-lsa --tier-weights --kv-cache-turboquant k8v4` no longer crashes on the first large tier-prefill chunk | on (guard path only) | none — the packed-cache path was broken |
+| Fused MSE quantize kernels zero-fill the `sg_norms` threadgroup scratch before the cross-simdgroup reduction (b42d1f52) — removes nondeterministic garbage norms on some threadgroup schedules | on | none |
+
+### Added
+- **RFC-012 stage 1a: per-request usage provenance** (#1915, #1917, #1919): every request path yields usage evidence or an explicit missing marker, never a silent zero. Aborted requests now leave audit evidence (decode-phase `_do_abort_request` and mid-prefill `_cleanup_prefill_abort_request` both write `finish_reason="aborted"` rows with partial counts as the lower bound). Chat usage gains `completion_tokens_details.reasoning_tokens` (split from the already-separated thinking trace via a character-ratio estimate, flagged `reasoning_tokens_estimated=true`, O = completion − R by construction so the pair can never double count), `prompt_tokens_details.cache_source` (scheduler stamps `kv_resume_disk` / `kv_resume_external` / `content_warm_start` / `paged_prefix` at every seed site; empty = cold start), and `usage.generation_duration` (decode wall-clock; `None` = unknown, never a latency substitute). `RequestOutput.usage` now includes `cached_tokens`; cached and uncached prompt sum to the prompt total. Scheduler-side audit covers OpenAI / Anthropic / Ollama uniformly. Tests: `tests/unit/test_usage_provenance_1a.py`.
+- **inkling2 oMLX 0.8.6rc1 kernel sync** (#1920): synced kernels, `verify_experts`, and a deferred-realign cache from upstream oMLX.
+
+### Fixed
+- **TurboQuant KV cache LSA tier-prefill crash** (#1912, closes #1909): prefill `update_and_fetch` on a TurboQuant cache returns packed blocks that the LSA tier path consumed raw; the cache is now dequantized for tier-prefill chunks.
+- **TurboQuant fused MSE quantize nondeterminism** (b42d1f52): the vendored mlx_vlm 0.5.0 kernels ran a 2-stage cross-simdgroup norm reduction over a partially uninitialized `sg_norms[8]` scratch array — slot zero-fill before stage 2.
+- **stale-reschedule loop bounded + deferred-prefill dspark recovery** (#1906, closes #1905): concurrent dspark-routed requests admitted with deferred prefill could loop stale reschedules; the loop is bounded and deferred-prefill requests are now recovered.
+- **web model card status badge wrapping** (#1913): long model ids squeezed the badge into one character per line; badge is now `shrink-0 whitespace-nowrap`.
+
 ## [0.10.87] - 2026-12-07 — per-request usage audit + preflight phys divergence clamp
 
 ### Behavior changes this release
