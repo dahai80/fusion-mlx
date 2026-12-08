@@ -17,6 +17,7 @@ from ..openai_models import (
     ChatCompletionChunkDelta,
     ChatCompletionRequest,
     ChatCompletionResponse,
+    CompletionTokensDetails,
     PromptTokensDetails,
     Usage,
 )
@@ -185,6 +186,7 @@ class OpenAIAdapter(BaseAdapter):
                 model_load_duration=response.model_load_duration,
                 time_to_first_token=response.time_to_first_token,
                 generation_tokens_per_second=response.generation_tokens_per_second,
+                provenance="final",
             ),
             # #1528: echo the accepted per-request speculative override so
             # benchmark tooling can distinguish applied from ignored.
@@ -251,6 +253,10 @@ class OpenAIAdapter(BaseAdapter):
         )
 
         if chunk.is_last and (chunk.prompt_tokens > 0 or chunk.completion_tokens > 0):
+            # #1915 RFC-012 stage 1a: cached vs uncached prompt reported
+            # separately (cached_tokens <= prompt_tokens, uncached is the
+            # remainder); reasoning tokens ride completion_tokens_details as
+            # a split of completion_tokens, never an addition.
             response.usage = Usage(
                 prompt_tokens=chunk.prompt_tokens,
                 completion_tokens=chunk.completion_tokens,
@@ -258,9 +264,21 @@ class OpenAIAdapter(BaseAdapter):
                 prompt_tokens_details=PromptTokensDetails(
                     cached_tokens=chunk.cached_tokens,
                 ),
+                completion_tokens_details=(
+                    # 0 = uncountable/absent split — omit the field rather
+                    # than report silent zero reasoning (RFC-012 1a).
+                    CompletionTokensDetails(reasoning_tokens=chunk.reasoning_tokens)
+                    if chunk.reasoning_tokens
+                    else None
+                ),
                 model_load_duration=chunk.model_load_duration,
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
+                generation_duration=chunk.generation_duration,
+                timing_basis=(
+                    "generation_loop_wall" if chunk.generation_duration else None
+                ),
+                provenance="final",
             )
         # #1890: stamp the KV quantization signal on the final chunk so
         # streaming clients see the same per-request flag as non-streaming.
