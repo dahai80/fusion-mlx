@@ -165,6 +165,27 @@ def _sse_error_frame(message: str, status: int, err_type: str | None = None) -> 
     return f"data: {json.dumps({'error': detail})}\n\n"
 
 
+def _split_reasoning_tokens(
+    completion_tokens: int, reasoning_chars: int, content_chars: int
+) -> int | None:
+    # RFC-012 stage 1a (#1915): estimate the reasoning share of
+    # completion_tokens from the streamed character counts. R + O always
+    # equals completion_tokens (O = completion - R), so the split can never
+    # double count; the estimate quality depends on the char ratio and is
+    # flagged reasoning_tokens_estimated=True upstream. 0 when the model
+    # emitted no reasoning at all (exact), None when there were no
+    # completion tokens to split.
+    if completion_tokens <= 0:
+        return None
+    if reasoning_chars <= 0:
+        return 0
+    total_chars = reasoning_chars + content_chars
+    if total_chars <= 0:
+        return completion_tokens
+    share = int(round(completion_tokens * reasoning_chars / total_chars))
+    return min(max(share, 0), completion_tokens)
+
+
 _SSE_DONE = "data: [DONE]\n\n"
 
 
@@ -405,6 +426,9 @@ async def _stream_chat_generator(
         # completion_tokens_details.reasoning_tokens — a split of
         # completion_tokens, never an addition.
         _reasoning_emitted = ""
+        # RFC-012 stage 1a (#1915): KV prefix provenance label from the
+        # scheduler; "" = cold start or unknown.
+        cache_source = "" (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
         # Streaming thinking parser: splits <think...</think > blocks into
         # reasoning_content vs content so OpenAI clients can tell thinking
         # from the real answer (issue #21). No-op for tag-free text.
@@ -570,7 +594,7 @@ async def _stream_chat_generator(
                     else:
                         content_for_downstream = ""
                 if reasoning_delta_pre:
-                    _reasoning_emitted += reasoning_delta_pre
+                    _reasoning_emitted += reasoning_delta_pre (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
                     rchunk_pre = StreamChunk(
                         text="",
                         reasoning_content=reasoning_delta_pre,
@@ -594,6 +618,8 @@ async def _stream_chat_generator(
                         prompt_tokens = gen.prompt_tokens or prompt_tokens
                         completion_tokens = gen.completion_tokens or completion_tokens
                         cached_tokens = gen.cached_tokens or cached_tokens
+                        # RFC-012 stage 1a (#1915): keep the newest cache provenance label.
+                        cache_source = getattr(gen, "cache_source", "") or cache_source
                     else:
                         prev_tool_text = tool_text_accumulated
                         tool_text_accumulated += content_for_downstream
@@ -614,6 +640,8 @@ async def _stream_chat_generator(
                                 gen.completion_tokens or completion_tokens
                             )
                             cached_tokens = gen.cached_tokens or cached_tokens
+                            # RFC-012 stage 1a (#1915): keep the newest cache provenance label.
+                            cache_source = getattr(gen, "cache_source", "") or cache_source
                         else:
                             new_calls = tresult.get("tool_calls")
                             if new_calls:
@@ -640,6 +668,7 @@ async def _stream_chat_generator(
                                     content_piece
                                 )
                                 if content_delta:
+                                    content_chars += len(content_delta)
                                     chunk = StreamChunk(
                                         text=content_delta,
                                         prompt_tokens=gen.prompt_tokens,
@@ -651,7 +680,7 @@ async def _stream_chat_generator(
                                         chunk, request, encoder=encoder
                                     )
                                 if thinking_delta:
-                                    _reasoning_emitted += thinking_delta
+                                    _reasoning_emitted += thinking_delta (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
                                     rchunk = StreamChunk(
                                         text="",
                                         reasoning_content=thinking_delta,
@@ -668,17 +697,22 @@ async def _stream_chat_generator(
                                 gen.completion_tokens or completion_tokens
                             )
                             cached_tokens = gen.cached_tokens or cached_tokens
+                            # RFC-012 stage 1a (#1915): keep the newest cache provenance label.
+                            cache_source = getattr(gen, "cache_source", "") or cache_source
                 else:
                     if not content_for_downstream:
                         # channel reasoning parser 抑制了本段 (纯推理 delta)
                         prompt_tokens = gen.prompt_tokens or prompt_tokens
                         completion_tokens = gen.completion_tokens or completion_tokens
                         cached_tokens = gen.cached_tokens or cached_tokens
+                        # RFC-012 stage 1a (#1915): keep the newest cache provenance label.
+                        cache_source = getattr(gen, "cache_source", "") or cache_source
                     else:
                         thinking_delta, content_delta = parser.feed(
                             content_for_downstream
                         )
                         if content_delta:
+                            content_chars += len(content_delta)
                             chunk = StreamChunk(
                                 text=content_delta,
                                 prompt_tokens=gen.prompt_tokens,
@@ -690,7 +724,7 @@ async def _stream_chat_generator(
                                 chunk, request, encoder=encoder
                             )
                         if thinking_delta:
-                            _reasoning_emitted += thinking_delta
+                            _reasoning_emitted += thinking_delta (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
                             rchunk = StreamChunk(
                                 text="",
                                 reasoning_content=thinking_delta,
@@ -705,6 +739,8 @@ async def _stream_chat_generator(
                         prompt_tokens = gen.prompt_tokens or prompt_tokens
                         completion_tokens = gen.completion_tokens or completion_tokens
                         cached_tokens = gen.cached_tokens or cached_tokens
+                        # RFC-012 stage 1a (#1915): keep the newest cache provenance label.
+                        cache_source = getattr(gen, "cache_source", "") or cache_source
             else:
                 # No new text — maybe emit SSE keepalive ping. Heartbeat is a
                 # legal empty-delta chunk (data line), not an SSE comment:
@@ -831,10 +867,13 @@ async def _stream_chat_generator(
             generation_tokens_per_second=_stream_tps,
             model_load_duration=_stream_model_load,
             kv_cache_quantized_bits=_stream_kv_bits,
+            # RFC-012 stage 1a (#1915): exact reasoning split (tokenizer) +
+            # KV prefix provenance + generation-loop wall seconds.
             reasoning_tokens=_reasoning_token_count(
                 _reasoning_emitted, encoder, engine
             ),
             generation_duration=time.perf_counter() - _start,
+            cache_source=cache_source or None, (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)

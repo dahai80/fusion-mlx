@@ -125,10 +125,15 @@ class StreamChunk:
     kv_cache_quantized_bits: float | None = None
 
     # #1915 RFC-012 stage 1a: reasoning-token share of completion_tokens
-    # (split, not additive) and generation-loop wall seconds. Set on the
-    # final chunk only.
+    # (split, not additive, exact tokenizer count) and generation-loop wall
+    # seconds. Set on the final chunk only. 0 = no separable reasoning /
+    # uncountable — the field is omitted, never a silent zero claim.
     reasoning_tokens: int = 0
     generation_duration: float | None = None
+    # KV prefix provenance label ("kv_resume_disk" / "kv_resume_external" /
+    # "content_warm_start" / "paged_prefix"); None = cold start or unknown.
+    cache_source: str | None = None
+(feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
 
 
 class BaseAdapter(ABC):

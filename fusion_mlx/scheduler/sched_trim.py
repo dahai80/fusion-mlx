@@ -370,6 +370,18 @@ def _do_abort_request(self, request_id: str) -> bool:
     request.set_finished(RequestStatus.FINISHED_ABORTED)
     self.finished_req_ids.add(request_id)
 
+    # RFC-012 stage 1a (#1915): aborted requests must still leave usage
+    # evidence — partial token counts are the known lower bound, never a
+    # silent zero. Best-effort, mirrors the finish-path audit.
+    try:
+        from ..usage_audit import audit_cancelled_request
+
+        model_name = getattr(getattr(self, "config", None), "model_name", None)
+        if model_name:
+            audit_cancelled_request(request, model_name)
+    except Exception:
+        logger.debug("aborted-request usage audit skipped", exc_info=True)
+
     # Remove from requests dict and clear cache references to release
     # MLX arrays promptly (mirrors _cleanup_finished behavior).
     # _cleanup_request (engine_core) no longer calls remove_finished_request,
@@ -457,6 +469,16 @@ def _cleanup_prefill_abort_request(
     if temp_uid is not None:
         self.uid_to_request_id.pop(temp_uid, None)
     self._pending_abort_ids.discard(request_id)
+    # RFC-012 stage 1a (#1915): mid-prefill aborts also leave usage
+    # evidence (prompt tokens + any computed prefix), never a silent zero.
+    try:
+        from ..usage_audit import audit_cancelled_request
+
+        model_name = getattr(getattr(self, "config", None), "model_name", None)
+        if model_name:
+            audit_cancelled_request(request, model_name)
+    except Exception:
+        logger.debug("prefill-abort usage audit skipped", exc_info=True)
     logger.info(
         "Cleaned up prefill-abort request %s (temp_uid=%s)",
         request_id,

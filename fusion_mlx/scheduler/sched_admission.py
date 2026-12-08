@@ -202,6 +202,8 @@ def add_request(self, request: Request) -> None:
             # prep; the paged block table upgrades the seed when it covers
             # more tokens than this checkpoint.
             request.kv_resume_seeded = True
+            # RFC-012 stage 1a (#1915): per-request cache provenance.
+            request.cache_source = "kv_resume_disk"
             if request.remaining_tokens is None:
                 request.remaining_tokens = request.prompt_token_ids[
                     request.cached_tokens :
@@ -229,6 +231,8 @@ def add_request(self, request: Request) -> None:
             request.prompt_cache = _warm_cache
             request.cached_tokens = _warm_tokens
             request.remaining_tokens = request.prompt_token_ids[_warm_tokens:]
+            # RFC-012 stage 1a (#1915): per-request cache provenance.
+            request.cache_source = "content_warm_start"
             # Reuse the #1299 seed protocol: prefix prep may still upgrade
             # the seed when the paged table covers more tokens.
             request.kv_resume_seeded = True
@@ -247,6 +251,10 @@ def add_request(self, request: Request) -> None:
     if request.prompt_cache is not None and request.cached_tokens > 0:
         if request.remaining_tokens is None:
             request.remaining_tokens = request.prompt_token_ids[request.cached_tokens :]
+        # RFC-012 stage 1a (#1915): seeded outside the disk hook (caller
+        # supplied KV) — label only when no earlier mechanism claimed it.
+        if not getattr(request, "cache_source", ""):
+            request.cache_source = "kv_resume_external"
         logger.info(
             "Resume hit for %s: using seeded KV (%d cached tokens, %d remaining)",
             request.request_id,
@@ -357,6 +365,7 @@ def add_request(self, request: Request) -> None:
                         request.prompt_cache = reconstructed
                         request.block_table = block_table
                         request.cached_tokens = block_table.num_tokens
+                        request.cache_source = "paged_prefix"
                         request.shared_prefix_blocks = len(block_table.block_ids)
                         # Recalculate remaining_tokens in case block_table was truncated
                         request.remaining_tokens = request.prompt_token_ids[
@@ -1263,6 +1272,7 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                 request.prompt_cache = reconstructed
                 request.block_table = block_table
                 request.cached_tokens = block_table.num_tokens
+                request.cache_source = "paged_prefix"
                 request.shared_prefix_blocks = len(block_table.block_ids)
                 request.remaining_tokens = request.prompt_token_ids[
                     block_table.num_tokens :

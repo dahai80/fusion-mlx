@@ -292,10 +292,17 @@ def _process_batch_responses(
         # report it instead of returning null. ttft = time from generation
         # start to first token; requires both timestamps present.
         _ttft_val = None
+        _gen_duration = None
         if request.first_token_at is not None:
             _gen_start = request.generation_started_at or request.arrival_time
             if _gen_start is not None and request.first_token_at >= _gen_start:
                 _ttft_val = request.first_token_at - _gen_start
+        # RFC-012 stage 1a (#1915): decode wall-clock (generation start ->
+        # finish) surfaced per request; None = unknown, never a guess.
+        if is_finished and request.generation_started_at is not None:
+            _gen_end = request.last_activity_at or time.monotonic()
+            if _gen_end >= request.generation_started_at:
+                _gen_duration = _gen_end - request.generation_started_at
         output = RequestOutput(
             request_id=request_id,
             new_token_ids=[response.token] if not is_stop else [],
@@ -304,6 +311,9 @@ def _process_batch_responses(
             prompt_tokens=request.num_prompt_tokens,
             completion_tokens=request.num_output_tokens,
             cached_tokens=request.cached_tokens,
+            # RFC-012 stage 1a (#1915): per-request cache provenance label.
+            cache_source=getattr(request, "cache_source", "") or "",
+            generation_duration_s=_gen_duration,
             # #1756: copy the per-token logprob vectors to host numpy HERE,
             # on the scheduler thread that produced them. The vectors are
             # lazy mx.arrays tied to this thread's stream; consuming one
