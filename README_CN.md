@@ -90,28 +90,58 @@ Ollama / vLLM 的直接替代 -- 基于 MLX 原生运行在 Metal 上
 
 ## 快速开始
 
+选一条路径，每条都以真实结果收尾（拿到模型 token，而不是状态提示）。
+
+**路径 0 — App（约 1 分钟）**
+
+从 [Releases](https://github.com/dahai80/fusion-mlx/releases) 下载最新 `.app`，跟随硬件向导完成配置，在应用内直接发起第一次对话。
+
+**路径 A — Serve（≤ 2 分钟，不含模型下载）**
+
 ```bash
-# 安装
-pip install fusion-mlx
+# 1. 安装（任选其一，详见下文安装章节）
+brew install dahai80/fusion-mlx/fusion-mlx
 
-# 启动服务
-fusion-mlx serve --model-dir ~/.cache/huggingface
+# 2. 拉取适配你 Mac 的模型（见下方内存表格）
+fusion-mlx pull qwen3.5-9b-4bit
 
-# 对话
-curl http://localhost:8000/v1/chat/completions \
-   -H "Content-Type: application/json" \
-   -d '{
-     "model": "Qwen3-4B-Q4_K_M",
-     "messages": [{"role": "user", "content": "2+2等于几？"}],
-     "max_tokens": 64
-   }'
+# 3. 启动服务（仅回环地址，端口 11434）
+fusion-mlx serve qwen3.5-9b-4bit
+
+# 4. 一次性配置：在 ~/.fusion-mlx/settings.json 中设置 API key
+#    生成密钥：openssl rand -hex 32
+#    { "auth": { "api_key": "<你的密钥>" } }
+#    （未配置 key 时，服务启动横幅会直接打印以上步骤）
+
+# 5. 验证结果 — 拿到真实的模型 token：
+KEY=<你的密钥> curl -s http://127.0.0.1:11434/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen3.5-9b-4bit","messages":[{"role":"user","content":"你好"}],"max_tokens":16}'
 ```
+
+**路径 B — Agent**
+
+将任意 OpenAI 兼容 Agent 指向 `http://127.0.0.1:11434/v1`（Bearer = `auth.api_key`）。网关/路由配置见 [docs/api-reference.md](docs/api-reference.md)。
+
+### 我的 Mac 能跑什么？
+
+| 你的 Mac | 可运行 |
+|----------|--------|
+| M 系列，16 GB 统一内存 | 9B 编码模型 + 27B 量化版（quant2-flat 权重约 7.1 GB） |
+| M 系列，32–64 GB | 27B 全精度矩阵 + 131K 上下文 |
+| M 系列，64 GB 以上 | TurboQuant、视频生成、微调 |
+
+> 统一内存与 macOS 共享 — 表中为模型权重占用，并非可用内存。安装向导与
+> `fusion-mlx doctor` 会检测实际容量，请以检测结果为准。不支持 Intel Mac。
+
+### API 调用
 
 OpenAI Python 客户端：
 
 ```python
 from openai import OpenAI
-client = OpenAI(base_url="http://localhost:8000/v1", api_key="local")
+client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key="<你的密钥>")
 resp = client.chat.completions.create(
     model="Qwen3-4B-Q4_K_M",
     messages=[{"role": "user", "content": "2+2等于几？"}],
@@ -124,7 +154,7 @@ Anthropic API：
 
 ```python
 import anthropic
-client = anthropic.Anthropic(base_url="http://localhost:8000/v1", api_key="local")
+client = anthropic.Anthropic(base_url="http://127.0.0.1:11434/v1", api_key="<你的密钥>")
 resp = client.messages.create(
     model="Qwen3-4B-Q4_K_M",
     max_tokens=64,
@@ -323,7 +353,7 @@ latent 以 unpacked `(batch, c, h, w)` `mx.array` 在所有阶段间流转（匹
 
 ## Admin 管理面板
 
-访问 `http://localhost:8000/admin`：
+访问 `http://localhost:11434/admin`：
 
 - **模型管理** - 动态加载/卸载/锁定模型，ParoQuant 兼容检测
 - **在线对话** - 实时对话界面，可测试任何模型

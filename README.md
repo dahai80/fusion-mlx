@@ -154,6 +154,54 @@ modes are not directly comparable, so only matching-base rows are filled.
 
 Key optimizations: quant2/quant2_128/quant2_flat ultra-aggressive 2-bit quantization recipes, mixed-bit quantization (bandwidth reduction), greedy decode fast path (skip logsumexp for argmax), fused QKV/gate projections, fused decode sampler, async_eval double-buffering, GatedDeltaNet linear attention fast path, StreamingJSONEncoder, B=1 fast path.
 
+## Start Here
+
+Pick one path — each ends at a verified result, not a status message.
+
+**Path 0 — App (~1 min)**
+
+Download the latest `.app` from [Releases](https://github.com/dahai80/fusion-mlx/releases), walk the hardware wizard, send your first chat in-app.
+
+**Path A — Serve (≤ 2 min, model download excluded)**
+
+```bash
+# 1. Install (any one — see "Quick Start" below for all options)
+brew install dahai80/fusion-mlx/fusion-mlx
+
+# 2. Pull a model that fits your Mac (see the memory table below)
+fusion-mlx pull qwen3.5-9b-4bit
+
+# 3. Serve (loopback only, port 11434)
+fusion-mlx serve qwen3.5-9b-4bit
+
+# 4. One-time: set an API key in ~/.fusion-mlx/settings.json
+#    Generate one with: openssl rand -hex 32
+#    { "auth": { "api_key": "<your-key>" } }
+#    (a fresh serve boot with no key prints these exact steps)
+
+# 5. Verified result — a real model token:
+KEY=<your-key> curl -s http://127.0.0.1:11434/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen3.5-9b-4bit","messages":[{"role":"user","content":"hi"}],"max_tokens":16}'
+```
+
+**Path B — Agent**
+
+Point any OpenAI-compatible agent at `http://127.0.0.1:11434/v1` (Bearer = your `auth.api_key`). Gateway/routing recipes: [docs/api-reference.md](docs/api-reference.md).
+
+### Will it run on my Mac?
+
+| Your Mac | What it runs |
+|----------|--------------|
+| M-series, 16 GB unified memory | 9B coding models + 27B quantized (quant2-flat ≈ 7.1 GB weights) |
+| M-series, 32–64 GB | 27B full matrix + 131K context |
+| M-series, 64 GB+ | TurboQuant, video generation, fine-tuning |
+
+> Unified memory is shared with macOS — the table lists model weight
+> footprint, not free memory. The setup wizard and `fusion-mlx doctor`
+> detect your actual capacity; defer to them. Intel Macs are not supported.
+
 ## Features
 
 - **9 engine types** - LLM, VLM, Embedding, Reranker, STT, TTS, STS, ImageGen (Flux 2), VideoGen (LTX-2, Wan2, SkyReels-V3)
@@ -257,10 +305,24 @@ fusion-mlx models
 fusion-mlx upgrade
 ```
 
+### Authentication
+
+API access requires a key set once in `~/.fusion-mlx/settings.json`:
+
+```json
+{ "auth": { "api_key": "<output of: openssl rand -hex 32>" } }
+```
+
+Loopback requests are **not** anonymous — every call needs
+`Authorization: Bearer <key>` (or `x-api-key`). A serve boot with no key
+configured prints the exact fix inline instead of leaving you with a bare
+401. For dev/test only, `FUSION_ALLOW_ANONYMOUS=true` disables auth entirely.
+
 ### Chat API
 
 ```bash
 curl http://localhost:11434/v1/chat/completions \
+   -H "Authorization: Bearer $FUSION_MLX_KEY" \
    -H "Content-Type: application/json" \
    -d '{
      "model": "Qwen3-4B-Q4_K_M",
