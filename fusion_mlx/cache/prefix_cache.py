@@ -2578,11 +2578,12 @@ class BlockAwarePrefixCache(CacheManager):
                         return None
                     continue
 
-                # Collect layer data from all blocks
-                # Detect N-tuple state (__nstate__ marker) from first block
+                # Detect N-tuple state (__nstate__ marker) from the latest
+                # non-placeholder block (leading blocks for non-sliceable
+                # caches like Inkling-2 ArraysCache carry 2-tuple placeholders).
                 _is_nstate = False
                 _nstate_axis_names = []
-                for block_data in all_block_data:
+                for block_data in reversed(all_block_data):
                     if layer_idx < len(block_data):
                         layer_entry = block_data[layer_idx]
                         if (
@@ -2594,7 +2595,9 @@ class BlockAwarePrefixCache(CacheManager):
                             _is_nstate = True
                             axis_info = handler.get_state_axis_info()
                             _nstate_axis_names = [a.name for a in axis_info]
-                        break
+                            break
+                        if not self._is_placeholder_state(layer_entry):
+                            break
 
                 layer_states = []
                 for block_data in all_block_data:

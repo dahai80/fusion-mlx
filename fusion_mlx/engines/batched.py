@@ -342,7 +342,7 @@ class BatchedEngine(BaseEngine):
                 m.get("content", "") for m in systems if m.get("content")
             )
             systems = [{"role": "system", "content": sys_text}]
-        elif others:
+        elif others and not self._model_is_inkling2():
             systems = [{"role": "system", "content": "You are a helpful assistant."}]
         return systems + others
 
@@ -1533,8 +1533,11 @@ class BatchedEngine(BaseEngine):
                 template_kwargs["preserve_thinking"] = self._preserve_thinking
             if chat_template_kwargs:
                 template_kwargs.update(chat_template_kwargs)
-            # Ensure system message exists at start
-            if not messages or messages[0].get("role") not in ("system", "developer"):
+            # Ensure system message exists at start (skip for Inkling-2 which
+            # handles system-less user prompts natively without +9 extra tokens).
+            if not self._model_is_inkling2() and (
+                not messages or messages[0].get("role") not in ("system", "developer")
+            ):
                 logger.warning(
                     "No system message at start, inserting. first_role=%s, total=%d",
                     messages[0].get("role", "empty") if messages else "empty",
