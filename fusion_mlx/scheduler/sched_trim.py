@@ -457,6 +457,16 @@ def _cleanup_prefill_abort_request(
     if temp_uid is not None:
         self.uid_to_request_id.pop(temp_uid, None)
     self._pending_abort_ids.discard(request_id)
+    # RFC-012 stage 1a (#1915): mid-prefill aborts also leave usage
+    # evidence (prompt tokens + any computed prefix), never a silent zero.
+    try:
+        from ..usage_audit import audit_cancelled_request
+
+        model_name = getattr(getattr(self, "config", None), "model_name", None)
+        if model_name:
+            audit_cancelled_request(request, model_name)
+    except Exception:
+        logger.debug("prefill-abort usage audit skipped", exc_info=True)
     logger.info(
         "Cleaned up prefill-abort request %s (temp_uid=%s)",
         request_id,

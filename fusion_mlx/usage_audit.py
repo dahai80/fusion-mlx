@@ -37,6 +37,7 @@ def append_usage_record(
     finish_reason: str,
     request_id: str = "",
     provenance: str = "final",
+    cache_source: str = "",
 ) -> None:
     """Append one JSONL line to ~/.fusion-mlx/usage/usage-YYYYMMDD.jsonl.
 
@@ -58,6 +59,9 @@ def append_usage_record(
             "finish_reason": finish_reason,
             "request_id": request_id,
             "provenance": provenance,
+            # RFC-012 stage 1a (#1915): warm/cold provenance for the prompt
+            # cache; "" = cold start or unknown mechanism.
+            "cache_source": cache_source,
         }
         _USAGE_DIR.mkdir(parents=True, exist_ok=True)
         path = _USAGE_DIR / f"usage-{now.strftime('%Y%m%d')}.jsonl"
@@ -85,31 +89,40 @@ def audit_from_completion_summary(request, output, model_name: str) -> None:
             duration_s=total_time,
             finish_reason=str(getattr(output, "finish_reason", "") or "unknown"),
             request_id=str(getattr(output, "request_id", "") or ""),
+            cache_source=str(getattr(output, "cache_source", "") or ""),
         )
     except Exception:
         logger.warning("usage audit adapter failed (best-effort)", exc_info=True)
 
 
-def audit_cancelled_request(request, model_name: str, request_id: str) -> None:
+def audit_cancelled_request(request, model_name: str, request_id: str = "") -> None:
     """#1915 RFC-012 stage 1a: record a cancelled/aborted request with its
     known lower bound — tokens actually generated before the abort — so a
     cancelled task is never billed as zero. Called from the scheduler abort
-    path (the single chokepoint covering client disconnects, timeouts and
-    engine-level cancels for every API surface)."""
+    paths (decode-phase abort + mid-prefill cleanup), the single chokepoint
+    covering client disconnects, timeouts and engine-level cancels for
+    every API surface."""
     try:
         arrival = getattr(request, "arrival_time", None)
         total_time = (time.monotonic() - arrival) if arrival else 0.0
         prompt_ids = getattr(request, "prompt_token_ids", None) or []
         output_ids = getattr(request, "output_token_ids", None) or []
+        prompt_tokens = len(prompt_ids) or int(
+            getattr(request, "num_prompt_tokens", 0) or 0
+        )
+        completion_tokens = len(output_ids) or int(
+            getattr(request, "num_output_tokens", 0) or 0
+        )
         append_usage_record(
             model=model_name,
-            prompt_tokens=len(prompt_ids),
-            completion_tokens=len(output_ids),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             cached_tokens=max(0, int(getattr(request, "cached_tokens", 0) or 0)),
             duration_s=total_time,
             finish_reason="cancelled",
-            request_id=str(request_id or ""),
+            request_id=str(request_id or getattr(request, "request_id", "") or ""),
             provenance="partial",
+            cache_source=str(getattr(request, "cache_source", "") or ""),
         )
     except Exception:
         logger.warning("usage audit cancel adapter failed (best-effort)", exc_info=True)

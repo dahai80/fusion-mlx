@@ -611,6 +611,14 @@ class PromptTokensDetails(BaseModel):
 
     cached_tokens: int | None = None
     audio_tokens: int | None = None
+    # RFC-012 stage 1a (#1915): which mechanism seeded the KV prefix cache
+    # ("kv_resume_disk" / "kv_resume_external" / "content_warm_start" /
+    # "paged_prefix"); None/absent = cold start or unknown.
+    cache_source: str | None = None
+    # RFC-012 stage 1a (#1915): which mechanism seeded the KV prefix cache
+    # ("kv_resume_disk" / "kv_resume_external" / "content_warm_start" /
+    # "paged_prefix"); None/absent = cold start or unknown.
+    cache_source: str | None = None
 
 
 class CompletionTokensDetails(BaseModel):
@@ -623,6 +631,10 @@ class CompletionTokensDetails(BaseModel):
     """
 
     reasoning_tokens: int | None = None
+    # True when reasoning_tokens came from the adapter's character-ratio
+    # estimate rather than exact tokenizer accounting (chat.py overrides
+    # with the exact split when the engine tokenizer is available).
+    reasoning_tokens_estimated: bool | None = None
 
 
 class Usage(BaseUsage):

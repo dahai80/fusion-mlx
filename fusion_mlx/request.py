@@ -137,6 +137,12 @@ class Request:
     block_table: Any | None = None
     shared_prefix_blocks: int = 0
 
+    # RFC-012 stage 1a (#1915): which mechanism seeded the KV prefix cache
+    # for this request ("kv_resume_disk", "kv_resume_external",
+    # "content_warm_start", "paged_prefix"). Empty string = cold start (no
+    # prefix reuse) or unknown mechanism.
+    cache_source: str = ""
+
     # Multimodal content
     images: list[Any] | None = None
     videos: list[Any] | None = None
@@ -307,6 +313,13 @@ class RequestOutput:
     # under backpressure (oldest first). Non-zero means the delivered stream
     # has holes.
     dropped_outputs: int = 0
+    # RFC-012 stage 1a (#1915): cache provenance label, copied from the
+    # request at output stamping. Empty = cold start.
+    cache_source: str = ""
+    # RFC-012 stage 1a (#1915): decode wall-clock seconds for the finished
+    # request (generation start -> finish), or None when unknown. Marked
+    # missing explicitly instead of guessed from end-to-end latency.
+    generation_duration_s: float | None = None
 
     @property
     def usage(self) -> dict[str, int]:
@@ -314,4 +327,5 @@ class RequestOutput:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "total_tokens": self.prompt_tokens + self.completion_tokens,
+            "cached_tokens": self.cached_tokens,
         }

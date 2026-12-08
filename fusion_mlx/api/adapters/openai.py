@@ -160,6 +160,33 @@ class OpenAIAdapter(BaseAdapter):
         # Determine finish reason
         finish_reason = "tool_calls" if response.tool_calls else response.finish_reason
 
+        # RFC-012 stage 1a (#1915): split reasoning out of completion tokens
+        # via the character ratio of the already-separated thinking trace.
+        # O = completion - R by construction, so the pair never double
+        # counts; the ratio estimate is flagged reasoning_tokens_estimated.
+        _completion_total = response.completion_tokens or 0
+        _think_chars = len(thinking_content or "")
+        _content_chars = len(content or "")
+        if _completion_total > 0 and _think_chars > 0:
+            _denom = _think_chars + _content_chars
+            _reasoning_est = (
+                int(round(_completion_total * _think_chars / _denom))
+                if _denom > 0
+                else _completion_total
+            )
+            _reasoning_est = min(max(_reasoning_est, 0), _completion_total)
+            _completion_details = CompletionTokensDetails(
+                reasoning_tokens=_reasoning_est,
+                reasoning_tokens_estimated=True,
+            )
+        elif _completion_total > 0:
+            _completion_details = CompletionTokensDetails(
+                reasoning_tokens=0,
+                reasoning_tokens_estimated=False,
+            )
+        else:
+            _completion_details = None
+
         return ChatCompletionResponse(
             id=response.request_id or f"chatcmpl-{uuid.uuid4().hex[:12]}",
             model=request.model,
@@ -182,10 +209,16 @@ class OpenAIAdapter(BaseAdapter):
                 total_tokens=response.prompt_tokens + response.completion_tokens,
                 prompt_tokens_details=PromptTokensDetails(
                     cached_tokens=response.cached_tokens,
+                    # RFC-012 stage 1a (#1915): KV prefix provenance.
+                    cache_source=getattr(response, "cache_source", "") or None,
                 ),
+                completion_tokens_details=_completion_details,
                 model_load_duration=response.model_load_duration,
                 time_to_first_token=response.time_to_first_token,
                 generation_tokens_per_second=response.generation_tokens_per_second,
+                # RFC-012 stage 1a (#1915): decode wall-clock when the
+                # scheduler stamped it; None = unknown, never guessed.
+                generation_duration=getattr(response, "generation_duration_s", None),
                 provenance="final",
             ),
             # #1528: echo the accepted per-request speculative override so
@@ -263,6 +296,7 @@ class OpenAIAdapter(BaseAdapter):
                 total_tokens=chunk.prompt_tokens + chunk.completion_tokens,
                 prompt_tokens_details=PromptTokensDetails(
                     cached_tokens=chunk.cached_tokens,
+                    cache_source=getattr(chunk, "cache_source", None) or None,
                 ),
                 completion_tokens_details=(
                     # 0 = uncountable/absent split — omit the field rather
