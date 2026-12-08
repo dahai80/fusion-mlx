@@ -112,6 +112,7 @@ def audit_cancelled_request(request, model_name: str, request_id: str = "") -> N
         )
         completion_tokens = len(output_ids) or int(
             getattr(request, "num_output_tokens", 0) or 0
+(style: fix lint (ruff SIM210/I001/F401) and black formatting on 1a files)
         )
         append_usage_record(
             model=model_name,
@@ -127,4 +128,10 @@ def audit_cancelled_request(request, model_name: str, request_id: str = "") -> N
             cache_source=str(getattr(request, "cache_source", "") or ""),
         )
     except Exception:
+<<<<<<< HEAD
         logger.warning("usage audit cancel adapter failed (best-effort)", exc_info=True) (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+=======
+        logger.warning(
+            "usage audit aborted-request adapter failed (best-effort)", exc_info=True
+        )
+>>>>>>> 2484ac71 (style: fix lint (ruff SIM210/I001/F401) and black formatting on 1a files)

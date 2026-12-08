@@ -3,13 +3,13 @@
 # provenance or an explicit missing marker, never a silent zero.
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from unittest.mock import patch
 
 import pytest
 
-from fusion_mlx.usage_audit import append_usage_record, audit_from_aborted_request
 from fusion_mlx.api.openai.streaming import _split_reasoning_tokens
+from fusion_mlx.usage_audit import append_usage_record, audit_from_aborted_request
 
 
 @dataclass

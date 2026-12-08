@@ -641,7 +641,9 @@ async def _stream_chat_generator(
                             )
                             cached_tokens = gen.cached_tokens or cached_tokens
                             # RFC-012 stage 1a (#1915): keep the newest cache provenance label.
-                            cache_source = getattr(gen, "cache_source", "") or cache_source
+                            cache_source = (
+                                getattr(gen, "cache_source", "") or cache_source
+                            )
                         else:
                             new_calls = tresult.get("tool_calls")
                             if new_calls:
@@ -698,7 +700,9 @@ async def _stream_chat_generator(
                             )
                             cached_tokens = gen.cached_tokens or cached_tokens
                             # RFC-012 stage 1a (#1915): keep the newest cache provenance label.
-                            cache_source = getattr(gen, "cache_source", "") or cache_source
+                            cache_source = (
+                                getattr(gen, "cache_source", "") or cache_source
+                            )
                 else:
                     if not content_for_downstream:
                         # channel reasoning parser 抑制了本段 (纯推理 delta)
@@ -874,6 +878,7 @@ async def _stream_chat_generator(
             ),
             generation_duration=time.perf_counter() - _start,
             cache_source=cache_source or None, (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+(style: fix lint (ruff SIM210/I001/F401) and black formatting on 1a files)
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)
