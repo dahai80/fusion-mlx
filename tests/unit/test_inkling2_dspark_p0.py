@@ -139,16 +139,23 @@ def test_queued_together_keep_batch_prefill_and_decode(rig):
     assert runtime.generator.prefills == []
 
 
-def test_late_arrival_does_not_interrupt_singleton(rig):
+def test_late_arrival_admitted_beside_live_session(rig):
+    # P2 mixed mode (#1926): the late request is admitted to the batch
+    # path immediately instead of parking in waiting behind the live
+    # self-contained session, and the session keeps producing tokens.
     scheduler, runtime = rig
     _queue(scheduler, "solo")
     assert scheduler.step().outputs[0].new_token_ids == [10, 11]
     _queue(scheduler, "late")
 
-    assert scheduler.step().finished_request_ids == {"solo"}
-    assert [r.request_id for r in scheduler.waiting] == ["late"]
-    assert scheduler.step().outputs[0].new_token_ids == [10, 11]
-    assert runtime.generator.prefills == [3, 3]
+    output = scheduler.step()
+
+    assert not scheduler.waiting
+    assert "late" in scheduler.running
+    assert scheduler.running["late"]._spec_prefill_deferred is False
+    finished = [o for o in output.outputs if o.request_id == "solo" and o.finished]
+    assert finished and finished[0].finish_reason == "length"
+    assert runtime.generator.prefills == [3]
 
 
 def test_dead_session_releases_admission_slot(rig):

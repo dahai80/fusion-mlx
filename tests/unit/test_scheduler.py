@@ -228,6 +228,8 @@ class TestSchedulerStepOutputs:
         # A second entry keeps the full step() path exercised without
         # triggering any real per-request processing.
         scheduler.running = {"running": MagicMock(), "running2": MagicMock()}
+        for entry in scheduler.running.values():
+            entry._spec_prefill_deferred = False
         scheduler.batch_generator = MagicMock()
         scheduler.batch_generator.next_generated.return_value = iter([MagicMock()])
 
