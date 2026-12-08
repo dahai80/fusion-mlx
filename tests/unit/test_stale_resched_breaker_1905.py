@@ -5,10 +5,11 @@
 # request) — with several running, every step returned an empty batch
 # response and the stale branch rescheduled the same requests indefinitely.
 # The breaker itself is covered by test_stale_reschedule_breaker_1905.py
-# (#1907); these tests cover the recovery layers on top of it:
-# 1. a zero-output stale reschedule clears _spec_prefill_deferred so the
-#    next admission runs the normal prefill path instead of deferring again;
-# 2. admission defers dspark prefill only when nothing else is in flight.
+# (#1907). The former recovery layers were superseded by the P2 mixed
+# mode (#1926): the step loop now drives session cycles alongside batch
+# rows and the stale branch spares deferred requests (covered in
+# test_p2_session_batch_coexist.py). What remains relevant here:
+# admission defers dspark prefill only when nothing else is in flight.
 from unittest.mock import MagicMock
 
 from fusion_mlx.request import Request, RequestStatus, SamplingParams
@@ -39,23 +40,6 @@ def _running_request(rid, deferred=False):
 
 
 class TestStaleReschedRecovery1905:
-    def test_stale_reschedule_clears_dspark_deferral(self, mock_model, mock_tokenizer):
-        scheduler = _make_scheduler(mock_model, mock_tokenizer)
-        reqs = [
-            _running_request("r1", deferred=True),
-            _running_request("r2", deferred=True),
-        ]
-        for req in reqs:
-            scheduler.running[req.request_id] = req
-            scheduler.requests[req.request_id] = req
-
-        scheduler.step()
-
-        assert scheduler.get_num_running() == 0
-        for req in reqs:
-            assert req._spec_prefill_deferred is False
-            assert req.status == RequestStatus.WAITING
-
     def test_admission_defers_only_when_idle(self, mock_model, mock_tokenizer):
         scheduler = _make_scheduler(mock_model, mock_tokenizer)
         req = _waiting_request = Request(

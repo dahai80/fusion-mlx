@@ -286,9 +286,17 @@ def _step_impl(self) -> SchedulerOutput:
 
         # A deferred singleton has no BatchGenerator row. Drive it even
         # on the full path (e.g. while an old row awaits async removal).
-        if len(self.running) == 1 and getattr(
-            next(iter(self.running.values())), "_spec_prefill_deferred", False
-        ):
+        _session_req = None
+        if self.running:
+            _session_req = next(
+                (
+                    r
+                    for r in self.running.values()
+                    if getattr(r, "_spec_prefill_deferred", False)
+                ),
+                None,
+            )
+        if _session_req is not None and len(self.running) == 1:
             self._step_pure_decode(output)
         elif (
             self.batch_generator is not None or self._vlm_mtp_active
@@ -296,6 +304,15 @@ def _step_impl(self) -> SchedulerOutput:
             # next_generated() returns only generation responses (external
             # prefill is handled before insertion).
             _decode_t0 = time.perf_counter()
+            # P2 mixed mode: a live self-contained session coexists with
+            # batch rows. The session owns no batch row, so without an
+            # explicit cycle here it starves and trips the stale
+            # rescheduler (#1905 inverse). One session cycle per step,
+            # then the batch generator advances below.
+            if _session_req is not None:
+                spec_outputs = self._selfcontained_spec_step(output, _session_req)
+                if not spec_outputs:
+                    self._fail_dead_spec_session(output, _session_req)
             # #173: track whether this step mixed in prefill work. Prefill-
             # contaminated step times spike the contention CV to ~100% on an
             # idle GPU (false positive). Such steps are excluded from the
@@ -435,6 +452,15 @@ def _step_impl(self) -> SchedulerOutput:
                     len(self.running),
                 )
                 for rid in list(self.running.keys()):
+                    req = self.running.get(rid)
+                    if req is not None and getattr(
+                        req, "_spec_prefill_deferred", False
+                    ):
+                        # P2 mixed mode: a deferred session request is
+                        # driven by its own session cycle, not by the
+                        # batch generator. An empty bg response says
+                        # nothing about it — leave it in running.
+                        continue
                     req = self.running.pop(rid)
                     # Clean up UID mapping so re-insert gets fresh state
                     old_uid = self.request_id_to_uid.pop(rid, None)
@@ -722,6 +748,31 @@ def get_cache_stats(self) -> dict[str, Any] | None:
     return None
 
 
+def _fail_dead_spec_session(self, output: SchedulerOutput, request) -> None:
+    # A deferred request has no scheduler KV to fall back on, so a dead
+    # self-contained session cannot resume on the batch path. Fail visibly
+    # and release the slot so the next waiting request can be admitted.
+    logger.error(
+        "step(%d): selfcontained spec session dead for %s with "
+        "deferred prefill - failing the request (no scheduler KV)",
+        self._step_counter,
+        request.request_id[:8],
+    )
+    output.outputs.append(
+        RequestOutput(
+            request_id=request.request_id,
+            finished=True,
+            finish_reason="error",
+            error="dspark session failed (prefill was deferred)",
+        )
+    )
+    output.has_work = True
+    finished_ids = {request.request_id}
+    output.finished_request_ids.update(finished_ids)
+    _close_spec_session(self, request.request_id)
+    self._cleanup_finished(finished_ids)
+
+
 def _step_pure_decode(self, output: SchedulerOutput) -> SchedulerOutput:
     """Fast path for single-request pure decode.
 
@@ -781,25 +832,7 @@ def _step_pure_decode(self, output: SchedulerOutput) -> SchedulerOutput:
             return output
         # No scheduler KV exists to fall back on. Fail and release the
         # singleton slot so the next waiting request can be admitted.
-        logger.error(
-            "step(%d): selfcontained spec session dead for %s with "
-            "deferred prefill - failing the request (no scheduler KV)",
-            self._step_counter,
-            request.request_id[:8],
-        )
-        output.outputs.append(
-            RequestOutput(
-                request_id=request.request_id,
-                finished=True,
-                finish_reason="error",
-                error="dspark session failed (prefill was deferred)",
-            )
-        )
-        output.has_work = True
-        finished_ids = {request.request_id}
-        output.finished_request_ids.update(finished_ids)
-        _close_spec_session(self, request.request_id)
-        self._cleanup_finished(finished_ids)
+        self._fail_dead_spec_session(output, request)
         return output
 
     suppress_mtp = request._active_spec_method not in (METHOD_MTP, "")
