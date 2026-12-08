@@ -214,6 +214,9 @@ jobs:
             - name: Skip (no code changes)
               if: needs.changes.outputs.code != 'true'
               run: echo "no code changes — version shards skipped"
+            - name: DEBUG toolcache env (temporary probe)
+              if: needs.changes.outputs.code == 'true'
+              run: env | grep -E 'RUNNER_|AGENT_' | sort
             - uses: actions/checkout@v7
               if: needs.changes.outputs.code == 'true'
             - uses: actions/setup-python@v7
