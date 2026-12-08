@@ -12,7 +12,6 @@ Adaptations:
 import asyncio
 import concurrent.futures
 import os
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1319,13 +1318,21 @@ class TestStepBurst:
         finally:
             engine.close()
 
-    def test_ttft_flush_stops_on_first_token_in_initial_step(
-        self, mock_model, mock_tokenizer
+    @pytest.mark.parametrize("new_ids", [[1], [1, 2, 3]])
+    def test_ttft_flush_stops_on_first_tokens_in_initial_step(
+        self, mock_model, mock_tokenizer, new_ids
     ):
         engine = self._make_engine(mock_model, mock_tokenizer, max_steps=8, budget=10.0)
         try:
             first = _make_step_output(
-                has_work=True, outputs=[SimpleNamespace(completion_tokens=1)]
+                has_work=True,
+                outputs=[
+                    RequestOutput(
+                        request_id="r1",
+                        completion_tokens=len(new_ids),
+                        new_token_ids=new_ids,
+                    )
+                ],
             )
             engine.scheduler.step = MagicMock(return_value=first)
             engine.scheduler.has_requests = MagicMock(return_value=True)
@@ -1344,7 +1351,12 @@ class TestStepBurst:
                 _make_step_output(has_work=True),
                 _make_step_output(has_work=True),
                 _make_step_output(
-                    has_work=True, outputs=[SimpleNamespace(completion_tokens=1)]
+                    has_work=True,
+                    outputs=[
+                        RequestOutput(
+                            request_id="r1", completion_tokens=1, new_token_ids=[1]
+                        )
+                    ],
                 ),
                 _make_step_output(has_work=True),
             ]
@@ -1361,7 +1373,12 @@ class TestStepBurst:
         try:
             engine.scheduler.step = MagicMock(
                 return_value=_make_step_output(
-                    has_work=True, outputs=[SimpleNamespace(completion_tokens=3)]
+                    has_work=True,
+                    outputs=[
+                        RequestOutput(
+                            request_id="r1", completion_tokens=3, new_token_ids=[2, 3]
+                        )
+                    ],
                 )
             )
             engine.scheduler.has_requests = MagicMock(return_value=True)
@@ -1377,7 +1394,12 @@ class TestStepBurst:
         try:
             engine.scheduler.step = MagicMock(
                 return_value=_make_step_output(
-                    has_work=True, outputs=[SimpleNamespace(completion_tokens=1)]
+                    has_work=True,
+                    outputs=[
+                        RequestOutput(
+                            request_id="r1", completion_tokens=1, new_token_ids=[1]
+                        )
+                    ],
                 )
             )
             engine.scheduler.has_requests = MagicMock(return_value=True)

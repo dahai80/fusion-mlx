@@ -293,16 +293,18 @@ def _do_abort_request(self, request_id: str) -> bool:
     # #1038: warn (not silently skip) when a present state object lacks
     # cleanup_request — that indicates a drifted state class and a likely
     # generator/draft-KV leak.
-    dspark_state = getattr(self, "_dspark_spec_state", None)
-    if dspark_state is not None:
-        if hasattr(dspark_state, "cleanup_request"):
-            dspark_state.cleanup_request(request_id)
-        else:
-            logger.warning(
-                "dspark spec state present but lacks cleanup_request for "
-                "aborted %s — draft state may leak",
-                request_id,
-            )
+    for attr in ("_dspark_spec_state", "_inkling2_dspark_state"):
+        dspark_state = getattr(self, attr, None)
+        if dspark_state is not None:
+            if hasattr(dspark_state, "cleanup_request"):
+                dspark_state.cleanup_request(request_id)
+            else:
+                logger.warning(
+                    "%s present but lacks cleanup_request for "
+                    "aborted %s — draft state may leak",
+                    attr,
+                    request_id,
+                )
     dflash_state = getattr(self, "_dflash_spec_state", None)
     if dflash_state is not None and hasattr(dflash_state, "cleanup_request"):
         dflash_state.cleanup_request(request_id)

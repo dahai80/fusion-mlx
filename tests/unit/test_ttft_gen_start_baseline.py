@@ -42,7 +42,7 @@ class TestTtftGenStartBaseline:
         scheduler.waiting.append(req)
         scheduler.requests[req.request_id] = req
 
-        scheduler.step()
+        scheduler._schedule_waiting()
 
         assert req.status == RequestStatus.RUNNING
         # Admission must keep the earliest timestamp; the deferred branch
@@ -57,7 +57,7 @@ class TestTtftGenStartBaseline:
         scheduler.waiting.append(req)
         scheduler.requests[req.request_id] = req
 
-        scheduler.step()
+        scheduler._schedule_waiting()
 
         assert req.status == RequestStatus.RUNNING
         assert req.generation_started_at is not None

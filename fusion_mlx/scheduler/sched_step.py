@@ -284,10 +284,17 @@ def _step_impl(self) -> SchedulerOutput:
             output.has_work = True
             vlm_failed.clear()
 
-        # Run generation step if we have running requests.
-        # Use next_generated() which returns only GenerationBatch.Response
-        # objects (prefill is handled externally before insert).
-        if (self.batch_generator is not None or self._vlm_mtp_active) and self.running:
+        # A deferred singleton has no BatchGenerator row. Drive it even
+        # on the full path (e.g. while an old row awaits async removal).
+        if len(self.running) == 1 and getattr(
+            next(iter(self.running.values())), "_spec_prefill_deferred", False
+        ):
+            self._step_pure_decode(output)
+        elif (
+            self.batch_generator is not None or self._vlm_mtp_active
+        ) and self.running:
+            # next_generated() returns only generation responses (external
+            # prefill is handled before insertion).
             _decode_t0 = time.perf_counter()
             # #173: track whether this step mixed in prefill work. Prefill-
             # contaminated step times spike the contention CV to ~100% on an
@@ -747,20 +754,16 @@ def _step_pure_decode(self, output: SchedulerOutput) -> SchedulerOutput:
     request = next(iter(self.running.values()))
     if request._active_spec_method is None:
         request._active_spec_method = self._decide_spec_method(request)
-    from ..speculative.auto_router import METHOD_DSPARK, METHOD_MTP
+    from ..speculative.auto_router import METHOD_MTP
 
     if _stage_prof_on:
         _prof_sp = self._stage_prof
         _prof_sp["pre"] += time.perf_counter() - _t_stage
         _t_stage = time.perf_counter()
 
-    if request._active_spec_method == METHOD_DSPARK:
-        # DSpark is self-contained: loads its own target copy and produces
-        # the full token stream itself. Running the scheduler's own forward
-        # alongside it would double-emit tokens and double compute. Skip
-        # the forward entirely and pull this step's tokens from the session.
-        # DFlash2 is now in-target (runs propose->verify via the normal
-        # forward + _try_spec_decode path, same as DFlash-v1/ngram).
+    if getattr(request, "_spec_prefill_deferred", False):
+        # Only admission can grant DSpark ownership of the full token stream.
+        # A request with scheduler KV must never switch to DSpark mid-stream.
         import time as _time
 
         _sc0 = _time.perf_counter()
@@ -776,43 +779,28 @@ def _step_pure_decode(self, output: SchedulerOutput) -> SchedulerOutput:
         _sp["spec"] += _sc1 - _sc0
         if spec_outputs:
             return output
-        # Session dead: normal decode for the rest of this request. The
-        # scheduler KV only holds the prompt, so regenerated tokens may
-        # duplicate already-emitted session tokens - loud warning, not a
-        # silent fallback.
-        if getattr(request, "_spec_prefill_deferred", False):
-            # Admission skipped the scheduler prefill for this request, so
-            # there is no scheduler KV to fall back onto - a plain-decode
-            # continuation would emit garbage. Fail the request loudly
-            # instead (session death on the dspark path is an exception,
-            # not a steady state).
-            logger.error(
-                "step(%d): selfcontained spec session dead for %s with "
-                "deferred prefill - failing the request (no scheduler KV)",
-                self._step_counter,
-                request.request_id[:8],
-            )
-            output.outputs.append(
-                RequestOutput(
-                    request_id=request.request_id,
-                    finished=True,
-                    finish_reason="error",
-                    error="dspark session failed (prefill was deferred)",
-                )
-            )
-            output.finished_request_ids.add(request.request_id)
-            return output
-        logger.warning(
-            "step(%d): selfcontained spec session empty for %s - "
-            "falling back to normal decode (output may duplicate)",
+        # No scheduler KV exists to fall back on. Fail and release the
+        # singleton slot so the next waiting request can be admitted.
+        logger.error(
+            "step(%d): selfcontained spec session dead for %s with "
+            "deferred prefill - failing the request (no scheduler KV)",
             self._step_counter,
             request.request_id[:8],
         )
-        # Sentinel, not "": "" is falsy so _try_spec_decode would re-run
-        # _decide_spec_method and could re-route back to dflash2, recreating
-        # the session and regenerating from the prompt. A truthy non-method
-        # value matches no dispatch branch and sticks for the request.
-        request._active_spec_method = "spec-disabled"
+        output.outputs.append(
+            RequestOutput(
+                request_id=request.request_id,
+                finished=True,
+                finish_reason="error",
+                error="dspark session failed (prefill was deferred)",
+            )
+        )
+        output.has_work = True
+        finished_ids = {request.request_id}
+        output.finished_request_ids.update(finished_ids)
+        _close_spec_session(self, request.request_id)
+        self._cleanup_finished(finished_ids)
+        return output
 
     suppress_mtp = request._active_spec_method not in (METHOD_MTP, "")
     self.model._fusion_mlx_mtp_suppressed = suppress_mtp
@@ -1274,7 +1262,6 @@ def _try_spec_decode(
     from ..speculative.auto_router import (
         METHOD_DFLASH,
         METHOD_DFLASH2,
-        METHOD_DSPARK,
         METHOD_DSPINE,
         METHOD_EAGLE3,
         METHOD_MEDUSA,
@@ -1329,22 +1316,6 @@ def _try_spec_decode(
         from .spec_decode import dflash2_spec_step
 
         result = dflash2_spec_step(self, output, current_token, request_id)
-        if result:
-            return result
-    elif method == METHOD_DSPARK and self._dspark_runtime is not None:
-        from .spec_decode import dspark_spec_step
-
-        result = dspark_spec_step(self, output, current_token, request_id)
-        if result:
-            return result
-    elif (
-        method == METHOD_DSPARK
-        and self._dspark_runtime is None
-        and getattr(self, "_inkling2_dspark_runtime", None) is not None
-    ):
-        from .spec_decode import inkling2_spec_step
-
-        result = inkling2_spec_step(self, output, current_token, request_id)
         if result:
             return result
     elif method == METHOD_DSPINE and getattr(self, "_dspine_runtime", None) is not None:
@@ -1477,7 +1448,13 @@ def deep_reset(self) -> None:
                     "deep_reset: hidden_capture uninstall failed",
                     exc_info=True,
                 )
+    inkling2_state = getattr(self, "_inkling2_dspark_state", None)
+    if inkling2_state is not None:
+        inkling2_state.close_sessions()
+        self._inkling2_dspark_state = None
+        del inkling2_state
     for attr in (
+        "_inkling2_dspark_runtime",
         "_spec_decode_state",
         "_specprefill_draft_model",
         "_vlm_mtp_drafter",

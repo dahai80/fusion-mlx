@@ -14,6 +14,13 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [Unreleased]
+
+### Fixed
+- DSpark singleton requests prefill once, including long prompts and requests admitted during asynchronous KV cleanup. Requests queued together stay on the batch path.
+- Inkling-2 DSpark no longer seeds an empty or unrelated generation batch, and each request streams from its own acceptance history. Multi-token first chunks now flush immediately.
+- Unloading Inkling-2 closes active DSpark sessions and releases the scheduler's drafter and runtime references.
+
 ## [0.10.87] - 2026-12-07 — per-request usage audit + preflight phys divergence clamp
 
 ### Behavior changes this release
