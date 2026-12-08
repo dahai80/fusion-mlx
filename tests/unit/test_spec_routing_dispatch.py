@@ -118,7 +118,7 @@ class TestTrySpecDecodeDispatch:
         assert result == ["out"]
         assert calls == ["dflash"]
 
-    def test_dspark_chosen_runs_only_dspark(self, monkeypatch):
+    def test_dspark_cannot_start_after_a_batch_forward(self, monkeypatch):
         import fusion_mlx.scheduler.spec_decode as sd
         from fusion_mlx.scheduler.config import SchedulerOutput
         from fusion_mlx.scheduler.sched_step import _try_spec_decode
@@ -130,15 +130,11 @@ class TestTrySpecDecodeDispatch:
             "dspark_spec_step",
             lambda *a, **k: calls.append("dspark") or ["out"],
         )
-        monkeypatch.setattr(
-            sd, "spec_decode_step", lambda *a, **k: calls.append("draft") or ["x"]
-        )
-
         req = _make_request(METHOD_DSPARK)
         sched = _make_sched(req, dspark=object())
         result = _try_spec_decode(sched, [_resp()], SchedulerOutput())
-        assert result == ["out"]
-        assert calls == ["dspark"]
+        assert result == []
+        assert calls == []
 
     def test_mtp_chosen_falls_through_no_heuristic(self, monkeypatch):
         import fusion_mlx.scheduler.ngram_spec as ns
