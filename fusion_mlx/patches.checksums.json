@@ -108,7 +108,7 @@
   "patches/moe_ffn_native.py": "0d6e93db396d5a4bb182b3688c42b9b19e2622fa4fe5d70b1fd784587bd374d6",
   "patches/moe_fused_router.py": "de7de30890601be5bd1f7499abc4d1184dc45f54ae4c820602e73d71223dc905",
   "patches/qwen35_lsa/__init__.py": "7bccc702215c3e0b2a6b20ec5bb42f82983d90570956117e758a14a945b83f0d",
-  "patches/qwen35_lsa/attention.py": "29112b7e8d599a29783a969e7e28a00e415a52e423d325aaaf883cd64a31c7cf",
+  "patches/qwen35_lsa/attention.py": "98f466886b98c32277aec90ae9b2cd24f7a166f6ab72010e1917f3710395dec2",
   "patches/qwen35_lsa/budget.py": "c4ca9f80971d4cc92a8f59449bb1deb2a918bc4a85e658a8821e24ec6579b12f",
   "patches/qwen35_lsa/repair.py": "097974666c40487ee8ba030b0bea4ad1f9bc0aa58ec30fcbc1b048bb4dac7756",
   "patches/qwen35_lsa/selection.py": "6041a0455b0fc2df713188cc24a8fa482ecf8f80c221a139e5fa287ac14adda1",
