@@ -613,6 +613,18 @@ class PromptTokensDetails(BaseModel):
     audio_tokens: int | None = None
 
 
+class CompletionTokensDetails(BaseModel):
+    """Breakdown of completion tokens used (OpenAI-compatible shape).
+
+    #1915 RFC-012 stage 1a: reasoning_tokens is the thinking-token share of
+    completion_tokens — reported as a split, never added on top (reasoning
+    + visible output always sum to completion_tokens). None = the model did
+    not emit separable thinking tokens.
+    """
+
+    reasoning_tokens: int | None = None
+
+
 class Usage(BaseUsage):
     """Token usage statistics for OpenAI API.
 
@@ -621,6 +633,24 @@ class Usage(BaseUsage):
     """
 
     prompt_tokens_details: PromptTokensDetails | None = None
+    completion_tokens_details: CompletionTokensDetails | None = None
+    # Timing metrics (FusionMLX extension, seconds)
+    model_load_duration: float | None = None
+    time_to_first_token: float | None = None
+    total_time: float | None = None
+    prompt_eval_duration: float | None = None
+    generation_duration: float | None = None
+    prompt_tokens_per_second: float | None = None
+    generation_tokens_per_second: float | None = None
+    # #1915 RFC-012 stage 1a: per-request compute evidence. gpu_wall_seconds
+    # is an explicit missing marker until per-request GPU-exclusive timing is
+    # instrumented — generation_duration (wall clock of the generation loop,
+    # see timing_basis) must never be presented as GPU-exclusive time.
+    gpu_wall_seconds: float | None = None
+    timing_basis: str | None = None
+    # "final" = settled usage; "partial" = cancelled/timed-out request, the
+    # counts are a known lower bound, never a silent zero.
+    provenance: str | None = None
     # Timing metrics (FusionMLX extension, seconds)
     model_load_duration: float | None = None
     time_to_first_token: float | None = None
