@@ -119,7 +119,7 @@ jobs:
         # status check, which permanently blocked docs/style-only PRs.
         # The skip decision moved to step level: on non-code changes the
         # job completes green with a single marker step.
-        runs-on: macos-latest
+        runs-on: macos-15
         # Shards normally finish in 5-15 min; the runner occasionally
         # hangs indefinitely (observed 30 min - 10.5 h). Cap so a hang
         # fails the shard instead of wedging the queue.
@@ -207,7 +207,7 @@ jobs:
                 python-version: ["3.11", "3.13"]
         needs: changes
         # #1809 follow-up: always-run job, step-level skip (see test job).
-        runs-on: macos-latest
+        runs-on: macos-15
         # core-shard-only job; normally <15 min. See test job timeout note.
         timeout-minutes: 30
         steps:
@@ -245,7 +245,7 @@ jobs:
         # own detection/recovery bounds; the job timeout is the backstop.
         needs: changes
         # #1809 follow-up: always-run job, step-level skip (see test job).
-        runs-on: macos-latest
+        runs-on: macos-15
         timeout-minutes: 15
         steps:
             - name: Skip (no code changes)
@@ -284,7 +284,7 @@ jobs:
         # CI has no running server → gates skip gracefully (advisory contract).
         needs: changes
         # #1809 follow-up: always-run job, step-level skip (see test job).
-        runs-on: macos-latest
+        runs-on: macos-15
         # ADVISORY gate; normally <20 min. See test job timeout note.
         timeout-minutes: 30
         steps:
