@@ -37,7 +37,7 @@ def append_usage_record(
     finish_reason: str,
     request_id: str = "",
     provenance: str = "final",
-    cache_source: str = "", (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+    cache_source: str = "",
 ) -> None:
     """Append one JSONL line to ~/.fusion-mlx/usage/usage-YYYYMMDD.jsonl.
 
@@ -61,7 +61,7 @@ def append_usage_record(
             "provenance": provenance,
             # RFC-012 stage 1a (#1915): warm/cold provenance for the prompt
             # cache; "" = cold start or unknown mechanism.
-            "cache_source": cache_source, (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+            "cache_source": cache_source,
         }
         _USAGE_DIR.mkdir(parents=True, exist_ok=True)
         path = _USAGE_DIR / f"usage-{now.strftime('%Y%m%d')}.jsonl"
@@ -112,7 +112,6 @@ def audit_cancelled_request(request, model_name: str, request_id: str = "") -> N
         )
         completion_tokens = len(output_ids) or int(
             getattr(request, "num_output_tokens", 0) or 0
-(style: fix lint (ruff SIM210/I001/F401) and black formatting on 1a files)
         )
         append_usage_record(
             model=model_name,
@@ -121,17 +120,9 @@ def audit_cancelled_request(request, model_name: str, request_id: str = "") -> N
             cached_tokens=max(0, int(getattr(request, "cached_tokens", 0) or 0)),
             duration_s=total_time,
             finish_reason="cancelled",
-            request_id=str(
-                request_id or getattr(request, "request_id", "") or ""
-            ),
+            request_id=str(request_id or getattr(request, "request_id", "") or ""),
             provenance="partial",
             cache_source=str(getattr(request, "cache_source", "") or ""),
         )
     except Exception:
-<<<<<<< HEAD
-        logger.warning("usage audit cancel adapter failed (best-effort)", exc_info=True) (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
-=======
-        logger.warning(
-            "usage audit aborted-request adapter failed (best-effort)", exc_info=True
-        )
->>>>>>> 2484ac71 (style: fix lint (ruff SIM210/I001/F401) and black formatting on 1a files)
+        logger.warning("usage audit cancel adapter failed (best-effort)", exc_info=True)

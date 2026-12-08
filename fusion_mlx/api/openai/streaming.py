@@ -428,7 +428,7 @@ async def _stream_chat_generator(
         _reasoning_emitted = ""
         # RFC-012 stage 1a (#1915): KV prefix provenance label from the
         # scheduler; "" = cold start or unknown.
-        cache_source = "" (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+        cache_source = ""
         # Streaming thinking parser: splits <think...</think > blocks into
         # reasoning_content vs content so OpenAI clients can tell thinking
         # from the real answer (issue #21). No-op for tag-free text.
@@ -594,7 +594,7 @@ async def _stream_chat_generator(
                     else:
                         content_for_downstream = ""
                 if reasoning_delta_pre:
-                    _reasoning_emitted += reasoning_delta_pre (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+                    _reasoning_emitted += reasoning_delta_pre
                     rchunk_pre = StreamChunk(
                         text="",
                         reasoning_content=reasoning_delta_pre,
@@ -670,7 +670,6 @@ async def _stream_chat_generator(
                                     content_piece
                                 )
                                 if content_delta:
-                                    content_chars += len(content_delta)
                                     chunk = StreamChunk(
                                         text=content_delta,
                                         prompt_tokens=gen.prompt_tokens,
@@ -682,7 +681,7 @@ async def _stream_chat_generator(
                                         chunk, request, encoder=encoder
                                     )
                                 if thinking_delta:
-                                    _reasoning_emitted += thinking_delta (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+                                    _reasoning_emitted += thinking_delta
                                     rchunk = StreamChunk(
                                         text="",
                                         reasoning_content=thinking_delta,
@@ -716,7 +715,6 @@ async def _stream_chat_generator(
                             content_for_downstream
                         )
                         if content_delta:
-                            content_chars += len(content_delta)
                             chunk = StreamChunk(
                                 text=content_delta,
                                 prompt_tokens=gen.prompt_tokens,
@@ -728,7 +726,7 @@ async def _stream_chat_generator(
                                 chunk, request, encoder=encoder
                             )
                         if thinking_delta:
-                            _reasoning_emitted += thinking_delta (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+                            _reasoning_emitted += thinking_delta
                             rchunk = StreamChunk(
                                 text="",
                                 reasoning_content=thinking_delta,
@@ -877,8 +875,7 @@ async def _stream_chat_generator(
                 _reasoning_emitted, encoder, engine
             ),
             generation_duration=time.perf_counter() - _start,
-            cache_source=cache_source or None, (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
-(style: fix lint (ruff SIM210/I001/F401) and black formatting on 1a files)
+            cache_source=cache_source or None,
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)

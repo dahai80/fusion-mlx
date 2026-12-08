@@ -219,7 +219,7 @@ class OpenAIAdapter(BaseAdapter):
                 # RFC-012 stage 1a (#1915): decode wall-clock when the
                 # scheduler stamped it; None = unknown, never guessed.
                 generation_duration=getattr(response, "generation_duration_s", None),
-                provenance="final", (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+                provenance="final",
             ),
             # #1528: echo the accepted per-request speculative override so
             # benchmark tooling can distinguish applied from ignored.
@@ -289,7 +289,7 @@ class OpenAIAdapter(BaseAdapter):
             # #1915 RFC-012 stage 1a: cached vs uncached prompt reported
             # separately (cached_tokens <= prompt_tokens, uncached is the
             # remainder); reasoning tokens ride completion_tokens_details as
-            # a split of completion_tokens, never an addition. (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+            # a split of completion_tokens, never an addition.
             response.usage = Usage(
                 prompt_tokens=chunk.prompt_tokens,
                 completion_tokens=chunk.completion_tokens,
@@ -312,7 +312,7 @@ class OpenAIAdapter(BaseAdapter):
                 timing_basis=(
                     "generation_loop_wall" if chunk.generation_duration else None
                 ),
-                provenance="final", (feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
+                provenance="final",
             )
         # #1890: stamp the KV quantization signal on the final chunk so
         # streaming clients see the same per-request flag as non-streaming.

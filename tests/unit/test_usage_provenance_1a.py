@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from fusion_mlx.api.openai.streaming import _split_reasoning_tokens
-from fusion_mlx.usage_audit import append_usage_record, audit_from_aborted_request
+from fusion_mlx.usage_audit import append_usage_record, audit_cancelled_request
 
 
 @dataclass
@@ -23,7 +23,7 @@ class FakeAbortedRequest:
 
 
 def test_aborted_request_leaves_lower_bound_audit(tmp_path, monkeypatch):
-    # Cancel path must produce usage evidence with finish_reason=aborted —
+    # Cancel path must produce usage evidence with finish_reason=cancelled —
     # the known lower bound, never a silent zero.
     monkeypatch.setattr("fusion_mlx.usage_audit._USAGE_DIR", tmp_path)
     import time as _t
@@ -31,11 +31,12 @@ def test_aborted_request_leaves_lower_bound_audit(tmp_path, monkeypatch):
     with patch("fusion_mlx.usage_audit.time") as fake_time:
         fake_time.monotonic.return_value = 11.0
         fake_time.time = _t.time
-        audit_from_aborted_request(FakeAbortedRequest(), "test-model")
+        audit_cancelled_request(FakeAbortedRequest(), "test-model")
     files = list(tmp_path.glob("usage-*.jsonl"))
     assert len(files) == 1
     rec = json.loads(files[0].read_text().strip())
-    assert rec["finish_reason"] == "aborted"
+    assert rec["finish_reason"] == "cancelled"
+    assert rec["provenance"] == "partial"
     assert rec["prompt_tokens"] == 4000
     assert rec["completion_tokens"] == 120
     assert rec["cached_tokens"] == 1000
@@ -47,7 +48,7 @@ def test_aborted_audit_never_raises(monkeypatch, tmp_path):
     monkeypatch.setattr("fusion_mlx.usage_audit._USAGE_DIR", tmp_path)
     broken = FakeAbortedRequest()
     broken.arrival_time = None  # type: ignore[assignment]
-    audit_from_aborted_request(broken, "m")  # must not raise
+    audit_cancelled_request(broken, "m")  # must not raise
     recs = [json.loads(f.read_text().strip()) for f in tmp_path.glob("usage-*.jsonl")]
     assert len(recs) == 1
     assert recs[0]["completion_tokens"] == 120
@@ -127,14 +128,15 @@ def test_openai_usage_details_roundtrip():
     assert "completion_tokens_details" not in plain
 
 
-def test_stream_chunk_provenance_fields_default_none():
+def test_stream_chunk_provenance_fields_default_unset():
     from fusion_mlx.api.adapters.base import StreamChunk
 
     c = StreamChunk()
-    assert c.reasoning_tokens is None
-    assert c.reasoning_tokens_estimated is None
+    # 0 = no separable reasoning / uncountable — omitted on the wire, not a
+    # silent zero claim. cache_source/generation_duration None = not measured.
+    assert c.reasoning_tokens == 0
     assert c.cache_source is None
-    assert c.generation_duration_s is None
+    assert c.generation_duration is None
 
 
 def test_request_carries_cache_source_default_cold():

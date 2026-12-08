@@ -663,7 +663,6 @@ class Usage(BaseUsage):
     # "final" = settled usage; "partial" = cancelled/timed-out request, the
     # counts are a known lower bound, never a silent zero.
     provenance: str | None = None
-(feat(#1915): per-request usage provenance — abort-path audit, reasoning split, cache source labels (RFC-012 stage 1a))
     # Timing metrics (FusionMLX extension, seconds)
     model_load_duration: float | None = None
     time_to_first_token: float | None = None
