@@ -1142,6 +1142,9 @@ def _decide_spec_method(self, request) -> str:
         )
         return "spec-disabled"
 
+    if getattr(self.model, "_omlx_drafter", None) is not None:
+        return _METHOD_MTP
+
     loaded = self._loaded_spec_methods()
     model_name = getattr(self.config, "model_name", "") or ""
     model_family = _detect_family_from_path(model_name)

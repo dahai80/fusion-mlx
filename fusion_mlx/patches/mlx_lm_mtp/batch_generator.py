@@ -69,6 +69,8 @@ buffer's ``_size`` by 1 to discard the rejected draft (mirroring PR 990's
 
 from __future__ import annotations
 
+import contextlib
+import inspect
 import logging
 import math
 import os
@@ -80,6 +82,87 @@ from typing import Any
 from . import cache_rollback as _rollback_mod
 
 logger = logging.getLogger(__name__)
+
+
+def _set_verify_qmm_armed(flag: bool, *, row_exact: bool = False) -> None:
+    try:
+        from ..inkling2.omlx_impl.qwen35_verify_qmm import (
+            set_verify_qmm_armed as _arm,
+        )
+
+        _arm(flag, row_exact=row_exact)
+    except Exception:
+        pass
+
+
+def _row_exact_verify(model: Any) -> bool:
+    for candidate in (
+        model,
+        getattr(model, "_language_model", None),
+        getattr(model, "language_model", None),
+    ):
+        if candidate is not None and bool(
+            getattr(candidate, "_omlx_mtp_row_exact_verify", False)
+        ):
+            return True
+    return False
+
+
+def _drafter_for(model: Any) -> Any | None:
+    if model is None:
+        return None
+    candidates = [model]
+    for attr in ("language_model", "_language_model"):
+        inner = getattr(model, attr, None)
+        if inner is not None and inner is not model:
+            candidates.append(inner)
+    for candidate in candidates:
+        try:
+            drafter = inspect.getattr_static(candidate, "_omlx_drafter", None)
+        except Exception:
+            drafter = None
+        if drafter is not None:
+            return drafter
+    return None
+
+
+def _drafter_capture_ids(model: Any) -> list[int] | None:
+    drafter = _drafter_for(model)
+    if drafter is None:
+        return None
+    return list(drafter.target_layer_ids)
+
+
+def _release_drafter_uids(model: Any, uids) -> None:
+    drafter = _drafter_for(model)
+    if drafter is not None and uids:
+        drafter.release(uids)
+
+
+@contextlib.contextmanager
+def _drafter_scope(model: Any, uids):
+    drafter = _drafter_for(model) if model is not None else None
+    if drafter is None or uids is None:
+        yield
+        return
+    with drafter.decode_scope(uids):
+        yield
+
+
+def _model_mtp_max_batch_size(model: Any) -> int | None:
+    if model is None:
+        return None
+    for candidate in (
+        model,
+        getattr(model, "_language_model", None),
+        getattr(model, "language_model", None),
+    ):
+        if candidate is None:
+            continue
+        limit = getattr(candidate, "_fusion_mlx_mtp_max_batch_size", None)
+        if limit is not None:
+            return int(limit)
+    return None
 
 
 def _resolve_chain_k() -> int:
@@ -153,7 +236,10 @@ def apply() -> bool:
         original_extend = GenerationBatch.extend
 
         def patched_init(self, *args, **kwargs):
-            original_init(self, *args, **kwargs)
+            model_arg = args[0] if len(args) > 0 else kwargs.get("model")
+            uids_arg = args[1] if len(args) > 1 else kwargs.get("uids")
+            with _drafter_scope(model_arg, uids_arg):
+                original_init(self, *args, **kwargs)
             # Do not activate MTP here. Fresh singleton batches created by
             # PromptProcessingBatch.generate() may still be merged into a larger
             # continuous batch; mutating their cache in __init__ can corrupt the
@@ -176,36 +262,71 @@ def apply() -> bool:
             realign_rows = getattr(self, "_fusion_mlx_realign_rows", None)
             if callable(realign_rows):
                 realign_rows()
+            _maybe_clear_multirow_marker(self)
 
-            if _is_mtp_batch_eligible(self):
-                try:
-                    batch_state = _prepare_mtp_batch_state_for_next(self)
-                    if batch_state is not None:
-                        result = _mtp_batch_next(self, batch_state)
-                        self._fusion_mlx_mtp_stepped = True
-                        return result
-                except _MtpStepFallback as exc:
-                    logger.debug("MTP batch next() fallback to standard step: %s", exc)
+            model = getattr(self, "model", None)
+            uids = getattr(self, "uids", ())
+            with _drafter_scope(model, uids):
+                if _is_mtp_batch_eligible(self):
+                    try:
+                        batch_state = _prepare_mtp_batch_state_for_next(self)
+                        if batch_state is not None:
+                            result = _mtp_batch_next(self, batch_state)
+                            self._fusion_mlx_mtp_stepped = True
+                            return result
+                    except _MtpStepFallback as exc:
+                        logger.debug(
+                            "MTP batch next() fallback to standard step: %s", exc
+                        )
+                        _reconcile_mtp_batch_to_standard(self)
+                        _drop_mtp_batch_state(self, "batch-step-fallback")
+                elif getattr(self, "_fusion_mlx_mtp_batch_state", None) is not None:
                     _reconcile_mtp_batch_to_standard(self)
-                    _drop_mtp_batch_state(self, "batch-step-fallback")
-            elif getattr(self, "_fusion_mlx_mtp_batch_state", None) is not None:
-                _reconcile_mtp_batch_to_standard(self)
-                _drop_mtp_batch_state(self, "batch-ineligible")
+                    _drop_mtp_batch_state(self, "batch-ineligible")
 
-            if _is_mtp_eligible(self):
-                try:
-                    state = _prepare_mtp_state_for_next(self)
-                    if state is not None:
-                        result = _mtp_next(self, state)
-                        self._fusion_mlx_mtp_stepped = True
-                        return result
-                except _MtpStepFallback as exc:
-                    logger.debug("MTP next() fallback to standard step: %s", exc)
-                    _drop_mtp_state(self, "step-fallback")
-            else:
-                _drop_mtp_state(self, "non-singleton-or-ineligible")
-            _mark_standard_multirow_decode(self)
-            return original_next(self, *args, **kwargs)
+                sent_uid = self.__dict__.pop("_fusion_mlx_first_token_sent", None)
+                first_sent = tuple(self.uids) == (sent_uid,)
+                if _is_mtp_eligible(self):
+                    handed_off = False
+                    if _singleton_mtp_handoff_ready(self):
+                        handed_off = _handoff_mtp_for_late_join(
+                            self, self._fusion_mlx_mtp_state
+                        )
+                    if (
+                        not handed_off
+                        and not first_sent
+                        and _drafter_for(model) is not None
+                    ):
+                        first = _emit_first_token(self)
+                        if first is not None:
+                            self._fusion_mlx_mtp_stepped = True
+                            return first
+                    if not handed_off:
+                        try:
+                            state = _prepare_mtp_state_for_next(self)
+                            if state is not None:
+                                if first_sent and state.queue:
+                                    state.queue.popleft()
+                                    _bump_emit_stat(state, "init")
+                                    first_sent = False
+                                result = _mtp_next(self, state)
+                                self._fusion_mlx_mtp_stepped = True
+                                return result
+                        except _MtpStepFallback as exc:
+                            logger.debug("MTP next() fallback to standard step: %s", exc)
+                            active = getattr(self, "_fusion_mlx_mtp_state", None)
+                            if active is not None:
+                                _reconcile_mtp_to_standard(self, active)
+                            _drop_mtp_state(self, "step-fallback")
+                else:
+                    _drop_mtp_state(self, "non-singleton-or-ineligible")
+
+                if first_sent:
+                    emitted = len(self.tokens[0])
+                    self._step()
+                    del self.tokens[0][emitted:]
+                _mark_standard_multirow_decode(self)
+                return original_next(self, *args, **kwargs)
 
         def patched_extend(self, batch, *args, **kwargs):
             # The host (self) may have active MTP about to gain a co-runner.
@@ -219,8 +340,9 @@ def apply() -> bool:
 
             host_state = getattr(self, "_fusion_mlx_mtp_state", None)
             if host_state is not None and _mtp_state_valid_for_batch(self, host_state):
-                _reconcile_mtp_to_standard(self, host_state)
-                _drop_mtp_state(self, "extend-reconciled")
+                if not _handoff_mtp_for_late_join(self, host_state):
+                    _reconcile_mtp_to_standard(self, host_state)
+                    _drop_mtp_state(self, "extend-reconciled")
             result = original_extend(self, batch, *args, **kwargs)
             _drop_mtp_state(batch, "donor-extended")
             _drop_invalid_mtp_state(self, "extend")
@@ -230,6 +352,9 @@ def apply() -> bool:
         def patched_filter(self, keep, *args, **kwargs):
             old_uids = list(getattr(self, "uids", []) or [])
             result = original_filter(self, keep, *args, **kwargs)
+            _release_drafter_uids(
+                getattr(self, "model", None), set(old_uids) - set(self.uids)
+            )
             _drop_invalid_mtp_state(self, "filter", log_empty=True)
             _drop_invalid_mtp_batch_state(
                 self,
@@ -247,6 +372,24 @@ def apply() -> bool:
 
     if not hasattr(BatchGenerator, "_fusion_mlx_mtp_patched"):
         original_bg_next = BatchGenerator._next
+        original_bg_remove = BatchGenerator.remove
+        original_bg_close = BatchGenerator.close
+
+        def patched_bg_remove(self, uids, *args, **kwargs):
+            uid_tuple = tuple(uids)
+            result = original_bg_remove(self, uid_tuple, *args, **kwargs)
+            _release_drafter_uids(getattr(self, "model", None), uid_tuple)
+            return result
+
+        def patched_bg_close(self):
+            uids = []
+            for name in ("_prompt_batch", "_generation_batch"):
+                uids.extend(getattr(getattr(self, name, None), "uids", ()))
+            uids.extend(seq[0] for seq in getattr(self, "_unprocessed_sequences", ()))
+            try:
+                return original_bg_close(self)
+            finally:
+                _release_drafter_uids(getattr(self, "model", None), uids)
 
         def patched_bg_next(self, *args, **kwargs):
             gen_batch = getattr(self, "_generation_batch", None)
@@ -254,15 +397,18 @@ def apply() -> bool:
                 gen_batch._fusion_mlx_mtp_activation_safe = (
                     _batch_generator_allows_mtp_activation(self)
                 )
-            if _generation_batch_has_active_mtp(gen_batch):
+            if (
+                _generation_batch_has_active_mtp(gen_batch)
+                and not _singleton_mtp_handoff_ready(gen_batch)
+                and getattr(gen_batch, "_fusion_mlx_mtp_batch_state", None) is None
+            ):
                 old_completion_batch_size = getattr(
                     self,
                     "completion_batch_size",
                     None,
                 )
                 had_completion_batch_size = hasattr(self, "completion_batch_size")
-                # Force mlx-lm's "hands full" early return after generation,
-                # even if an active row-wise MTP batch shrinks during next().
+                # Drain singleton speculation before admitting a late join.
                 self.completion_batch_size = 0
                 try:
                     return original_bg_next(self, *args, **kwargs)
@@ -274,6 +420,8 @@ def apply() -> bool:
             return original_bg_next(self, *args, **kwargs)
 
         BatchGenerator._next = patched_bg_next
+        BatchGenerator.remove = patched_bg_remove
+        BatchGenerator.close = patched_bg_close
         BatchGenerator._fusion_mlx_mtp_patched = True
     return True
 
@@ -345,13 +493,55 @@ def _generation_batch_has_active_mtp(gen_batch: Any) -> bool:
     )
 
 
+def _singleton_mtp_handoff_ready(gen_batch: Any) -> bool:
+    if gen_batch is None:
+        return False
+    if getattr(gen_batch, "_fusion_mlx_mtp_activation_safe", True):
+        return False
+    if getattr(gen_batch, "_fusion_mlx_mtp_batch_state", None) is not None:
+        return False
+    state = getattr(gen_batch, "_fusion_mlx_mtp_state", None)
+    if not _mtp_state_valid_for_batch(gen_batch, state):
+        return False
+    return len(state.queue) <= 1
+
+
+def _maybe_clear_multirow_marker(gen_batch: Any) -> None:
+    if not getattr(gen_batch, "_fusion_mlx_mtp_saw_standard_multirow_decode", False):
+        return
+    uids = getattr(gen_batch, "uids", None)
+    if uids is None or len(uids) != 1:
+        return
+    pending = list(getattr(gen_batch, "prompt_cache", None) or [])
+    while pending:
+        cache = pending.pop()
+        sub_caches = getattr(cache, "caches", None)
+        if sub_caches is not None:
+            pending.extend(sub_caches)
+            continue
+        left_padding = getattr(cache, "left_padding", None)
+        if left_padding is None:
+            continue
+        try:
+            if not isinstance(left_padding, list):
+                left_padding = left_padding.tolist()
+            if max(int(v) for v in left_padding) > 0:
+                return
+        except Exception:
+            return
+    gen_batch._fusion_mlx_mtp_saw_standard_multirow_decode = False
+    logger.info("MTP singleton recovery: multirow marker cleared (compact cache)")
+
+
 def _mtp_common_eligible(gen_batch: Any) -> bool:
     if not hasattr(gen_batch, "model"):
         return False
-    if not hasattr(gen_batch.model, "mtp_forward"):
-        return False
-    if not _model_has_mtp_module(gen_batch.model):
-        return False
+    drafter = _drafter_for(gen_batch.model)
+    if drafter is None:
+        if not hasattr(gen_batch.model, "mtp_forward"):
+            return False
+        if not _model_has_mtp_module(gen_batch.model):
+            return False
     if not _model_mtp_decode_enabled(gen_batch.model):
         return False
     # Per-request router suppress (#431 Step 2): the scheduler sets this flag
@@ -365,6 +555,8 @@ def _mtp_common_eligible(gen_batch: Any) -> bool:
     if uids is None or len(uids) == 0:
         return False
     if _has_grammar_processors(gen_batch):
+        if drafter is not None:
+            return False
         # #1730 (GaaD): compose allowed on the greedy singleton cycle when
         # an llguidance matcher can drive draft masking. Everything else
         # keeps the #1441 blanket disable — heuristic verify paths use raw
@@ -449,6 +641,11 @@ def _is_mtp_batch_eligible(gen_batch: Any) -> bool:
     uids = getattr(gen_batch, "uids", None)
     if uids is None or len(uids) <= 1:
         return False
+    max_batch = _model_mtp_max_batch_size(gen_batch.model)
+    if max_batch is not None and len(uids) > max_batch:
+        return False
+    if _drafter_for(gen_batch.model) is not None:
+        return False
     if not _allows_new_mtp_activation(gen_batch, "_fusion_mlx_mtp_batch_state"):
         return False
     if getattr(
@@ -466,13 +663,14 @@ def _ineligibility_reason(gen_batch: Any) -> str:
     """
     if not hasattr(gen_batch, "model"):
         return "GenerationBatch has no .model attribute"
-    if not hasattr(gen_batch.model, "mtp_forward"):
-        return (
-            f"model {type(gen_batch.model).__module__}.{type(gen_batch.model).__name__} "
-            "has no mtp_forward (qwen35 patch may not have applied to this class)"
-        )
-    if not _model_has_mtp_module(gen_batch.model):
-        return "model has no attached mtp head"
+    if _drafter_for(gen_batch.model) is None:
+        if not hasattr(gen_batch.model, "mtp_forward"):
+            return (
+                f"model {type(gen_batch.model).__module__}.{type(gen_batch.model).__name__} "
+                "has no mtp_forward (qwen35 patch may not have applied to this class)"
+            )
+        if not _model_has_mtp_module(gen_batch.model):
+            return "model has no attached mtp head"
     if not _model_mtp_decode_enabled(gen_batch.model):
         return (
             "model instance MTP decode flag is off "
@@ -575,6 +773,12 @@ class _MtpState:
     # cycle, zero regression). K>=2 = autoregressive chain: head applied K
     # times serially, single backbone forward verifies K+1 positions.
     chain_k: int = 1
+
+    # Block drafter (e.g., Inkling2 DSpark) state fields.
+    is_block_drafter: bool = False
+    drafts: Any | None = None
+    draft_accept_lps: list[Any] = field(default_factory=list)
+    depth_controller: Any | None = None
 
 
 @dataclass
@@ -1364,6 +1568,411 @@ def _ensure_uint32(arr):
 # ---------------------------------------------------------------------------
 
 
+def _emit_first_token(gen_batch: Any) -> list[Any] | None:
+    if (
+        getattr(gen_batch, "_fusion_mlx_mtp_state", None) is not None
+        or gen_batch._next_tokens is None
+        or not getattr(gen_batch, "uids", None)
+        or gen_batch._num_tokens[0] != 0
+        or gen_batch.max_tokens[0] <= 1
+    ):
+        return None
+    result = _emit_response(
+        gen_batch,
+        int(gen_batch._next_tokens.item()),
+        gen_batch._next_logprobs[0],
+    )
+    if result and result[0].finish_reason is None:
+        gen_batch._fusion_mlx_first_token_sent = gen_batch.uids[0]
+    return result
+
+
+def _feed_next_main_to_standard(gen_batch: Any, state: _MtpState) -> bool:
+    import mlx.core as mx
+
+    if state.next_main is None:
+        return False
+    procs = _proc_list(gen_batch)
+    try:
+        _set_singleton_mrope_delta(gen_batch)
+        prev_buf = None
+        if procs is not None:
+            prev_buf = gen_batch._token_context[0].update_and_fetch(state.next_main)
+        drafter = _drafter_for(gen_batch.model)
+        logits, _, _, captured = _call_backbone_captured(
+            gen_batch.model,
+            state.next_main[:, None],
+            gen_batch.prompt_cache,
+            capture_layer_ids=_drafter_capture_ids(gen_batch.model),
+        )
+        if drafter is not None and captured:
+            drafter.observe(gen_batch.uids, captured)
+        last = _apply_processors(procs, prev_buf, logits[:, -1, :])
+        lp_2d = _logprobs(last)
+        next_tok = _ensure_uint32(_resolve_sampler(gen_batch)(lp_2d))
+        mx.eval(next_tok)
+        gen_batch._next_tokens = next_tok
+        gen_batch._next_logprobs = [lp_2d.squeeze(0)]
+        _clear_rollback(gen_batch.prompt_cache)
+        return True
+    except Exception as exc:
+        logger.warning("MTP handoff 1-token feed failed: %s", exc)
+        return False
+
+
+def _handoff_mtp_for_late_join(gen_batch: Any, state: _MtpState) -> bool:
+    import mlx.core as mx
+
+    if len(state.queue) > 1:
+        return False
+    drafter = _drafter_for(gen_batch.model)
+    if drafter is not None:
+        drafter.discard_predraft()
+    if len(state.queue) == 1:
+        token_id, logprobs_1d, _src = state.queue[0]
+        gen_batch._next_tokens = mx.array([int(token_id)], dtype=mx.uint32)
+        gen_batch._next_logprobs = [logprobs_1d]
+        _clear_rollback(gen_batch.prompt_cache)
+    elif not _feed_next_main_to_standard(gen_batch, state):
+        return False
+    _drop_mtp_state(gen_batch, "late-join-handoff", log_stats=True)
+    return True
+
+
+def _sample_draft_with_logprobs(sampler, lp_2d):
+    tok = _ensure_uint32(sampler(lp_2d))
+    accept_lp = _accept_lp_for(sampler, lp_2d)
+    return tok, accept_lp
+
+
+def _call_backbone_captured(
+    model: Any,
+    inputs: Any,
+    cache: list[Any],
+    n_confirmed: int = 0,
+    capture_layer_ids: list[int] | None = None,
+    *,
+    verify_mode: bool = False,
+) -> tuple[Any, Any, list | None, list | None]:
+    kwargs: dict[str, Any] = {"cache": cache, "return_hidden": True}
+    if n_confirmed:
+        kwargs["n_confirmed"] = n_confirmed
+    if capture_layer_ids is not None:
+        kwargs["capture_layer_ids"] = capture_layer_ids
+    _rollback_mod.set_undo_armed(True)
+    if verify_mode:
+        _set_verify_qmm_armed(True, row_exact=_row_exact_verify(model))
+    try:
+        result = model(inputs, **kwargs)
+    finally:
+        if verify_mode:
+            _set_verify_qmm_armed(False)
+        _rollback_mod.set_undo_armed(False)
+
+    if hasattr(result, "logits") and hasattr(result, "hidden_states"):
+        hs = result.hidden_states
+        if isinstance(hs, list):
+            if capture_layer_ids is not None and len(hs) >= len(capture_layer_ids):
+                captured = hs[: len(capture_layer_ids)]
+                hidden = hs[-1] if hs else None
+                return (
+                    result.logits,
+                    hidden,
+                    getattr(result, "gdn_states", None),
+                    captured,
+                )
+            hidden = hs[-1] if hs else None
+            return result.logits, hidden, getattr(result, "gdn_states", None), None
+        return result.logits, hs, getattr(result, "gdn_states", None), None
+    if isinstance(result, tuple):
+        if len(result) == 3:
+            return result[0], result[1], result[2], None
+        if len(result) == 2:
+            return result[0], result[1], None, None
+    raise TypeError(f"backbone returned unexpected shape: {type(result).__name__}")
+
+
+def _post_init_block_drafter(gen_batch: Any, drafter: Any) -> None:
+    import mlx.core as mx
+
+    if gen_batch._next_tokens is None or not gen_batch.uids:
+        return
+
+    sampler = _resolve_sampler(gen_batch)
+    procs = _proc_list(gen_batch)
+    is_greedy = _is_greedy(gen_batch)
+
+    main_tok = _ensure_uint32(gen_batch._next_tokens)
+    main_lp = gen_batch._next_logprobs[0]
+    uid = gen_batch.uids[0]
+
+    if procs is not None:
+        prev_buf = gen_batch._token_context[0].update_and_fetch(main_tok)
+    else:
+        prev_buf = None
+
+    logits, _, _, captured = _call_backbone_captured(
+        gen_batch.model,
+        main_tok[:, None],
+        gen_batch.prompt_cache,
+        capture_layer_ids=list(drafter.target_layer_ids),
+    )
+
+    next_main_logits = logits[:, -1, :]
+    next_main_logits = _apply_processors(procs, prev_buf, next_main_logits)
+    next_main_lp = _logprobs(next_main_logits)
+    next_main_tok = _ensure_uint32(sampler(next_main_lp))
+
+    controller = drafter.make_depth_controller()
+    draft_sampler = None if is_greedy else sampler
+    drafts, draft_accept_lps, draft_ms = drafter.draft_one(
+        uid,
+        captured,
+        next_main_tok,
+        sampler=draft_sampler,
+        sample_fn=_sample_draft_with_logprobs,
+        depth=controller.cur,
+    )
+
+    mx.eval(main_tok, next_main_tok)
+
+    state = _MtpState(uid=uid)
+    state.is_block_drafter = True
+    state.chain_k = controller.cur
+    state.next_main = next_main_tok
+    state.drafts = drafts
+    state.draft_accept_lps = draft_accept_lps
+    state.depth_controller = controller
+    state.stats.chain_k = controller.cur
+    state.stats.mtp_head_ms += draft_ms
+    state.queue.append((int(main_tok.tolist()[0]), main_lp, "init"))
+    state.queue.append(
+        (int(next_main_tok.tolist()[0]), next_main_lp.squeeze(0), "init")
+    )
+    gen_batch._fusion_mlx_mtp_state = state
+
+
+def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
+    import time
+    from copy import copy
+
+    import mlx.core as mx
+
+    drafter = _drafter_for(gen_batch.model)
+    if drafter is None or state.next_main is None or state.drafts is None:
+        raise _MtpStepFallback("block drafter cycle entered without inputs")
+
+    sampler = _resolve_sampler(gen_batch)
+    procs = _proc_list(gen_batch)
+    is_greedy = _is_greedy(gen_batch)
+    uid = state.uid
+    controller = state.depth_controller
+
+    # Clip drafts to current adaptive depth if needed.
+    target_depth = controller.cur if controller is not None else drafter.depth
+    k = min(int(state.drafts.shape[0]), max(1, int(target_depth)))
+    drafts = state.drafts[:k]
+    draft_accept_lps = state.draft_accept_lps[:k] if state.draft_accept_lps else []
+
+    cycle_t0 = time.perf_counter()
+    inputs = mx.concatenate([state.next_main, drafts])  # (k + 1,)
+
+    prev_rows: list[Any | None] = [None] * (k + 1)
+    if procs is not None:
+        buf = gen_batch._token_context[0]
+        prev_rows[0] = buf.update_and_fetch(state.next_main)
+        for j in range(k):
+            prev_rows[j + 1] = buf.update_and_fetch(drafts[j : j + 1])
+
+    t0 = time.perf_counter()
+    logits, _, gdn_states, captured = _call_backbone_captured(
+        gen_batch.model,
+        inputs[None, :],
+        gen_batch.prompt_cache,
+        n_confirmed=1,
+        capture_layer_ids=list(drafter.target_layer_ids),
+        verify_mode=True,
+    )
+    if not captured:
+        raise _MtpStepFallback("block drafter verify returned no layer captures")
+
+    rows = logits[0]  # (k + 1, vocab)
+    if procs is not None:
+        applied = [
+            _apply_processors(procs, prev_rows[j], rows[j : j + 1]).squeeze(0)
+            for j in range(k + 1)
+        ]
+        rows = mx.stack(applied)
+    combined_lp = rows - mx.logsumexp(rows, axis=-1, keepdims=True)
+
+    can_predraft = procs is None and is_greedy
+    predrafted = False
+    next_depth = controller.cur if controller is not None else drafter.depth
+
+    if is_greedy:
+        targets = mx.argmax(combined_lp, axis=-1).astype(mx.int32)
+        draft_i32 = drafts.astype(mx.int32)
+        matches = (targets[:k] == draft_i32).astype(mx.int32)
+        m_arr = mx.cumprod(matches).sum().reshape(1)
+        host_arr = mx.concatenate([m_arr, targets, draft_i32])
+        if can_predraft:
+            try:
+                predrafted = drafter.predraft_one(
+                    uid,
+                    captured,
+                    m_arr + 1,
+                    mx.take(targets, m_arr),
+                    depth=next_depth,
+                )
+            except Exception as exc:
+                logger.debug("block drafter predraft skipped: %s", exc)
+                drafter.discard_predraft()
+                predrafted = False
+        host = host_arr.tolist()
+        m = int(host[0])
+        target_ids = host[1 : k + 2]
+        draft_ids = host[k + 2 :]
+        emit_last_id = int(target_ids[m])
+        emit_last_lp = combined_lp[m]
+        state.stats.backbone_ms += (time.perf_counter() - t0) * 1000.0
+    else:
+        verify_tok = [sampler(combined_lp[j : j + 1]) for j in range(k + 1)]
+        mx.eval(*verify_tok, drafts)
+        verify_ids = [int(t.tolist()[0]) for t in verify_tok]
+        draft_ids = [int(x) for x in drafts.tolist()]
+        state.stats.backbone_ms += (time.perf_counter() - t0) * 1000.0
+
+        t_samp = time.perf_counter()
+        verify_accept_lps = [
+            _accept_lp_for(sampler, combined_lp[j : j + 1]) for j in range(k)
+        ]
+        m = 0
+        for j in range(k):
+            q_lp = draft_accept_lps[j] if j < len(draft_accept_lps) else None
+            if q_lp is None:
+                ok = verify_ids[j] == draft_ids[j]
+            else:
+                log_accept = (
+                    float(verify_accept_lps[j][0, draft_ids[j]].item())
+                    - float(q_lp[draft_ids[j]].item())
+                )
+                ok = log_accept >= 0.0 or (
+                    float(mx.random.uniform(shape=()).item()) < math.exp(log_accept)
+                )
+            if ok:
+                m += 1
+            else:
+                break
+        if m < k:
+            q_lp = draft_accept_lps[m] if m < len(draft_accept_lps) else None
+            if q_lp is not None:
+                emit_last_id, _ = _residual_sample(verify_accept_lps[m], q_lp)
+            else:
+                emit_last_id = verify_ids[m]
+            emit_last_lp = combined_lp[m]
+        else:
+            emit_last_id = verify_ids[k]
+            emit_last_lp = combined_lp[k]
+        state.stats.sample_ms += (time.perf_counter() - t_samp) * 1000.0
+
+    m_gpu = m
+    remaining = gen_batch.max_tokens[0] - gen_batch._num_tokens[0]
+    limit = max(0, remaining - 1)
+    matcher_list = getattr(gen_batch, "_matchers", None)
+    if matcher_list:
+        matcher = copy(matcher_list[0])
+        for j, tok_id in enumerate(draft_ids[:m] + [emit_last_id]):
+            if matcher.advance(tok_id):
+                limit = min(limit, j)
+                break
+    if limit < m:
+        m = limit
+        emit_last_id = int(draft_ids[m])
+        emit_last_lp = combined_lp[m]
+
+    if predrafted and m != m_gpu:
+        drafter.discard_predraft()
+        predrafted = False
+
+    t_cache = time.perf_counter()
+    if m < k:
+        rollback_ok = False
+        if hasattr(gen_batch.model, "mtp_partial_rollback"):
+            rollback_ok = bool(
+                gen_batch.model.mtp_partial_rollback(gen_batch.prompt_cache, m, k)
+            )
+        else:
+            rollback_ok = _rollback_after_reject(
+                gen_batch.model,
+                gen_batch.prompt_cache,
+                gdn_states,
+                accepted=m,
+                block_size=k + 1,
+            )
+        if not rollback_ok:
+            if predrafted:
+                drafter.discard_predraft()
+            if procs is not None:
+                _trim_token_buffer(gen_batch, k)
+            raise _MtpStepFallback("block drafter cache rollback failed")
+        if procs is not None:
+            _trim_token_buffer(gen_batch, k - m)
+    else:
+        _clear_rollback(gen_batch.prompt_cache)
+    state.stats.cache_ops_ms += (time.perf_counter() - t_cache) * 1000.0
+
+    state.stats.cycles += 1
+    _record_mtp_cycle(k, m)
+    state.stats.accept_depth.append(m)
+    if m == k:
+        state.stats.accepts += 1
+    else:
+        state.stats.rejects += 1
+
+    for j in range(m):
+        state.queue.append((int(draft_ids[j]), combined_lp[j], "draft"))
+    state.queue.append((int(emit_last_id), emit_last_lp, "bonus" if m == k else "verify"))
+
+    cycle_ms = (time.perf_counter() - cycle_t0) * 1000.0
+    if controller is not None:
+        controller.observe(k, m, cycle_ms)
+        state.chain_k = controller.cur
+
+    next_main_tok = mx.array([int(emit_last_id)], dtype=mx.uint32)
+    state.next_main = next_main_tok
+
+    # Skip drafting if this cycle already reached max_tokens or stop.
+    done_after_queue = (gen_batch._num_tokens[0] + len(state.queue)) >= gen_batch.max_tokens[0]
+    if done_after_queue:
+        if predrafted:
+            drafter.discard_predraft()
+        state.drafts = None
+        state.draft_accept_lps = []
+        return
+
+    next_depth = controller.cur if controller is not None else drafter.depth
+    if predrafted:
+        new_drafts, new_accept_lps = drafter.adopt_predraft_one(
+            uid, m + 1, depth=next_depth
+        )
+        state.drafts = new_drafts
+        state.draft_accept_lps = new_accept_lps
+    else:
+        committed_cap = [layer[:, : m + 1] for layer in captured]
+        draft_sampler = None if is_greedy else sampler
+        new_drafts, new_accept_lps, draft_ms = drafter.draft_one(
+            uid,
+            committed_cap,
+            next_main_tok,
+            sampler=draft_sampler,
+            sample_fn=_sample_draft_with_logprobs,
+            depth=next_depth,
+        )
+        state.drafts = new_drafts
+        state.draft_accept_lps = new_accept_lps
+        state.stats.mtp_head_ms += draft_ms
+
+
 def _post_init_mtp(gen_batch: Any) -> None:
     """Bridge from standard ``__init__``'s ``_step()`` into PR 990's cycle 1.
 
@@ -1388,6 +1997,11 @@ def _post_init_mtp(gen_batch: Any) -> None:
     if gen_batch._next_tokens is None or not gen_batch.uids:
         # Nothing was sampled in the standard _step (empty batch). The
         # next() call will be a no-op anyway; leave the patch inert.
+        return
+
+    drafter = _drafter_for(gen_batch.model)
+    if drafter is not None:
+        _post_init_block_drafter(gen_batch, drafter)
         return
 
     sampler = _resolve_sampler(gen_batch)
@@ -1906,6 +2520,9 @@ def _run_verify_cycle(gen_batch: Any, state: _MtpState) -> None:
     serially, single backbone forward verifies K+1 positions, accept-prefix
     rollback on the hybrid GDN model uses per-position SSM snapshots.
     """
+    if state.is_block_drafter:
+        _run_verify_cycle_block_drafter(gen_batch, state)
+        return
     if state.chain_k >= 2:
         _run_verify_cycle_chain(gen_batch, state)
         return

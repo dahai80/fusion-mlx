@@ -43,6 +43,56 @@ from .types import (
 )
 
 
+def _block_drafter_for(model: Any) -> Any | None:
+    if model is None:
+        return None
+    for candidate in (
+        model,
+        getattr(model, "_language_model", None),
+        getattr(model, "language_model", None),
+    ):
+        if candidate is None:
+            continue
+        drafter = getattr(candidate, "_omlx_drafter", None)
+        if drafter is not None:
+            return drafter
+    return None
+
+
+def _dflash_prepare_request(self, request: "Request", cached: int) -> None:
+    drafter = _block_drafter_for(getattr(self, "model", None))
+    if drafter is None or getattr(request, "vlm_inputs_embeds", None) is not None:
+        return
+    if cached > max(len(request.prompt_token_ids) - drafter.window, 0):
+        drafter.prepare_request(request.request_id, request.prompt_token_ids, cached)
+
+
+def _dflash_seed_prefill(
+    self, request: "Request", output: Any, keep_from: int, position: int
+) -> None:
+    drafter = _block_drafter_for(getattr(self, "model", None))
+    hidden = getattr(output, "hidden_states", None)
+    if drafter is None or not hidden:
+        return
+    drafter.seed_request(
+        request.request_id, [layer[:, keep_from:] for layer in hidden], position
+    )
+
+
+def _dflash_bind_uid(self, request_id: str, uid: int) -> None:
+    drafter = _block_drafter_for(getattr(self, "model", None))
+    if drafter is not None:
+        drafter.bind_uid(request_id, uid)
+
+
+def _dflash_release_request(
+    self, request_id: str, tokens: list[int] | None = None
+) -> None:
+    drafter = _block_drafter_for(getattr(self, "model", None))
+    if drafter is not None:
+        drafter.release_request(request_id, tokens)
+
+
 def _do_external_prefill(
     self,
     request: "Request",
@@ -181,6 +231,13 @@ def _do_external_prefill(
     uid = self.request_id_to_uid.get(request.request_id)
 
     emitted_boundaries: dict[int, int] = {}
+    drafter = _block_drafter_for(self.model) if embeds_array is None else None
+    prefill_base = int(getattr(request, "cached_tokens", 0) or 0)
+    if drafter is not None:
+        _dflash_prepare_request(self, request, prefill_base)
+    drafter_keep_from = (
+        len(request.prompt_token_ids) - drafter.window if drafter is not None else 0
+    )
 
     while input_arr.shape[1] > 0:
         remaining = input_arr.shape[1]
@@ -215,6 +272,11 @@ def _do_external_prefill(
                 model_kwargs["vlm_extra_kwargs"] = _slice_vlm_extra(
                     extra_kwargs, n_to_process
                 )
+        chunk_start = prefill_base + processed_tokens
+        capture_slice = None
+        if drafter is not None and (chunk_start + n_to_process) > drafter_keep_from:
+            model_kwargs["capture_layer_ids"] = list(drafter.target_layer_ids)
+            capture_slice = max(0, drafter_keep_from - chunk_start)
 
         _throttle_pre = get_phys_footprint()
         # External prefill runs self.model(...) outside mlx-lm BatchGenerator,
@@ -223,8 +285,17 @@ def _do_external_prefill(
         # current thread" 500 on every request (#KV-Cache-0 Llama-1B prefill).
         # Pin forward+eval to this engine's thread-local stream explicitly.
         with mx.stream(self._stream):
-            self.model(input_arr[:, :n_to_process], cache=prompt_cache, **model_kwargs)
-            mx.eval([c.state for c in prompt_cache])
+            out = self.model(
+                input_arr[:, :n_to_process], cache=prompt_cache, **model_kwargs
+            )
+            eval_targets = [c.state for c in prompt_cache]
+            if capture_slice is not None and getattr(out, "hidden_states", None):
+                eval_targets.extend(out.hidden_states)
+            mx.eval(eval_targets)
+        if capture_slice is not None:
+            _dflash_seed_prefill(
+                self, request, out, capture_slice, chunk_start + capture_slice
+            )
         _throttle_post = get_phys_footprint()
         self._record_chunk_transient(
             n_to_process,
@@ -655,6 +726,18 @@ def _step_prefill_chunk(self, state: _PrefillState) -> bool:
 
     chunk = state.tokens_remaining[:, :n]
     state.tokens_remaining = state.tokens_remaining[:, n:]
+    drafter = _block_drafter_for(self.model)
+    prefill_start = int(getattr(state.request, "cached_tokens", 0) or state.base_size)
+    chunk_start = prefill_start + state.tokens_processed
+    chunk_kwargs: dict[str, Any] = {}
+    capture_slice = None
+    if drafter is not None:
+        if state.tokens_processed == 0:
+            _dflash_prepare_request(self, state.request, prefill_start)
+        keep_from = len(state.request.prompt_token_ids) - drafter.window
+        if (chunk_start + n) > keep_from:
+            chunk_kwargs["capture_layer_ids"] = list(drafter.target_layer_ids)
+            capture_slice = max(0, keep_from - chunk_start)
     _throttle_pre = get_phys_footprint()
     # O3.4 (optimization-0914 item 21-L4): OOM graceful retry. If the model
     # call or eval hits a Metal allocation failure, clear the MLX compile
@@ -662,8 +745,11 @@ def _step_prefill_chunk(self, state: _PrefillState) -> bool:
     # prefill_oom_retries counter caps at 1 so a persistent OOM propagates
     # to the exception handler → 507 instead of an EXC_BAD_ACCESS crash.
     try:
-        self.model(chunk, cache=state.cache)
-        mx.eval([c.state for c in state.cache])
+        out = self.model(chunk, cache=state.cache, **chunk_kwargs)
+        eval_targets = [c.state for c in state.cache]
+        if capture_slice is not None and getattr(out, "hidden_states", None):
+            eval_targets.extend(out.hidden_states)
+        mx.eval(eval_targets)
     except (MemoryError, RuntimeError) as _oom_exc:
         _oom_msg = str(_oom_exc).lower()
         _is_oom = isinstance(_oom_exc, MemoryError) or any(
@@ -692,30 +778,19 @@ def _step_prefill_chunk(self, state: _PrefillState) -> bool:
             n,
             _oom_exc,
         )
-        # #1171: the prior path submitted mx.synchronize()+clear_cache to
-        # get_mlx_executor() and called .result() — but _step_prefill_chunk
-        # itself runs ON that executor's single worker. Submitting to a
-        # max_workers=1 pool from its own worker is a self-deadlock: the
-        # future queues, .result() blocks waiting for it, the worker that
-        # would drain it is the one blocked. The G2 watchdog fires at 120s
-        # but the stuck thread holds the GIL over the wedged native
-        # mx.synchronize() call, stalling the event loop so new connections
-        # are not accepted either.
-        #
-        # Fix: clear the MLX buffer cache inline on the current thread
-        # (no cross-executor submit). mx.clear_cache() releases cached Metal
-        # buffers without waiting on pending command buffers, so it cannot
-        # block on a wedged command queue. mx.synchronize() is skipped in
-        # the OOM path deliberately — if the command buffer is wedged, sync
-        # would hang forever and the retry cannot help anyway. If the retry
-        # still OOMs, prefill_oom_retries (capped at 1) propagates the
-        # exception → finish_reason="error" / 507, worker stays alive.
         try:
             mx.clear_cache()
         except Exception:
             logger.debug("mx.clear_cache failed in OOM retry path", exc_info=True)
-        self.model(chunk, cache=state.cache)
-        mx.eval([c.state for c in state.cache])
+        out = self.model(chunk, cache=state.cache, **chunk_kwargs)
+        eval_targets = [c.state for c in state.cache]
+        if capture_slice is not None and getattr(out, "hidden_states", None):
+            eval_targets.extend(out.hidden_states)
+        mx.eval(eval_targets)
+    if capture_slice is not None:
+        _dflash_seed_prefill(
+            self, state.request, out, capture_slice, chunk_start + capture_slice
+        )
     _throttle_post = get_phys_footprint()
     self._record_chunk_transient(
         n,
@@ -1048,6 +1123,7 @@ def _insert_prefilled_request(
     if uids:
         _register_uid_rows(self.model, uids, [state.sampler], [per_row_lps])
         uid = uids[0]
+        _dflash_bind_uid(self, request.request_id, uid)
         self.request_id_to_uid[request.request_id] = uid
         self.uid_to_request_id[uid] = request.request_id
         now = time.monotonic()
