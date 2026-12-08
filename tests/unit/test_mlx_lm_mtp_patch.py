@@ -901,7 +901,12 @@ class TestBatchGeneratorDispatch:
         assert prompt_batch.split_indices is None
         assert bg.completion_batch_size == 4
 
-    def test_active_rowwise_mtp_defers_late_join_even_when_batch_shrinks(self):
+    def test_active_rowwise_mtp_admits_late_join_with_extend_time_demotion(self):
+        # Dynamic concurrency switching (inkling2 batch-dspark): a row-wise
+        # MTP batch state no longer forces the "hands full" deferral. The
+        # late join is admitted; patched_extend demotes the row-wise batch
+        # state to standard decode (reconcile + drop) before merging, so the
+        # merged batch resumes from consistent _next_tokens.
         from mlx_lm.generate import BatchGenerator
 
         bg, gen_batch, prompt_batch = self._make_bg_next_fake(
@@ -912,11 +917,11 @@ class TestBatchGeneratorDispatch:
 
         prompt_responses, generation_responses = BatchGenerator._next(bg)
 
-        assert prompt_responses == []
         assert generation_responses == ["generation"]
-        assert len(gen_batch) == 1
-        assert gen_batch.extended_with is None
-        assert prompt_batch.split_indices is None
+        assert len(gen_batch) == 2
+        assert gen_batch.extended_with is not None
+        assert gen_batch.extended_with.uids == [99]
+        assert len(prompt_responses) == 1
         assert bg.completion_batch_size == 4
 
     def test_non_mtp_generation_batch_still_accepts_late_join_extend(self):
