@@ -1153,3 +1153,44 @@ def _reschedule_running_requests(
     if count > 0:
         logger.info(f"Rescheduled {count} requests for re-prefill")
     return failed_ids
+
+
+def _finalize_spec_outputs(self, request, outputs) -> list:
+    # Spec-decode emission (dspark / inkling2 / mtp / dflash / eagle3 /
+    # ngram) never flows through _process_batch_responses, so every
+    # spec-routed request previously lost the #1717 first-token and
+    # queue-wait tracking, TTFT propagation, the ollama-style "completed"
+    # summary line and the #1898 usage audit. Run the same telemetry here,
+    # once per emitted batch of accepted tokens.
+    now = time.monotonic()
+    if request.first_token_at is None and request.num_output_tokens >= 1:
+        request.first_token_at = now
+        _qw = queue_wait_seconds(request)
+        if _qw is not None and _qw > _QUEUE_WAIT_LOG_S:
+            logger.info(
+                "Request %s queue wait %.1fs (arrival->scheduler insert, "
+                "#1717); ttft-from-gen-start excludes it",
+                request.request_id,
+                _qw,
+            )
+    _gen_start = request.generation_started_at or request.arrival_time
+    _ttft_val = None
+    if request.first_token_at is not None:
+        if _gen_start is not None and request.first_token_at >= _gen_start:
+            _ttft_val = request.first_token_at - _gen_start
+    for out in outputs:
+        if out.time_to_first_token is None:
+            out.time_to_first_token = _ttft_val
+    for out in outputs:
+        if out.finished:
+            _model_name = _model_label(
+                getattr(getattr(self, "config", None), "model_name", "")
+            )
+            _log_completion_summary(request, out, _model_name)
+            try:
+                from ..usage_audit import audit_from_completion_summary
+
+                audit_from_completion_summary(request, out, _model_name)
+            except Exception:
+                logger.debug("usage audit hook failed", exc_info=True)
+    return outputs
