@@ -3035,6 +3035,14 @@ class BlockAwarePrefixCache(CacheManager):
                             f"__nstate__ has None in first 2 elements"
                         )
                         return False
+                    # Non-sliceable layers (e.g. Inkling2's sliding-window
+                    # ArraysCache, whose first element is the full key window)
+                    # carry whole-state tensors whose length is unrelated to
+                    # the block's token span. Comparing them against the
+                    # sliceable KV layers rejected every state-bearing block
+                    # and left hybrid prefix caches write-only.
+                    if cache_type in non_sliceable_types:
+                        continue
                     # Check seq_len on first element (keys)
                     first_elem = elements[0] if elements else None
                     if hasattr(first_elem, "shape") and len(first_elem.shape) >= 3:

@@ -54,7 +54,14 @@ def _block_drafter_for(model: Any) -> Any | None:
         if candidate is None:
             continue
         drafter = getattr(candidate, "_omlx_drafter", None)
-        if drafter is not None:
+        if drafter is None:
+            continue
+        from ..speculative.inkling2.block_drafter import Inkling2BlockDrafter
+
+        # Only a real attached drafter counts: duck-typed models (MagicMock
+        # stand-ins, wrappers forwarding __getattr__) would otherwise hand
+        # back a truthy non-drafter and break cache-hit inserts.
+        if isinstance(drafter, Inkling2BlockDrafter):
             return drafter
     return None
 
