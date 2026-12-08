@@ -1233,7 +1233,10 @@ def _emit_spec_tokens(
             for t in tokens[:-1]:
                 gen.tokens[0].append(t)
 
-    return outputs
+    # #1916 regression: spec emission bypasses _process_batch_responses,
+    # so first-token/TTFT tracking, the "completed" summary line and the
+    # usage audit must be applied here for every spec-routed request.
+    return scheduler._finalize_spec_outputs(request, outputs)
 
 
 def dspark_spec_step(
