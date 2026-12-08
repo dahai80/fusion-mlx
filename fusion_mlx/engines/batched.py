@@ -595,18 +595,17 @@ class BatchedEngine(BaseEngine):
             self._model_name if Path(self._model_name).is_dir() else str(drafter_dir)
         )
         if omlx_backend_active():
-            # The oMLX backend has its own drafter model and a generator
-            # that rides the model's native capture and rollback paths.
-            from ..patches.inkling2.omlx_impl.dspark import (
-                load_inkling2_dspark_model as _load_omlx_dspark,
+            from ..patches.mlx_lm_mtp import apply_mlx_lm_mtp_patch
+            from ..speculative.inkling2.block_drafter import (
+                attach_inkling2_drafter,
+                load_inkling2_dspark_drafter,
             )
-            from ..speculative.inkling2.omlx_generator import Inkling2OmlxGenerator
 
-            draft = _load_omlx_dspark(drafter_dir)
-            draft.bind(self._model)
-            gen = Inkling2OmlxGenerator(self._model, self._tokenizer, draft)
-            gen.warmup_compile()
-            return gen
+            apply_mlx_lm_mtp_patch()
+            drafter = load_inkling2_dspark_drafter(drafter_dir, self._model)
+            attach_inkling2_drafter(self._model, drafter)
+            drafter.warmup()
+            return None
         from ..speculative.inkling2.generator import Inkling2DSparkGenerator
 
         draft = load_inkling2_dspark_model(
@@ -1239,13 +1238,15 @@ class BatchedEngine(BaseEngine):
                             self._model_load_executor,
                             lambda: self._load_inkling2_dspark(inkling2_mtp),
                         )
-                        self._engine.engine.scheduler._inkling2_dspark_runtime = (
-                            _Inkling2DSparkRuntime(draft_model)
-                        )
+                        if draft_model is not None:
+                            self._engine.engine.scheduler._inkling2_dspark_runtime = (
+                                _Inkling2DSparkRuntime(draft_model)
+                            )
                         logger.info(
-                            "Inkling2 DSpark spec-decode enabled for %s (draft=%s)",
+                            "Inkling2 DSpark spec-decode enabled for %s (draft=%s, mode=%s)",
                             self._model_name,
                             inkling2_mtp,
+                            "batch_generator" if draft_model is None else "standalone",
                         )
                 except Exception as e:
                     logger.error(
@@ -1400,6 +1401,23 @@ class BatchedEngine(BaseEngine):
             except Exception as e:
                 logger.warning("Error shutting down model load executor: %s", e)
             self._model_load_executor = None
+        if self._model is not None:
+            try:
+                from ..speculative.inkling2.block_drafter import (
+                    detach_inkling2_drafter,
+                )
+
+                detach_inkling2_drafter(self._model)
+            except Exception as e:
+                logger.warning("Error detaching Inkling2 drafter on stop: %s", e)
+        if (
+            self._engine is not None
+            and getattr(self._engine, "engine", None) is not None
+            and getattr(self._engine.engine, "scheduler", None) is not None
+        ):
+            sched = self._engine.engine.scheduler
+            sched._inkling2_dspark_runtime = None
+            sched._inkling2_dspark_state = None
         self._engine = None
         self._model = None
         self._tokenizer = None

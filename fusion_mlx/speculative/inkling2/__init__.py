@@ -8,6 +8,12 @@ with its own softmax weights, attends over the [anchor, masks] block and
 proposes through the target LM head plus an RNN Markov head.
 """
 
+from .block_drafter import (
+    Inkling2BlockDrafter,
+    attach_inkling2_drafter,
+    detach_inkling2_drafter,
+    load_inkling2_dspark_drafter,
+)
 from .dspark_drafter import (
     Inkling2DSparkConfig,
     Inkling2DSparkModel,
@@ -17,9 +23,13 @@ from .dspark_drafter import (
 )
 
 __all__ = [
+    "Inkling2BlockDrafter",
     "Inkling2DSparkConfig",
     "Inkling2DSparkModel",
     "Inkling2MarkovHead",
+    "attach_inkling2_drafter",
     "bundled_inkling2_dspark_path",
+    "detach_inkling2_drafter",
+    "load_inkling2_dspark_drafter",
     "load_inkling2_dspark_model",
 ]

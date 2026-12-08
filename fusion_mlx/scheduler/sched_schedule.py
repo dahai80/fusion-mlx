@@ -560,6 +560,11 @@ def _schedule_waiting(
             request.cached_tokens = 0
             request.remaining_tokens = request.prompt_token_ids
             tokens_to_process = request.prompt_token_ids
+        elif cache_to_use is not None:
+            restore_cache = getattr(self.model, "restore_cache", None)
+            if callable(restore_cache):
+                cache_to_use = restore_cache(cache_to_use)
+                request.prompt_cache = cache_to_use
 
         # SpecPrefill requests must be alone in the batch (RoPE patching
         # affects the entire model). Also block scheduling if another
@@ -1172,6 +1177,13 @@ def _schedule_waiting(
                 getattr(cache_to_use[0], "offset", "?"),
                 len(cache_to_use),
             )
+        from .sched_batch import (
+            _dflash_bind_uid,
+            _dflash_prepare_request,
+        )
+
+        if request.cached_tokens > 0:
+            _dflash_prepare_request(self, request, int(request.cached_tokens))
         uids = self.batch_generator.insert(
             [tokens_to_process],
             max_tokens=[request.sampling_params.max_tokens],
@@ -1185,6 +1197,7 @@ def _schedule_waiting(
         if uids:
             _register_uid_rows(self.model, uids, [sampler], [per_row_lps])
             uid = uids[0]
+            _dflash_bind_uid(self, request.request_id, uid)
             self.request_id_to_uid[request.request_id] = uid
             self.uid_to_request_id[uid] = request.request_id
             now = time.monotonic()
