@@ -81,6 +81,17 @@ try:
 except Exception as e:
     logger.warning("TurboQuant dense-codec guard not applied: %s", e)
 
+# Issue #32: the vendored fused MSE quantize kernels read uninitialized
+# threadgroup scratch (sg_norms slots beyond ceil(Dim/32) simdgroups), so
+# single-token decode writes flaky NaN norms into the packed KV state.
+# Reinstall both kernel builders with the scratch zero-filled.
+from .patches.turboquant_fused_norm_guard import apply_turboquant_fused_norm_guard
+
+try:
+    apply_turboquant_fused_norm_guard()
+except Exception as e:
+    logger.warning("TurboQuant fused-norm guard not applied: %s", e)
+
 # A4: TurboQuantKVCache.merge monkey-patch.
 # NOTE: applied at END of module (see bottom), not here — calling before
 # BatchTurboQuantKVCache (below) is defined triggers a self-referential
