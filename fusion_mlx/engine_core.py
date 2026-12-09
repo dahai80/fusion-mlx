@@ -1826,7 +1826,8 @@ class EngineCore:
     @staticmethod
     def _burst_has_first_token(last_output) -> bool:
         for req_output in getattr(last_output, "outputs", None) or []:
-            if getattr(req_output, "completion_tokens", 0) == 1:
+            new_tokens = len(getattr(req_output, "new_token_ids", None) or [])
+            if new_tokens and req_output.completion_tokens == new_tokens:
                 return True
         return False
 

@@ -91,6 +91,12 @@ def _schedule_waiting(
     scheduled = []
     rejected_outputs: list[RequestOutput] = []
 
+    # An admitted DSpark session has no batch row and cannot join a batch.
+    if len(self.running) == 1 and getattr(
+        next(iter(self.running.values())), "_spec_prefill_deferred", False
+    ):
+        return scheduled, rejected_outputs
+
     # Wedge diagnostics (#fusion-drama): rate-limited tick so a silent stall
     # in admission is visible in the log — without this a blocked admission
     # branch produces ZERO log lines and the engine looks idle.
@@ -411,16 +417,12 @@ def _schedule_waiting(
         if request.generation_started_at is None:
             request.generation_started_at = time.monotonic()
 
-        # DSpark prefill deferral: a dspark-routed request is self-contained
-        # - the spec generator re-prefills the prompt into its own caches,
-        # so the scheduler-side prefill (~0.3s at short prompts) is pure
-        # duplicate work. The method decision needs no prefill state, so
-        # make it here and send dspark requests straight to running with
-        # no scheduler KV. A dead-session fallback re-enters the normal
-        # prefill path via the deferred flag (see _step_pure_decode).
+        # DSpark owns both prefill and decode when admitted as a singleton.
+        # Decide before scheduler prefill at all prompt lengths; once a
+        # request takes the batch path it must stay there, even as peers finish.
         if (
             getattr(request, "_spec_prefill_deferred", None) is None
-            and request.num_prompt_tokens <= 4096
+            and request.prompt_token_ids
             and request.vlm_inputs_embeds is None
         ):
             from ..speculative.auto_router import METHOD_DSPARK
@@ -428,21 +430,16 @@ def _schedule_waiting(
             method = self._decide_spec_method(request)
             request._active_spec_method = method or None
             request._spec_prefill_deferred = False
-            # #1905: deferral only pays off when this request will run
-            # alone — the self-contained spec session starts on the
-            # pure-decode path (exactly one running request). With any
-            # other request running or admitted in this pass, a deferred
-            # request would sit in running with no scheduler KV and no
-            # session, spinning the stale-reschedule loop. Defer only
-            # when nothing else is in flight; otherwise keep the normal
-            # prefill so the batch generator can decode it.
-            if method == METHOD_DSPARK and not self.running and not scheduled:
-                request._spec_prefill_deferred = True
-                logger.info(
-                    "admission: dspark prefill deferred for %s (prompt=%d)",
-                    request.request_id[:8],
-                    request.num_prompt_tokens,
-                )
+            if method == METHOD_DSPARK:
+                if not (self.running or self.prefilling or scheduled or self.waiting):
+                    request._spec_prefill_deferred = True
+                    logger.info(
+                        "admission: dspark prefill deferred for %s (prompt=%d)",
+                        request.request_id[:8],
+                        request.num_prompt_tokens,
+                    )
+                else:
+                    request._active_spec_method = "spec-disabled"
         if getattr(request, "_spec_prefill_deferred", False):
             self._ensure_batch_generator(request.sampling_params)
             now = time.monotonic()

@@ -1050,6 +1050,10 @@ class DSparkSpecState:
     def remove_session(self, request_id: str):
         self._close_session(request_id)
 
+    def close_sessions(self):
+        for request_id in list(self._sessions):
+            self._close_session(request_id)
+
     def cleanup_request(self, request_id: str):
         self._close_session(request_id)
 
@@ -1178,7 +1182,7 @@ def _emit_spec_tokens(
                 request_id=request_id,
                 new_token_ids=pre_tokens,
                 new_text=batch_text,
-                completion_tokens=request.num_output_tokens,
+                completion_tokens=request.num_output_tokens - 1,
                 prompt_tokens=request.num_prompt_tokens,
                 cached_tokens=request.cached_tokens,
                 finished=False,
@@ -1221,7 +1225,9 @@ def _emit_spec_tokens(
             )
         ]
 
-    if gen is not None and tokens:
+    # Self-contained sessions have no batch row; never seed an empty batch
+    # or overwrite a row still retained by asynchronous cache cleanup.
+    if gen is not None and len(gen.uids) == 1 and gen.uids[0] == request.batch_uid:
         gen._next_tokens = mx.array([tokens[-1]], mx.uint32)
         if gen.tokens and len(gen.tokens) > 0:
             for t in tokens[:-1]:
@@ -1360,6 +1366,13 @@ def inkling2_spec_step(
             return []
         generator = dspark_state.runtime.generator
         try:
+            # Clear before checking the warmup gate. The oMLX iterator
+            # resets this history lazily, and the vendored iterator appends
+            # to it, so neither can supply a valid cursor before first pull.
+            generator.cycle_accepts.clear()
+            depths = getattr(generator, "cycle_depths", None)
+            if depths is not None:
+                depths.clear()
             max_tokens = request.max_tokens or 4096
             token_iter = generator.stream_from_tokens(
                 prompt_tokens,
@@ -1367,13 +1380,7 @@ def inkling2_spec_step(
                 temperature=0.0,
             )
             dspark_state.set_session(request_id, token_iter)
-            # The generator is shared across requests and cycle_accepts
-            # accumulates over its lifetime; a new session must start
-            # reading from the current length, not from 0, or it would
-            # inherit the previous request's acceptance history (#1792).
-            dspark_state._session_stats[request_id]["cycle_cursor"] = len(
-                generator.cycle_accepts
-            )
+            dspark_state._session_stats[request_id]["cycle_cursor"] = 0
             session = token_iter
             logger.info(
                 "inkling2_spec: started session for request=%s, "

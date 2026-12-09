@@ -34,6 +34,12 @@ source_of_truth:
 - **TurboQuant fused MSE quantize nondeterminism** (b42d1f52): the vendored mlx_vlm 0.5.0 kernels ran a 2-stage cross-simdgroup norm reduction over a partially uninitialized `sg_norms[8]` scratch array — slot zero-fill before stage 2.
 - **stale-reschedule loop bounded + deferred-prefill dspark recovery** (#1906, closes #1905): concurrent dspark-routed requests admitted with deferred prefill could loop stale reschedules; the loop is bounded and deferred-prefill requests are now recovered.
 - **web model card status badge wrapping** (#1913): long model ids squeezed the badge into one character per line; badge is now `shrink-0 whitespace-nowrap`.
+## [Unreleased]
+
+### Fixed
+- DSpark singleton requests prefill once, including long prompts and requests admitted during asynchronous KV cleanup. Requests queued together stay on the batch path.
+- Inkling-2 DSpark no longer seeds an empty or unrelated generation batch, and each request streams from its own acceptance history. Multi-token first chunks now flush immediately.
+- Unloading Inkling-2 closes active DSpark sessions and releases the scheduler's drafter and runtime references.
 
 ## [0.10.87] - 2026-12-07 — per-request usage audit + preflight phys divergence clamp
 

@@ -69,6 +69,10 @@ shown in parentheses. CLI aliases are documented under [Activation](#activation)
 Serving an Inkling-2 checkpoint routes to the DSpark method automatically
 (`spec-route: family=inkling2_loop -> dspark`). Model-specific behavior:
 
+- **Request scheduling**: DSpark owns prefill and decode for a request
+  admitted alone, including long prompts. Requests queued together use the
+  normal batch path and stay on it as the batch shrinks. Requests arriving
+  after a DSpark session starts wait for that session to finish.
 - **Drafter attach**: `*-oQ4e-mtp` checkpoints bundle `mtp.safetensors` — the
   drafter loads from it with no configuration. Checkpoints without a bundled
   drafter (e.g. Mini-4bit) cross-attach one via
