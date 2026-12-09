@@ -33,7 +33,7 @@ struct ModelsScreen: View {
                 onRequestRemove: { id in vm.pendingRemoveID = id }
             )
 
-            if let error = vm.lastError {
+            if let error = vm.displayedError {
                 Text(error)
                     .font(.fusionText(11))
                     .foregroundStyle(.red)
