@@ -15,6 +15,10 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
+# Initialized unconditionally: the epilogue reads it under set -u even when
+# the PATH-injection block is skipped entirely (#1933).
+PROFILE_INJECTED=false
+
 log()  { printf "${GREEN}[fusion-mlx]${NC} %s\n" "$*"; }
 warn() { printf "${YELLOW}[fusion-mlx]${NC} %s\n" "$*"; }
 err()  { printf "${RED}[fusion-mlx]${NC} %s\n" "$*" >&2; }
@@ -135,7 +139,6 @@ if [[ "$USE_UV" == false ]]; then
     ln -sf "$VENV_DIR/bin/fm" "$LINK_DIR/fm" 2>/dev/null || true
 
     # Shell profile injection
-    PROFILE_INJECTED=false
     for rcfile in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
         if [[ -f "$rcfile" ]] && ! grep -q "fusion-mlx/bin" "$rcfile" 2>/dev/null; then
             echo "" >> "$rcfile"

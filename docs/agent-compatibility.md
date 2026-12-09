@@ -9,7 +9,7 @@ audience: engineer
 status: draft
 version: 0.10.60
 updated: 2026-11-12
-owner: @dahai
+owner: "@dahai"
 source_of_truth:
   - docs/agent-compatibility.md
 ---

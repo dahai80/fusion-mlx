@@ -9,7 +9,7 @@ audience: engineer
 status: draft
 version: 1.0
 updated: 2026-11-29
-owner: @dahai
+owner: "@dahai"
 source_of_truth:
   - docs/determinism.md
 ---

@@ -9,7 +9,7 @@ audience: engineer
 status: draft
 version: 0.10.55
 updated: 2026-11-08
-owner: @dahai
+owner: "@dahai"
 source_of_truth:
   - docs/replay-provider.md
 ---

@@ -9,7 +9,7 @@ audience: engineer
 status: draft
 version: 0.10.81
 updated: 2026-11-30
-owner: @dahai
+owner: "@dahai"
 source_of_truth:
   - docs/distributed-drill.md
 ---
