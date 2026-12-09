@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
     smoke:
-        runs-on: macos-latest
+        runs-on: macos-15
         timeout-minutes: 5
         steps:
             - uses: actions/checkout@v7
