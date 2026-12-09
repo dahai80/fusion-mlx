@@ -6,6 +6,7 @@ This adapter handles conversion between OpenAI API format and the internal
 request/response format used by the inference engine.
 """
 
+import json
 import logging
 import uuid
 
@@ -208,7 +209,11 @@ class OpenAIAdapter(BaseAdapter):
                 completion_tokens=response.completion_tokens,
                 total_tokens=response.prompt_tokens + response.completion_tokens,
                 prompt_tokens_details=PromptTokensDetails(
-                    cached_tokens=response.cached_tokens,
+                    # #1939: serving-side sanity clamp — cached is a split of
+                    # the prompt, never larger than it.
+                    cached_tokens=min(
+                        response.cached_tokens or 0, response.prompt_tokens or 0
+                    ),
                     # RFC-012 stage 1a (#1915): KV prefix provenance.
                     cache_source=getattr(response, "cache_source", "") or None,
                 ),
@@ -219,7 +224,13 @@ class OpenAIAdapter(BaseAdapter):
                 # RFC-012 stage 1a (#1915): decode wall-clock when the
                 # scheduler stamped it; None = unknown, never guessed.
                 generation_duration=getattr(response, "generation_duration_s", None),
-                provenance="final",
+                # #1939: a server-side abort that still delivers a final
+                # payload reports partial counts as "partial", not "final".
+                provenance=(
+                    "partial"
+                    if (response.finish_reason or "") == "abort"
+                    else "final"
+                ),
             ),
             # #1528: echo the accepted per-request speculative override so
             # benchmark tooling can distinguish applied from ignored.
@@ -295,7 +306,11 @@ class OpenAIAdapter(BaseAdapter):
                 completion_tokens=chunk.completion_tokens,
                 total_tokens=chunk.prompt_tokens + chunk.completion_tokens,
                 prompt_tokens_details=PromptTokensDetails(
-                    cached_tokens=chunk.cached_tokens,
+                    # #1939: serving-side sanity clamp — cached is a split of
+                    # the prompt, never larger than it.
+                    cached_tokens=min(
+                        chunk.cached_tokens or 0, chunk.prompt_tokens or 0
+                    ),
                     cache_source=getattr(chunk, "cache_source", None) or None,
                 ),
                 completion_tokens_details=(
@@ -312,7 +327,11 @@ class OpenAIAdapter(BaseAdapter):
                 timing_basis=(
                     "generation_loop_wall" if chunk.generation_duration else None
                 ),
-                provenance="final",
+                # #1939: a server-side abort that still delivers the final
+                # SSE usage chunk reports partial counts as "partial".
+                provenance=(
+                    "partial" if (chunk.finish_reason or "") == "abort" else "final"
+                ),
             )
         # #1890: stamp the KV quantization signal on the final chunk so
         # streaming clients see the same per-request flag as non-streaming.
@@ -322,7 +341,13 @@ class OpenAIAdapter(BaseAdapter):
         ):
             response.kv_cache_quantized_bits = float(chunk.kv_cache_quantized_bits)
 
-        return f"data: {response.model_dump_json(exclude_none=True)}\n\n"
+        # #1939: exclude_none drops the explicit gpu_wall_seconds=None
+        # missing marker; re-insert it on the final usage payload so wire
+        # field-absence is never confused with an uninstrumented marker.
+        payload = response.model_dump(exclude_none=True)
+        if "usage" in payload:
+            payload["usage"]["gpu_wall_seconds"] = None
+        return f"data: {json.dumps(payload)}\n\n"
 
     def format_stream_end(self, request: ChatCompletionRequest) -> str:
         """

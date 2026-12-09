@@ -38,6 +38,8 @@ def append_usage_record(
     request_id: str = "",
     provenance: str = "final",
     cache_source: str = "",
+    gpu_timing_s: float | None = None,
+    gpu_timing_basis: str = "unknown",
 ) -> None:
     """Append one JSONL line to ~/.fusion-mlx/usage/usage-YYYYMMDD.jsonl.
 
@@ -48,14 +50,28 @@ def append_usage_record(
         return
     try:
         now = datetime.now(UTC)
+        _prompt = int(prompt_tokens)
+        # #1939: serving-side sanity clamps — cached is a split of the
+        # prompt; the audit line must never carry an impossible pair.
+        _cached = min(int(cached_tokens), _prompt)
         record = {
             "ts": now.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
             "model": model,
-            "prompt_tokens": int(prompt_tokens),
+            "prompt_tokens": _prompt,
             "completion_tokens": int(completion_tokens),
-            "cached_tokens": int(cached_tokens),
-            "total_tokens": int(prompt_tokens) + int(completion_tokens),
+            "cached_tokens": _cached,
+            "total_tokens": _prompt + int(completion_tokens),
+            # #1939: labeled wall-clock basis — duration_s is arrival-to-
+            # finish wall time, never presented as GPU time.
+            "duration_basis": "arrival_wall",
             "duration_s": round(float(duration_s), 3),
+            # #1939: explicit GPU timing leg — None = not instrumented,
+            # distinguishable from a measured zero. gpu_timing_basis names
+            # what the value actually measured (never claimed GPU-exclusive).
+            "gpu_timing_s": (
+                round(float(gpu_timing_s), 3) if gpu_timing_s is not None else None
+            ),
+            "gpu_timing_basis": gpu_timing_basis,
             "finish_reason": finish_reason,
             "request_id": request_id,
             "provenance": provenance,
@@ -90,6 +106,14 @@ def audit_from_completion_summary(request, output, model_name: str) -> None:
             finish_reason=str(getattr(output, "finish_reason", "") or "unknown"),
             request_id=str(getattr(output, "request_id", "") or ""),
             cache_source=str(getattr(output, "cache_source", "") or ""),
+            # #1939: labeled decode wall-clock leg when the scheduler
+            # stamped it; None = not instrumented (explicit marker).
+            gpu_timing_s=getattr(output, "generation_duration_s", None),
+            gpu_timing_basis=(
+                "generation_loop_wall"
+                if getattr(output, "generation_duration_s", None) is not None
+                else "unknown"
+            ),
         )
     except Exception:
         logger.warning("usage audit adapter failed (best-effort)", exc_info=True)
