@@ -1013,10 +1013,29 @@ def _print_startup_banner(args, cors_origins, gc_control, logger):
     if features:
         print(f"  Features: {', '.join(features)}")
     print(f"  Model: {args.model}")
+    # #1929: first-run key UX. Since #350 loopback is NOT anonymous — a serve
+    # boot with no configured key 401s every request with no hint. If the
+    # effective key (argv > staged > env > settings.json auth.api_key) is
+    # absent and anonymous mode is off, print the fix inline so the very
+    # first curl succeeds without reading docs.
+    if not auth_feature and os.environ.get(
+        "FUSION_ALLOW_ANONYMOUS", ""
+    ).strip().lower() not in ("1", "true", "yes"):
+        print("  Auth: no API key configured — requests will be rejected (401).")
+        print("        Set one in ~/.fusion-mlx/settings.json:")
+        print(
+            '          { "auth": { "api_key": "<output of: openssl rand -hex 32>" } }'
+        )
+        print("        Then call:")
+        print("          curl -s http://127.0.0.1:11434/v1/chat/completions \\")
+        print('            -H "Authorization: Bearer $FUSION_MLX_KEY" \\')
+        print("            -H 'Content-Type: application/json' \\")
+        print(
+            '            -d \'{"model":"<model>","messages":'
+            '[{"role":"user","content":"hi"}]}\''
+        )
     if args.mcp_config:
         print(f"MCP config: {args.mcp_config}")
-        import os
-
         os.environ["FUSION_MLX_MCP_CONFIG"] = args.mcp_config
 
 

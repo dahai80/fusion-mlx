@@ -14,6 +14,25 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [Unreleased]
+
+### Fixed
+- DSpark singleton requests prefill once, including long prompts and requests admitted during asynchronous KV cleanup. Requests queued together stay on the batch path.
+- Inkling-2 DSpark no longer seeds an empty or unrelated generation batch, and each request streams from its own acceptance history. Multi-token first chunks now flush immediately.
+- Unloading Inkling-2 closes active DSpark sessions and releases the scheduler's drafter and runtime references.
+
+## [0.10.89] - 2026-12-09 — onboarding start-here path + first-run API key hint
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| First serve boot with no API key configured prints a startup hint (key location + ready-to-copy curl example); suppressed when `FUSION_ALLOW_ANONYMOUS=1` (#1929) | on | `FUSION_ALLOW_ANONYMOUS=1` or configure a key |
+
+### Added
+- **README Start Here section** (#1929, closes #1929): three 2-minute paths (desktop app, serve + curl, agent), a "Will it run on my Mac?" memory-tier table (16GB / 32-64GB / 64GB+), and an Authentication section with the Bearer header example. README_CN.md quick-start synced (ports corrected to 11434).
+- **first-run API key hint at serve boot** (#1929): when auth is enabled but no key is configured, the startup banner prints where to set `~/.fusion-mlx/settings.json auth.api_key` plus a working curl example, instead of the first 401 being the user's only feedback.
+
 ## [0.10.88] - 2026-12-09 — RFC-012 stage 1a usage provenance + TurboQuant kernel fixes
 
 ### Behavior changes this release
@@ -34,12 +53,6 @@ source_of_truth:
 - **TurboQuant fused MSE quantize nondeterminism** (b42d1f52): the vendored mlx_vlm 0.5.0 kernels ran a 2-stage cross-simdgroup norm reduction over a partially uninitialized `sg_norms[8]` scratch array — slot zero-fill before stage 2.
 - **stale-reschedule loop bounded + deferred-prefill dspark recovery** (#1906, closes #1905): concurrent dspark-routed requests admitted with deferred prefill could loop stale reschedules; the loop is bounded and deferred-prefill requests are now recovered.
 - **web model card status badge wrapping** (#1913): long model ids squeezed the badge into one character per line; badge is now `shrink-0 whitespace-nowrap`.
-## [Unreleased]
-
-### Fixed
-- DSpark singleton requests prefill once, including long prompts and requests admitted during asynchronous KV cleanup. Requests queued together stay on the batch path.
-- Inkling-2 DSpark no longer seeds an empty or unrelated generation batch, and each request streams from its own acceptance history. Multi-token first chunks now flush immediately.
-- Unloading Inkling-2 closes active DSpark sessions and releases the scheduler's drafter and runtime references.
 
 ## [0.10.87] - 2026-12-07 — per-request usage audit + preflight phys divergence clamp
 
