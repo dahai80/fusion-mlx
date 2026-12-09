@@ -306,6 +306,10 @@ def _do_abort_request(self, request_id: str) -> bool:
     if self._boundary_snapshot_store is not None:
         self._boundary_snapshot_store.cleanup_request(request_id)
 
+    from .sched_batch import _dflash_release_request
+
+    _dflash_release_request(self, request_id, tokens=None)
+
     # F3 (#0910 audit): close DSpark spec-decode session to prevent
     # generator leak. The session holds a DSpark generator iterator with
     # target+draft model state; without cleanup it leaks on abort.

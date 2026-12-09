@@ -897,6 +897,7 @@ async def chat_completions(
                 ),
                 seed=request.seed,
                 adapters=getattr(request, "adapters", None),
+                chat_template_kwargs=getattr(request, "chat_template_kwargs", None),
             )
             cached = cache.get(_cache_key)
             if cached is not None and _cache_policy != CachePolicy.WRITE_ONLY:

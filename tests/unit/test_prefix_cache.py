@@ -908,6 +908,50 @@ class TestValidateBlockCacheData:
         result = prefix_cache._validate_block_cache_data(cache_data, layer_cache_types)
         assert result is False
 
+    @staticmethod
+    def _tensor(shape):
+        t = MagicMock()
+        t.shape = shape
+        return t
+
+    def test_validate_nstate_non_sliceable_skips_seq_len(self, prefix_cache):
+        """Inkling2 layout: a sliding-window ArraysCache ``__nstate__`` (full
+        1024-token key window) ahead of a 64-token KVCache block slice must
+        validate. Regression for the write-only prefix cache on PR #1921."""
+        window_state = (
+            "__nstate__",
+            "ArraysCache",
+            [self._tensor((1, 4, 1024, 64)), self._tensor((1, 3, 512))],
+        )
+        cache_data = [
+            window_state,
+            (self._tensor((1, 4, 64, 64)), self._tensor((1, 4, 64, 64))),
+            (self._tensor((1, 3, 512)), self._tensor((1, 3, 512))),
+        ]
+        layer_cache_types = ["ArraysCache", "KVCache", "ArraysCache"]
+
+        assert (
+            prefix_cache._validate_block_cache_data(cache_data, layer_cache_types)
+            is True
+        )
+
+    def test_validate_nstate_sliceable_still_checks_seq_len(self, prefix_cache):
+        """Sliceable ``__nstate__`` layers keep the seq_len consistency check."""
+        cache_data = [
+            (self._tensor((1, 8, 64, 64)), self._tensor((1, 8, 64, 64))),
+            (
+                "__nstate__",
+                "MiniMaxM3KVCache",
+                [self._tensor((1, 8, 32, 64)), self._tensor((1, 8, 32, 64))],
+            ),
+        ]
+        layer_cache_types = ["KVCache", "MiniMaxM3KVCache"]
+
+        assert (
+            prefix_cache._validate_block_cache_data(cache_data, layer_cache_types)
+            is False
+        )
+
 
 class TestArraysCacheLastBlockOnly:
     """Tests for ArraysCache last-block-only storage and partial match rejection."""
