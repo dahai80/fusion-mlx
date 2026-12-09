@@ -91,11 +91,11 @@ def _schedule_waiting(
     scheduled = []
     rejected_outputs: list[RequestOutput] = []
 
-    # An admitted DSpark session has no batch row and cannot join a batch.
-    if len(self.running) == 1 and getattr(
-        next(iter(self.running.values())), "_spec_prefill_deferred", False
-    ):
-        return scheduled, rejected_outputs
+    # A live DSpark session owns no batch row, but it does not block
+    # admission: concurrent arrivals take the normal batch path and the
+    # step loop drives the session cycle alongside bg.next() (P2 mixed
+    # mode). Idle-only deferral guarantees new requests never defer into
+    # a second session while one is live.
 
     # Wedge diagnostics (#fusion-drama): rate-limited tick so a silent stall
     # in admission is visible in the log — without this a blocked admission
