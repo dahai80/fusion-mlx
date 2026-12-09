@@ -1,4 +1,5 @@
 import logging
+import time
 from dataclasses import dataclass
 
 import mlx.core as mx
@@ -6,6 +7,31 @@ import mlx.nn as nn
 import mlx.optimizers as optim
 
 logger = logging.getLogger(__name__)
+
+# macOS kills long Metal command buffers with kIOGPUCommandBufferCallback
+# ErrorImpactingInteractivity when WindowServer competes for the GPU (active
+# desktop session). The failed buffer commits nothing, and the lazy MX graph
+# is deterministic, so re-evaluating after a short backoff is safe.
+_METAL_INTERACTIVITY_ERR = "ImpactingInteractivity"
+
+
+def _eval_with_metal_retry(*arrays, attempts=3, backoff=5.0):
+    for i in range(attempts):
+        try:
+            mx.eval(*arrays)
+            return
+        except RuntimeError as e:
+            if _METAL_INTERACTIVITY_ERR not in str(e) or i == attempts - 1:
+                raise
+            wait = backoff * (i + 1)
+            logger.warning(
+                "Metal command buffer killed (ImpactingInteractivity) — "
+                "GPU contended by WindowServer; retry %d/%d in %.0fs",
+                i + 1,
+                attempts - 1,
+                wait,
+            )
+            time.sleep(wait)
 
 
 @dataclass
@@ -378,7 +404,7 @@ class GRPOTrainer:
 
         (loss, mean_ratio), grad = loss_value_and_grad(self.model, all_samples)
         self.optimizer.update(self.model, grad)
-        mx.eval(self.model.parameters(), self.optimizer.state)
+        _eval_with_metal_retry(self.model.parameters(), self.optimizer.state)
 
         mean_reward = sum(all_rewards) / max(len(all_rewards), 1)
         self._reward_history.append(mean_reward)
