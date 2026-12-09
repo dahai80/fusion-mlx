@@ -227,9 +227,7 @@ class OpenAIAdapter(BaseAdapter):
                 # #1939: a server-side abort that still delivers a final
                 # payload reports partial counts as "partial", not "final".
                 provenance=(
-                    "partial"
-                    if (response.finish_reason or "") == "abort"
-                    else "final"
+                    "partial" if (response.finish_reason or "") == "abort" else "final"
                 ),
             ),
             # #1528: echo the accepted per-request speculative override so
