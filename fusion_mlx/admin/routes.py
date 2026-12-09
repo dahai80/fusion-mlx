@@ -110,6 +110,7 @@ from .migrate_route import router as migrate_router
 from .model_manager_route import router as model_manager_router
 from .models_route import router as models_router
 from .ms_download import router as ms_download_router
+from .memory_route import router as memory_router
 from .oq import router as oq_router
 from .pool_route import router as pool_router
 from .preset import router as preset_router
@@ -133,6 +134,7 @@ router.include_router(pool_router)
 from .memory_lease import router as memory_lease_router
 
 router.include_router(memory_lease_router)
+router.include_router(memory_router)
 router.include_router(profile_router)
 router.include_router(preset_router)
 router.include_router(settings_router)
