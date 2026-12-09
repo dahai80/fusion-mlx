@@ -345,7 +345,9 @@ class OpenAIAdapter(BaseAdapter):
         payload = response.model_dump(exclude_none=True)
         if "usage" in payload:
             payload["usage"]["gpu_wall_seconds"] = None
-        return f"data: {json.dumps(payload)}\n\n"
+        # Compact separators match model_dump_json output byte-for-byte
+        # (SSE consumers and tests assert the compact wire format).
+        return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
 
     def format_stream_end(self, request: ChatCompletionRequest) -> str:
         """
