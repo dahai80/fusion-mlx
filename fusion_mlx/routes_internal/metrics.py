@@ -472,6 +472,25 @@ def _render_queue_metrics() -> list[str]:
         )
     except Exception:
         logger.debug("queue metrics render error", exc_info=True)
+    # #1943: in-process training jobs holding a memory lease (the #1911
+    # lease plane counts them via acquire/heartbeat/release). Rendered as
+    # an explicit 0 when the lease plane is not wired (standalone builds,
+    # tests) so dashboards never gap on the series.
+    training_active = 0
+    try:
+        from ..admin.memory_lease import MANAGER as _lease_manager
+
+        training_active = int(_lease_manager.active_count())
+    except Exception:
+        logger.debug("lease-plane training gauge unavailable", exc_info=True)
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_training_active",
+            "gauge",
+            "In-process training jobs holding a memory lease.",
+            training_active,
+        )
+    )
     return lines
 
 

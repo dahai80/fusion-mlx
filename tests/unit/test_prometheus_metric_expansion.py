@@ -209,3 +209,27 @@ def test_no_rapid_mlx_prefix_still_clean():
     body = _render()
     assert "rapid_mlx_" not in body, "stale rapid_mlx_ prefix reintroduced after T17"
     logger.info("rapid_mlx_ prefix still absent after T17 additions")
+
+
+def test_training_active_gauge_renders_zero_without_leases():
+    body = _render()
+    assert "# TYPE fusion_mlx_training_active gauge" in body
+    assert "fusion_mlx_training_active 0" in body
+
+
+def test_training_active_gauge_counts_leased_jobs():
+    # #1943: the gauge value must come from the lease plane, not a counter
+    # internal to the metrics module.
+    from fusion_mlx.admin import memory_lease as ml
+
+    class _FakeManager:
+        def active_count(self):
+            return 2
+
+    original = ml.MANAGER
+    ml.MANAGER = _FakeManager()
+    try:
+        body = _render()
+    finally:
+        ml.MANAGER = original
+    assert "fusion_mlx_training_active 2" in body
