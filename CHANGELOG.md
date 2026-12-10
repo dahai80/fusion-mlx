@@ -21,6 +21,11 @@ source_of_truth:
 - Inkling-2 DSpark no longer seeds an empty or unrelated generation batch, and each request streams from its own acceptance history. Multi-token first chunks now flush immediately.
 - Unloading Inkling-2 closes active DSpark sessions and releases the scheduler's drafter and runtime references.
 
+## [0.10.93] - 2026-12-10 — training_active Prometheus gauge from the lease plane
+
+### Added
+- **`fusion_mlx_training_active` gauge** (#1943, closes #1943): /metrics now exposes the number of in-process training jobs holding a memory lease (#1911 lease plane, `MANAGER.active_count()`), so ops dashboards can see when a GRPO/DPO/SFT job is resident alongside serving. Rendered as an explicit 0 when the lease plane is not wired, so the series never gaps. Tests in `tests/unit/test_prometheus_metric_expansion.py`.
+
 ## [0.10.89] - 2026-12-09 — onboarding start-here path + first-run API key hint
 
 ### Behavior changes this release
