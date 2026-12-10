@@ -104,6 +104,7 @@ from .hf_download import router as hf_download_router
 from .hf_upload import router as hf_upload_router
 from .html_routes import router as html_router
 from .logs import router as logs_router
+from .memory_route import router as memory_router
 
 # Migration wizard router — callers: macOS MigrationWizardScreen; API: /admin/api/migrate/*
 from .migrate_route import router as migrate_router
@@ -133,6 +134,7 @@ router.include_router(pool_router)
 from .memory_lease import router as memory_lease_router
 
 router.include_router(memory_lease_router)
+router.include_router(memory_router)
 router.include_router(profile_router)
 router.include_router(preset_router)
 router.include_router(settings_router)

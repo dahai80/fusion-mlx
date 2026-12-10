@@ -56,6 +56,11 @@ source_of_truth:
 ### Added
 - **memory lease protocol** (#1911, closes #1911): trainer acquires a lease (GB requested + hard minimum) before a memory-heavy phase, heartbeats per step, releases when done. TTL (default 30s, `FUSION_MLX_LEASE_TTL_S`) + dead-pid sweep auto-releases stuck leases. Heartbeat returns a directive ladder: RUN (free >= granted) / THROTTLE (sleep `FUSION_MLX_LEASE_THROTTLE_MS`) / SOFT_PAUSE (reclaimable MLX cache covers the gap, poll until recovery) / PREEMPT (raise, job fails visibly). Acquire denies with 503 when free wired headroom < min_gb. In-process step gate in the fine-tune progress callback applies directives without any HTTP round-trip. Prometheus gauge `fusion_mlx_memory_leases_active`. 13 unit tests in `tests/unit/test_memory_lease_1911.py`.
 
+## [0.10.92] - 2026-12-10 — admin memory limits readout API
+
+### Added
+- **`GET /admin/api/memory/limits`** (#1946, closes #1914): read-only snapshot for external tooling and ops dashboards — total/available RAM, iogpu_wired_limit, effective Metal cap, engine wired limit, fusion-mlx wired-limit request, the `FUSION_MLX_WIRED_HEADROOM_GB` knob name, and the SSD cold-KV settings keys. No mutation surface; auth follows the existing admin API rules. Tests in `tests/unit/test_memory_limits_api_1914.py`.
+
 ## [0.10.88] - 2026-12-09 — RFC-012 stage 1a usage provenance + TurboQuant kernel fixes
 
 ### Behavior changes this release
