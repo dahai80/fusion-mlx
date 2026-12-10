@@ -20,6 +20,7 @@ source_of_truth:
 - DSpark singleton requests prefill once, including long prompts and requests admitted during asynchronous KV cleanup. Requests queued together stay on the batch path.
 - Inkling-2 DSpark no longer seeds an empty or unrelated generation batch, and each request streams from its own acceptance history. Multi-token first chunks now flush immediately.
 - Unloading Inkling-2 closes active DSpark sessions and releases the scheduler's drafter and runtime references.
+- A prefill killed by macOS with Metal `ImpactingInteractivity` (GPU contended by WindowServer while the desktop is in use) is re-prefilled from scratch up to 2 times (1s/2s backoff) instead of failing the request. The partial cache is discarded, because MLX does not recompute a failed command buffer on a second `mx.eval`.
 
 ## [0.10.93] - 2026-12-10 — training_active Prometheus gauge from the lease plane
 
