@@ -38,6 +38,12 @@ source_of_truth:
 - **README Start Here section** (#1929, closes #1929): three 2-minute paths (desktop app, serve + curl, agent), a "Will it run on my Mac?" memory-tier table (16GB / 32-64GB / 64GB+), and an Authentication section with the Bearer header example. README_CN.md quick-start synced (ports corrected to 11434).
 - **first-run API key hint at serve boot** (#1929): when auth is enabled but no key is configured, the startup banner prints where to set `~/.fusion-mlx/settings.json auth.api_key` plus a working curl example, instead of the first 401 being the user's only feedback.
 
+## [0.10.94] - 2026-12-10 — real-weights perplexity eval endpoint + quant-variant discovery
+
+### Added
+- **`POST /admin/api/eval/ppl`** (#1948, closes #1947): loads the requested model for real (weights on disk, no metadata shortcuts) and computes windowed perplexity (non-overlapping 2048-token windows, fp32 log-softmax) over a built-in vendored wikitext-2 validation prefix (CC BY-SA 3.0, `fusion_mlx/eval_data/`) or a caller-supplied dataset path. Orchestration: the #1911 lease plane grants an exclusive load for the eval window; the model is dropped and the lease released in a `finally`. `LeaseDenied` surfaces as 503.
+- **`GET /admin/api/eval/quant-variants?model=`** (#1948): discovers quantization variants by scanning model directories and reading each `config.json` (`quantized`/`bits`/`group_size`) — never guessed from directory names; broken configs are skipped.
+
 ## [0.10.90] - 2026-12-09 — env-tunable Metal wired-limit headroom
 
 ### Behavior changes this release
