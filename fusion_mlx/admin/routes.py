@@ -129,15 +129,17 @@ router.include_router(grammar_router)
 router.include_router(models_router)
 router.include_router(model_manager_router)
 router.include_router(pool_router)
+# #1914 part 3 (#1947): real-weights ppl eval + quant-variant discovery.
+from .eval_route import router as eval_router
+
 # #1911: training memory lease protocol (acquire/heartbeat/release) +
 # directive ladder consumed by the in-process step gate and fusion-trainer.
 from .memory_lease import router as memory_lease_router
 
-# #1914 part 3 (#1947): real-weights ppl eval + quant-variant discovery.
-from .eval_route import router as eval_router
-
 router.include_router(memory_lease_router)
 router.include_router(eval_router)
+# #1914: memory limits readout for external tooling.
+router.include_router(memory_router)
 router.include_router(profile_router)
 router.include_router(preset_router)
 router.include_router(settings_router)
