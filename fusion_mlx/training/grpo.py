@@ -5,33 +5,31 @@ from dataclasses import dataclass
 import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
+from mlx.utils import tree_map
 
 logger = logging.getLogger(__name__)
 
 # macOS kills long Metal command buffers with kIOGPUCommandBufferCallback
 # ErrorImpactingInteractivity when WindowServer competes for the GPU (active
-# desktop session). The failed buffer commits nothing, and the lazy MX graph
-# is deterministic, so re-evaluating after a short backoff is safe.
+# desktop session). Re-running ``mx.eval`` on the same graph is NOT a retry:
+# MLX marks arrays evaluated (and detaches their graph) as soon as they are
+# encoded into a command buffer, and the buffer error only surfaces at the
+# next synchronize. A second eval therefore returns immediately with whatever
+# the killed buffer left behind. Worse, ``optimizer.update`` has already
+# swapped the model's trainable parameters and the optimizer state for the
+# new (now poisoned) arrays, so the previous values are gone. The only safe
+# retry is: snapshot trainable params + optimizer state before the step,
+# restore them after a kill, and recompute loss/grad/update from scratch.
 _METAL_INTERACTIVITY_ERR = "ImpactingInteractivity"
 
 
-def _eval_with_metal_retry(*arrays, attempts=3, backoff=5.0):
-    for i in range(attempts):
-        try:
-            mx.eval(*arrays)
-            return
-        except RuntimeError as e:
-            if _METAL_INTERACTIVITY_ERR not in str(e) or i == attempts - 1:
-                raise
-            wait = backoff * (i + 1)
-            logger.warning(
-                "Metal command buffer killed (ImpactingInteractivity) — "
-                "GPU contended by WindowServer; retry %d/%d in %.0fs",
-                i + 1,
-                attempts - 1,
-                wait,
-            )
-            time.sleep(wait)
+def _is_metal_interactivity_kill(exc):
+    return isinstance(exc, RuntimeError) and _METAL_INTERACTIVITY_ERR in str(exc)
+
+
+def _eval_train_step(*arrays):
+    # The optimizer-step eval; the one Metal sync point a kill surfaces at.
+    mx.eval(*arrays)
 
 
 @dataclass
@@ -370,6 +368,50 @@ class GRPOTrainer:
         mean_ratio = mx.mean(mx.stack(ratios))
         return loss, mean_ratio
 
+    def _snapshot_train_state(self):
+        # MLX arrays are immutable, so holding references to the current
+        # (evaluated) arrays is a full snapshot; tree_map only copies the
+        # containers, which optimizer.update mutates in place.
+        params = tree_map(lambda x: x, self.model.trainable_parameters())
+        state = tree_map(lambda x: x, self.optimizer.state)
+        # Materialize first: on the very first step the LoRA init and the
+        # optimizer scalars may still be lazy and would otherwise be
+        # evaluated (and poisoned) inside the step that gets killed.
+        mx.eval(params, state)
+        return params, state
+
+    def _restore_train_state(self, snapshot):
+        params, state = snapshot
+        self.model.update(params)
+        self.optimizer.state = tree_map(lambda x: x, state)
+
+    def _step_with_metal_retry(self, step_fn, attempts=3, backoff=5.0):
+        # Whole-step retry on a Metal ImpactingInteractivity kill: restore the
+        # pre-step params/optimizer state, then recompute loss, grads and the
+        # update. On final failure the pre-step state is restored before the
+        # error propagates, so a saved adapter is never the poisoned one.
+        snapshot = self._snapshot_train_state()
+        for i in range(attempts):
+            try:
+                return step_fn()
+            except RuntimeError as e:
+                if not _is_metal_interactivity_kill(e):
+                    raise
+                self._restore_train_state(snapshot)
+                mx.clear_cache()
+                if i == attempts - 1:
+                    raise
+                wait = backoff * (i + 1)
+                logger.warning(
+                    "Metal command buffer killed (ImpactingInteractivity) — "
+                    "GPU contended by WindowServer; restored pre-step "
+                    "params/optimizer state, recomputing step %d/%d in %.0fs",
+                    i + 1,
+                    attempts - 1,
+                    wait,
+                )
+                time.sleep(wait)
+
     def train_step(self, prompts_batch):
         # One GRPO step over a batch of prompts. Samples completions, queries
         # rewards, computes advantages + reference logprobs, then takes one
@@ -410,11 +452,17 @@ class GRPOTrainer:
         # the engine. Each probe also flushes a pending abort request.
         from .abort import check_generation_memory
 
-        check_generation_memory(self.job_id, cfg.generation_free_floor_gb)
-        (loss, mean_ratio), grad = loss_value_and_grad(self.model, all_samples)
-        self.optimizer.update(self.model, grad)
-        check_generation_memory(self.job_id, cfg.generation_free_floor_gb)
-        _eval_with_metal_retry(self.model.parameters(), self.optimizer.state)
+        def _optimizer_step():
+            check_generation_memory(self.job_id, cfg.generation_free_floor_gb)
+            (loss, mean_ratio), grad = loss_value_and_grad(self.model, all_samples)
+            self.optimizer.update(self.model, grad)
+            check_generation_memory(self.job_id, cfg.generation_free_floor_gb)
+            _eval_train_step(
+                self.model.parameters(), self.optimizer.state, loss, mean_ratio
+            )
+            return loss, mean_ratio
+
+        loss, mean_ratio = self._step_with_metal_retry(_optimizer_step)
 
         mean_reward = sum(all_rewards) / max(len(all_rewards), 1)
         self._reward_history.append(mean_reward)
