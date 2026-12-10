@@ -62,7 +62,7 @@
   "patches/inkling2/omlx_impl/loopcd.py": "c0e9cbddc2e286627cdebb6f306e5934ae287f8f25a3b833e92ca7d276a8fd55",
   "patches/inkling2/omlx_impl/m1_verify_mma.py": "f0826ced4ae3ace8f0c323382c0ce02f26f28165c197fcb2114fce26d3f7122c",
   "patches/inkling2/omlx_impl/m1_verify_qmv.py": "372f331cb70493e1ae63d1cb08c4ed2062b1baf0991eddecf18863c51c3d51e6",
-  "patches/inkling2/omlx_impl/model.py": "2d7b2d3e13594cbae49ecef7f63660baf838388d260f01c7a142fe7816acab97",
+  "patches/inkling2/omlx_impl/model.py": "75df7f12c6e2b3bf56430644d795793ee7fbf192c5a0ede8a01eea3c7afaa282",
   "patches/inkling2/omlx_impl/moe_routes.py": "1a11c6f6d0cad8b2c7964cb38e17b0efaade5b86000f87b0a558f7c8e6984c83",
   "patches/inkling2/omlx_impl/moe_slot_cache.py": "bd2a17f479ddc1f138a062d000998ac1dc1bd61d3505a300b716e80e87ac1bf7",
   "patches/inkling2/omlx_impl/moe_verify_gather.py": "a077483b6fdbd2a42dd744ad17fdc5f532b6f77485c62a8ed3c7250817d05579",

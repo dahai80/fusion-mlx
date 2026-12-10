@@ -21,6 +21,10 @@ from typing import Any
 
 import mlx.core as mx
 
+# Env-gated per-chunk prefill timing (diagnostics only): logs model+eval
+# wall time per prefill chunk so compute vs scheduler glue is separable.
+_PREFILL_PROF = os.environ.get("FUSION_MLX_PREFILL_PROF", "") == "1"
+
 from ..exceptions import PrefillMemoryExceededError
 from ..prefill_progress import get_prefill_tracker
 from ..request import Request, RequestOutput, RequestStatus
@@ -752,11 +756,20 @@ def _step_prefill_chunk(self, state: _PrefillState) -> bool:
     # prefill_oom_retries counter caps at 1 so a persistent OOM propagates
     # to the exception handler → 507 instead of an EXC_BAD_ACCESS crash.
     try:
+        if _PREFILL_PROF:
+            _prof_t0 = time.perf_counter()
         out = self.model(chunk, cache=state.cache, **chunk_kwargs)
         eval_targets = [c.state for c in state.cache]
         if capture_slice is not None and getattr(out, "hidden_states", None):
             eval_targets.extend(out.hidden_states)
         mx.eval(eval_targets)
+        if _PREFILL_PROF:
+            logger.info(
+                "prefill-prof chunk=%d model+eval=%.1fms req=%s",
+                n,
+                (time.perf_counter() - _prof_t0) * 1000,
+                state.request.request_id[:8],
+            )
     except (MemoryError, RuntimeError) as _oom_exc:
         _oom_msg = str(_oom_exc).lower()
         _is_oom = isinstance(_oom_exc, MemoryError) or any(

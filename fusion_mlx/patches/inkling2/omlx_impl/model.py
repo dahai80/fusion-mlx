@@ -26,6 +26,7 @@ from typing import Any
 
 import mlx.core as mx
 import mlx.nn as nn
+import os
 import numpy as np
 from mlx_lm.models.base import BaseModelArgs
 from mlx_lm.models.cache import ArraysCache, KVCache
@@ -1060,6 +1061,21 @@ def _cumsum(xs):
 # every new chunk length would otherwise retrace all layers.
 _COMPILED_MAX_TOKENS = 16
 
+
+def _compiled_prefill_max_tokens() -> int:
+    # Env-gated extension of the compiled-stage threshold to prefill chunks.
+    # Only the pre/post callable selection follows this limit; the conv-state
+    # copy semantics and the verify-rollback capture below stay keyed on
+    # _COMPILED_MAX_TOKENS, because aliasing a prefill chunk's tail window
+    # into the state (instead of copying it) corrupts the next visit. Default
+    # equals _COMPILED_MAX_TOKENS so stock behavior is unchanged.
+    raw = os.environ.get("FUSION_INKLING2_PREFILL_COMPILE_MAX_TOKENS", "")
+    try:
+        value = int(raw)
+    except ValueError:
+        return _COMPILED_MAX_TOKENS
+    return max(_COMPILED_MAX_TOKENS, value)
+
 # Decode and verify forwards queue every this many layer visits. Each visit is
 # many small dependent ops, so building a forward's graph takes the host a few
 # ms; queuing early lets the GPU run one visit while the host builds the next.
@@ -1298,9 +1314,10 @@ class Inkling2Layer(nn.Module):
         if bank is not None:
             _bf16_loop_weights(self)
         compiled = length <= _COMPILED_MAX_TOKENS
+        ops_compiled = length <= _compiled_prefill_max_tokens()
         if compiled and length > 1 and is_row_exact_armed():
             pre, post = self._pre_exact, self._post_exact
-        elif compiled:
+        elif ops_compiled:
             pre, post = self._pre_compiled, self._post_compiled
         else:
             pre, post = self._pre, self._post
