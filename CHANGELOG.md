@@ -44,6 +44,18 @@ source_of_truth:
 ### Added
 - **`FUSION_MLX_WIRED_HEADROOM_GB` env knob** (#1930, closes #1930): `pool/memory_enforcer.py` `_WIRED_LIMIT_KERNEL_HEADROOM_BYTES` was a compile-time constant; hosts running heavy training alongside the engine could not raise it without a code edit. Now read once at import (GB, fractional values allowed); unit test covers override + restore in `tests/unit/test_memory_enforcer_ceiling.py`.
 
+## [0.10.91] - 2026-12-09 — training memory lease protocol
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| New admin endpoints `POST /api/memory/lease/acquire`, `POST /api/memory/lease/{id}/heartbeat`, `DELETE /api/memory/lease/{id}` (admin-gated) coordinate fine-tune jobs with engine memory via short leases (#1911) | dormant (no lease = no effect) | do not issue leases |
+| Fine-tune progress callback consults the lease gate between steps; raises `MemoryLeasePreempted` when the directive is PREEMPT | dormant (no lease = no-op) | do not issue leases |
+
+### Added
+- **memory lease protocol** (#1911, closes #1911): trainer acquires a lease (GB requested + hard minimum) before a memory-heavy phase, heartbeats per step, releases when done. TTL (default 30s, `FUSION_MLX_LEASE_TTL_S`) + dead-pid sweep auto-releases stuck leases. Heartbeat returns a directive ladder: RUN (free >= granted) / THROTTLE (sleep `FUSION_MLX_LEASE_THROTTLE_MS`) / SOFT_PAUSE (reclaimable MLX cache covers the gap, poll until recovery) / PREEMPT (raise, job fails visibly). Acquire denies with 503 when free wired headroom < min_gb. In-process step gate in the fine-tune progress callback applies directives without any HTTP round-trip. Prometheus gauge `fusion_mlx_memory_leases_active`. 13 unit tests in `tests/unit/test_memory_lease_1911.py`.
+
 ## [0.10.88] - 2026-12-09 — RFC-012 stage 1a usage provenance + TurboQuant kernel fixes
 
 ### Behavior changes this release

@@ -1486,6 +1486,24 @@ def _render_moe_shared_cache_metrics() -> list[str]:
     return lines
 
 
+def _render_memory_lease_metrics() -> list[str]:
+    # #1911: active training memory leases — observability parity with the
+    # other admin planes (admission, tier budget, watchdog).
+    try:
+        from ..admin.memory_lease import MANAGER
+
+        active = MANAGER.active_count()
+    except Exception:
+        logger.debug("memory lease metrics render error", exc_info=True)
+        return []
+    return _fmt_metric(
+        "fusion_mlx_memory_leases_active",
+        "gauge",
+        "Active training memory leases (#1911).",
+        active,
+    )
+
+
 def _render_lifespan_metrics() -> list[str]:
     lines: list[str] = []
     try:
@@ -2179,6 +2197,7 @@ def render_prometheus_metrics() -> str:
     lines.extend(_render_pacing_metrics())
     lines.extend(_render_moe_shared_cache_metrics())
     lines.extend(_render_lifespan_metrics())
+    lines.extend(_render_memory_lease_metrics())
     lines.extend(_render_latency_histograms())
     return "\n".join(lines) + "\n"
 

@@ -162,6 +162,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # routing: it turns the per-request usage audit log on/off and never
         # changes which model loads or which parser fires.
         "FUSION_MLX_USAGE_AUDIT",
+        # #1911: training memory lease knobs (memory_lease.py). Coordination
+        # timing knobs, not routing: TTL + throttle cadence for the lease
+        # protocol; which model loads or which parser fires never changes.
+        "FUSION_MLX_LEASE_TTL_S",
+        "FUSION_MLX_LEASE_THROTTLE_MS",
         # GPU heartbeat submit interval (server.py). Metal residency-keep
         # tuning knob, not routing: it paces no-op submits between requests
         # to avoid re-materialization stalls on shared hosts. Which model
