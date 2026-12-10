@@ -225,6 +225,38 @@ def _fine_tune_service_if_running():
         return None
 
 
+def _active_training_job_ids() -> list[str]:
+    # #1949: job ids registered in the cooperative-abort registry (GRPO/RFT
+    # and any future in-process trainer). Service-agnostic complement to
+    # _fine_tune_service_if_running for the #1205 fatal-grace decision.
+    try:
+        from ..training.abort import active_jobs
+
+        return [jid for jid, _svc in active_jobs()]
+    except Exception:
+        return []
+
+
+def _interrupt_grpo_jobs() -> None:
+    # #1949: pre-exit mark — persist RUNNING GRPO jobs as cancelled so a
+    # restart does not see phantom RUNNING jobs (mirrors the #1205 fine-tune
+    # interrupt hook). Best-effort by fatal-hook contract.
+    try:
+        from ..admin import fine_tune_route
+
+        svc = getattr(fine_tune_route, "_grpo_service", None)
+        if svc is None:
+            return
+        marked = svc.interrupt_active_jobs()
+        if marked:
+            logger.warning(
+                "Fatal pre-exit: marked %d RUNNING GRPO job(s) cancelled (#1949)",
+                marked,
+            )
+    except Exception:
+        logger.debug("grpo interrupt fatal hook failed", exc_info=True)
+
+
 def _format_gb(b: int) -> str:
     """Format bytes as GB string."""
     return f"{b / 1024**3:.1f}GB"
@@ -1884,7 +1916,7 @@ class ProcessMemoryEnforcer:
             and self._unrecoverable_polls
             >= _UNRECOVERABLE_POLL_THRESHOLD + _UNRECOVERABLE_FATAL_THRESHOLD
         ):
-            # #1205: never hard-exit while a fine-tune job is in flight until
+            # #1205: never hard-exit while a training job is in flight until
             # the training-grace window has elapsed — the job is hours of GPU
             # work whose periodic checkpoint (steps_per_save cadence, written
             # by mlx_lm train()) is the only recoverable state; os._exit
@@ -1892,19 +1924,28 @@ class ProcessMemoryEnforcer:
             # a truly wedged trainer still exits), and register a pre-exit
             # hook that marks the job interrupted in the persisted store so
             # #1182's init_adapter_path resume can find it after restart.
+            # #1949: the grace must also cover jobs registered in the
+            # cooperative-abort registry (GRPO/RFT/...) — the fine-tune
+            # service lookup alone left a GRPO rollout with no grace window,
+            # so fatal-exit raced the cooperative abort flag and killed the
+            # engine before the job could fail cleanly at a probe point.
             svc = _fine_tune_service_if_running()
-            if svc is not None and svc.has_active_job():
+            registry_jobs = _active_training_job_ids()
+            if (svc is not None and svc.has_active_job()) or registry_jobs:
                 if not getattr(self, "_training_grace_logged", False):
                     self._training_grace_logged = True
                     from ..utils.fatal import register_fatal_hook
 
-                    register_fatal_hook(svc.interrupt_active_job)
+                    if svc is not None and svc.has_active_job():
+                        register_fatal_hook(svc.interrupt_active_job)
+                    if registry_jobs:
+                        register_fatal_hook(_interrupt_grpo_jobs)
                     logger.critical(
-                        "UNRECOVERABLE memory pressure WITH fine-tune job "
+                        "UNRECOVERABLE memory pressure WITH training job "
                         "in flight: deferring fatal exit up to %ds so the "
-                        "trainer's periodic adapter checkpoint can land "
-                        "(job will be marked interrupted; resume via "
-                        "init_adapter_path, issue #1205)",
+                        "cooperative abort can land at the next in-step "
+                        "probe / checkpoint (job will be marked interrupted "
+                        "pre-exit; #1205/#1949)",
                         _TRAINING_GRACE_POLLS,
                     )
                 if self._unrecoverable_polls < (

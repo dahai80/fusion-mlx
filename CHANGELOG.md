@@ -25,6 +25,18 @@ source_of_truth:
 
 ### Added
 - **`fusion_mlx_training_active` gauge** (#1943, closes #1943): /metrics now exposes the number of in-process training jobs holding a memory lease (#1911 lease plane, `MANAGER.active_count()`), so ops dashboards can see when a GRPO/DPO/SFT job is resident alongside serving. Rendered as an explicit 0 when the lease plane is not wired, so the series never gaps. Tests in `tests/unit/test_prometheus_metric_expansion.py`.
+## [0.10.95] - 2026-12-10 — GRPO in-step memory probes + enforcer fatal-grace coverage
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| GRPO `train_step` now runs the #1877 memory/abort probe after sample collection (before the gradient graph) and after the optimizer update (before the eval) | on | none — probes are read-only checks that raise the same `TrainingAbortedError` the rollout probes raise |
+| Unrecoverable memory pressure defers fatal-exit for any job registered in the cooperative-abort registry (GRPO/RFT), not only fine-tune jobs (#1205 grace extended) | on | `FUSION_TRAINING_FATAL_GRACE_POLLS=0` removes the grace window entirely |
+
+### Fixed
+- **GRPO in-step memory probes** (#1949, closes #1949): the #1877 in-iteration probe only ran inside the rollout token loop. Ref-logprob scoring, gradient graph construction and the optimizer eval allocate the bulk of a step's working set unprobed, and a pending cooperative-abort request sat unread until the next iteration boundary — after the enforcer had already fatal-exited the whole engine, killing unrelated serving state. Two probes now fire inside `train_step` (post-collection / pre-gradient-graph and post-update / pre-eval); each also flushes a pending abort request mid-step.
+- **Fatal-grace covers registry training jobs** (#1949): the #1205 unrecoverable-pressure grace window consulted only the fine-tune service, so a GRPO job in flight got no deferral and no pre-exit mark. The grace now also fires when the training-abort registry has active jobs; a pre-exit hook marks RUNNING GRPO jobs cancelled in the persisted store (`GRPOService.interrupt_active_jobs`, no queue pull) so a restart does not see phantom RUNNING jobs.
 
 ## [0.10.89] - 2026-12-09 — onboarding start-here path + first-run API key hint
 
