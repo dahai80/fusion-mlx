@@ -229,6 +229,22 @@ class GRPOService:
             return True
         return False
 
+    def interrupt_active_jobs(self) -> int:
+        # #1949: pre-exit mark for the enforcer fatal hook — persist RUNNING
+        # jobs as cancelled WITHOUT pulling the next job off the queue
+        # (cancel_job would start it; the process is about to exit).
+        marked = 0
+        for job in self._jobs.values():
+            if job.status == JobStatus.RUNNING:
+                job.status = JobStatus.CANCELLED
+                job.terminal = True
+                job.finished_at = time.time()
+                marked += 1
+        if marked:
+            self._current_job_id = None
+            self._persist_jobs()
+        return marked
+
     def delete_job(self, job_id: str) -> bool:
         job = self._jobs.get(job_id)
         if job is None:

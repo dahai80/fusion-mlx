@@ -402,8 +402,18 @@ class GRPOTrainer:
                     sample["ref_logprobs"] = list(ref_per_token)
                 all_samples.append(sample)
 
+        # #1949: probes inside the step. The #1877 rollout probes stop once
+        # sampling ends, but ref-logprob scoring, gradient graph construction
+        # and the optimizer eval allocate the bulk of the step's working set
+        # unprobed — a pending cooperative-abort request sat unread until the
+        # next iteration boundary, after the enforcer had already fatal-exited
+        # the engine. Each probe also flushes a pending abort request.
+        from .abort import check_generation_memory
+
+        check_generation_memory(self.job_id, cfg.generation_free_floor_gb)
         (loss, mean_ratio), grad = loss_value_and_grad(self.model, all_samples)
         self.optimizer.update(self.model, grad)
+        check_generation_memory(self.job_id, cfg.generation_free_floor_gb)
         _eval_with_metal_retry(self.model.parameters(), self.optimizer.state)
 
         mean_reward = sum(all_rewards) / max(len(all_rewards), 1)
