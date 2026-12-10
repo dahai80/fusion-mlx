@@ -112,6 +112,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
     {
         "FUSION_MLX_DISABLE_VERSION_CHECK",  # opt-out of version check
         "FUSION_MLX_PROFILE_VERBOSE",  # debug verbosity for profile logs
+        # #1941: env-gated per-chunk prefill timing in sched_batch. Diagnostics
+        # logging toggle only — which model loads or which parser fires never
+        # depends on it.
+        "FUSION_MLX_PREFILL_PROF",
         # #1607: static model catalog directory override (fusion-models-hub
         # catalog/models). Metadata source path only — no routing: model
         # selection, parser, and tier decisions never depend on it. Read by
