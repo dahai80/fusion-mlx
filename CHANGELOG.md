@@ -7,14 +7,16 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.63
-updated: 2026-11-13
+version: 0.10.96
+updated: 2026-12-11
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 ## [Unreleased]
+
+## [0.10.96] - 2026-12-11 — Metal ImpactingInteractivity recovery (prefill + GRPO step)
 
 ### Fixed
 - GRPO: a Metal `ImpactingInteractivity` kill during the optimizer step now restores the pre-step LoRA params and optimizer state and recomputes the whole step. The #1923 retry only re-ran `mx.eval`, which MLX treats as a no-op on already-encoded arrays, so the killed step's partial params and Adam state were kept.
