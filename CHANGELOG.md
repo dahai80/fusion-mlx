@@ -17,6 +17,7 @@ source_of_truth:
 ## [Unreleased]
 
 ### Fixed
+- GRPO: a Metal `ImpactingInteractivity` kill during the optimizer step now restores the pre-step LoRA params and optimizer state and recomputes the whole step. The #1923 retry only re-ran `mx.eval`, which MLX treats as a no-op on already-encoded arrays, so the killed step's partial params and Adam state were kept.
 - DSpark singleton requests prefill once, including long prompts and requests admitted during asynchronous KV cleanup. Requests queued together stay on the batch path.
 - Inkling-2 DSpark no longer seeds an empty or unrelated generation batch, and each request streams from its own acceptance history. Multi-token first chunks now flush immediately.
 - Unloading Inkling-2 closes active DSpark sessions and releases the scheduler's drafter and runtime references.

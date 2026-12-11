@@ -49,7 +49,15 @@ def _make_trainer(job_id="job-1949"):
         },
     )()
     cfg = GRPOConfig(temperature=0.0, repetition_penalty=1.0)
-    model = type("M", (), {"parameters": lambda self: {}})()
+    model = type(
+        "M",
+        (),
+        {
+            "parameters": lambda self: {},
+            "trainable_parameters": lambda self: {},
+            "update": lambda self, params: None,
+        },
+    )()
     return GRPOTrainer(
         model=model, tokenizer=tok, model_path="", config=cfg, job_id=job_id
     )
@@ -81,7 +89,7 @@ def _stub_step(trainer, monkeypatch, record):
     monkeypatch.setattr(gmod.nn, "value_and_grad", _fake_value_and_grad)
     monkeypatch.setattr(trainer.optimizer, "update", lambda *a: None)
     monkeypatch.setattr(
-        gmod, "_eval_with_metal_retry", lambda *a: record.append("eval") or None
+        gmod, "_eval_train_step", lambda *a: record.append("eval") or None
     )
 
 
