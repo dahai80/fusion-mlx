@@ -16,6 +16,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Fixed
+- N-gram speculative decode now seeds the suffix drafter with the request prompt tail at request start (`FUSION_NGRAM_SPEC_PROMPT_SEED_TOKENS`, default 16384, 0 = off). Previously the drafter started empty per request and only learned from generated output, so long-ctx workloads whose output echoes prompt phrasing (summarization, RAG) never cleared the D1 break-even and speculation stayed paused. CPU-side indexing only; lossless verify unchanged.
+
 ## [0.10.96] - 2026-12-11 — Metal ImpactingInteractivity recovery (prefill + GRPO step)
 
 ### Fixed
