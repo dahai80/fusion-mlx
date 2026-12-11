@@ -46,6 +46,54 @@ from .types import (
     _PrefillState,
 )
 
+# macOS kills a Metal command buffer with kIOGPUCommandBufferCallbackError
+# ImpactingInteractivity when WindowServer needs the GPU (active desktop
+# session). MLX marks arrays evaluated as soon as they are encoded and only
+# raises the buffer error at the synchronize, so the failed chunk's cache
+# writes are lost and a second mx.eval on the same arrays is a silent no-op.
+# Re-running the forward is not safe either: the cache offsets already
+# advanced. The only correct retry is a cold re-prefill with a fresh cache.
+_METAL_INTERACTIVITY_ERR = "ImpactingInteractivity"
+_PREFILL_INTERACTIVITY_RETRIES = 2
+_PREFILL_INTERACTIVITY_BACKOFF_S = 1.0
+
+
+def _requeue_prefill_after_metal_kill(self, request: Request, exc: Exception) -> bool:
+    if _METAL_INTERACTIVITY_ERR not in str(exc):
+        return False
+    rid = request.request_id
+    if request.specprefill_indices is not None or request.vlm_inputs_embeds is not None:
+        return False
+    if request.prefill_interactivity_retries >= _PREFILL_INTERACTIVITY_RETRIES:
+        logger.error(
+            "prefill for %s killed by Metal ImpactingInteractivity; "
+            "retries exhausted (%d)",
+            rid,
+            request.prefill_interactivity_retries,
+        )
+        return False
+    request.prefill_interactivity_retries += 1
+    wait = _PREFILL_INTERACTIVITY_BACKOFF_S * request.prefill_interactivity_retries
+    logger.warning(
+        "prefill for %s killed by Metal ImpactingInteractivity (GPU contended "
+        "by WindowServer); cold re-prefill %d/%d in %.1fs",
+        rid,
+        request.prefill_interactivity_retries,
+        _PREFILL_INTERACTIVITY_RETRIES,
+        wait,
+    )
+    self._release_paged_cache_for_request(rid)
+    get_prefill_tracker().remove(rid)
+    _sync_and_clear_cache()
+    request.prompt_cache = None
+    request.block_table = None
+    request.cached_tokens = 0
+    request.remaining_tokens = request.prompt_token_ids
+    request.status = RequestStatus.WAITING
+    time.sleep(wait)
+    self.waiting.appendleft(request)
+    return True
+
 
 def _block_drafter_for(model: Any) -> Any | None:
     if model is None:
@@ -1281,8 +1329,10 @@ def _advance_chunked_prefills(
             self._prefill_states.pop(rid, None)
             continue
         except RuntimeError as e:
-            logger.error("Chunked prefill failed for %s: %s", rid, e)
             self._prefill_states.pop(rid, None)
+            if _requeue_prefill_after_metal_kill(self, request, e):
+                continue
+            logger.error("Chunked prefill failed for %s: %s", rid, e)
             self._release_paged_cache_for_request(rid)
             self.requests.pop(rid, None)
             get_prefill_tracker().remove(rid)

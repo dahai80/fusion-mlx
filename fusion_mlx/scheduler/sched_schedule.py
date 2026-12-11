@@ -28,6 +28,7 @@ from .helpers import (
     make_model_prompt_cache,
 )
 from .monkeypatches import _register_uid_rows
+from .sched_batch import _requeue_prefill_after_metal_kill
 from .sched_cache import _turboquant_eligible
 
 # Module-level alias so Scheduler.__init__ can fall back to mlx-lm's default
@@ -964,6 +965,8 @@ def _schedule_waiting(
                 except _PrefillAbortedError:
                     raise
                 except RuntimeError as e:
+                    if _requeue_prefill_after_metal_kill(self, request, e):
+                        continue
                     # Hard memory limit hit on the first chunk.
                     # _step_prefill_chunk updates the PrefillProgressTracker
                     # before the limit check, so without this catch the
@@ -1017,6 +1020,10 @@ def _schedule_waiting(
                     vlm_embeds=vlm_embeds,
                 )
             except RuntimeError as e:
+                if _requeue_prefill_after_metal_kill(self, request, e):
+                    self.uid_to_request_id.pop(temp_uid, None)
+                    self.request_id_to_uid.pop(request.request_id, None)
+                    continue
                 # Hard memory limit hit during external prefill. Without
                 # this catch, the exception bubbles up to step() and then
                 # engine_core's fail_all_requests(), which pops

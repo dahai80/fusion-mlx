@@ -191,6 +191,7 @@ class Request:
     # Prefill memory-pressure recovery
     prefill_oom_retries: int = 0
     prefill_eviction_retries: int = 0
+    prefill_interactivity_retries: int = 0
 
     # Reasoning model support
     needs_think_prefix: bool = False
