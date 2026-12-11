@@ -10,7 +10,6 @@ the prompt tail at request start (CPU-side, lossless verify unchanged).
 
 import types
 
-import fusion_mlx.scheduler.ngram_spec as ns
 from fusion_mlx.scheduler.ngram_spec import NGramSpecState, ngram_spec_step
 
 
