@@ -1598,6 +1598,16 @@ Examples:
         help="Dequantize a quantized model back to float",
     )
     convert_parser.add_argument(
+        "--preserve-mtp",
+        action="store_true",
+        default=False,
+        help="Keep the checkpoint's native MTP head in the converted model. "
+        "Loads the source through the vendored MTP-patched model class so "
+        "the mtp.* tensors survive sanitize + quantization (stock mlx-lm "
+        "convert strips them when the model class carries no head). "
+        "Required before serving with --spec-decode mtp.",
+    )
+    convert_parser.add_argument(
         "--upload-repo",
         default=None,
         help="Upload the converted model to this HF repo (e.g. org/name)",
