@@ -135,6 +135,16 @@ NGRAM_SPEC_K_UPSHIFT_RATE = float(
 NGRAM_SPEC_K_DOWNSHIFT_RATE = float(
     __import__("os").environ.get("FUSION_NGRAM_SPEC_K_DOWNSHIFT_RATE", "0.5")
 )
+# Seed the suffix drafter with the tail of each request's prompt at request
+# start. Without this the predictor starts empty per request (on_new_request
+# resets it) and only learns from generated output — on long-ctx workloads
+# whose output echoes prompt phrasing (summarization of a document, RAG
+# answers, code edits) the D1 rate stays under break-even and spec stays
+# paused for the whole request. Prompt seeding is pure CPU-side indexing
+# (zero GPU cost) and drafts stay lossless (exact greedy verify). 0 = off.
+NGRAM_SPEC_PROMPT_SEED_TOKENS = int(
+    __import__("os").environ.get("FUSION_NGRAM_SPEC_PROMPT_SEED_TOKENS", "16384")
+)
 
 
 class NGramSpecState:
@@ -156,6 +166,7 @@ class NGramSpecState:
         break_even: float | None = None,
     ):
         self.predictor = predictor or self._make_predictor(order, num_draft)
+        self.prompt_seed_tokens = NGRAM_SPEC_PROMPT_SEED_TOKENS
         self._break_even_default = (
             break_even if break_even is not None else NGRAM_SPEC_DEFAULT_BREAK_EVEN
         )
@@ -670,6 +681,19 @@ def ngram_spec_step(
 
     if spec_state._last_request_id != request_id:
         spec_state.on_new_request(request_id)
+        # Prompt seeding: index the prompt tail so k-grams the output is
+        # about to echo (document phrasing, definitions, identifiers) are
+        # already in the drafter at step 1 instead of after enough output
+        # has accumulated. CPU-side only; capped by prompt_seed_tokens
+        # (0 disables). prompt_token_ids is the tokenized prompt, already
+        # available without a sync.
+        seed_n = getattr(spec_state, "prompt_seed_tokens", 0)
+        if seed_n:
+            prompt_ids = getattr(request, "prompt_token_ids", None) or []
+            if len(prompt_ids) > seed_n:
+                prompt_ids = prompt_ids[-seed_n:]
+            if prompt_ids:
+                spec_state.predictor.add_tokens([int(t) for t in prompt_ids])
 
     # Free D1 gate (no GPU sync): current_token is already a Python int
     # (resp.token). predict_top1 reads history as it stood BEFORE this
