@@ -154,6 +154,30 @@ def _run_convert(hf_path: str, **kwargs) -> str:
     return kwargs["mlx_path"]
 
 
+def _activate_mtp_for_convert() -> None:
+    # --preserve-mtp: load the source through the vendored MTP-patched model
+    # class so ``self.mtp`` is attached at construction time. Stock mlx-lm
+    # sanitize() drops mtp.* tensors when the model class has no head module,
+    # which is how community 4-bit conversions lose the native MTP head
+    # (e.g. Qwen3.5-4B ships 15 mtp.* tensors that never reach the 4-bit
+    # checkpoint). With the head attached, the module tree carries mtp.*
+    # through sanitize -> quantize and the quantization config gains the
+    # per-path mtp entries, mirroring the Qwen3.8-27B-4bit-mtp artifact.
+    from fusion_mlx.patches import ensure_all_registered
+    from fusion_mlx.patches.mlx_lm_mtp import apply_mlx_lm_mtp_patch, set_mtp_active
+
+    set_mtp_active(False)
+    ensure_all_registered()
+    if apply_mlx_lm_mtp_patch():
+        set_mtp_active(True)
+        logger.info("convert: MTP head preservation active (--preserve-mtp)")
+    else:
+        logger.warning(
+            "convert: --preserve-mtp requested but the mlx_lm_mtp patch did "
+            "not apply; mtp.* tensors may still be stripped"
+        )
+
+
 def convert_command(args) -> int:
     from fusion_mlx.model_aliases import resolve_model
 
@@ -164,6 +188,8 @@ def convert_command(args) -> int:
         model = resolved
 
     kwargs = _build_convert_kwargs(args, model)
+    if getattr(args, "preserve_mtp", False) and not kwargs["dequantize"]:
+        _activate_mtp_for_convert()
 
     # Audit M26: converting into an existing directory silently overwrote
     # files in place and left stale shards from a previous run behind.
@@ -185,5 +211,11 @@ def convert_command(args) -> int:
         logger.exception("convert failed for %s", model)
         print(f"Error: convert failed: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if getattr(args, "preserve_mtp", False):
+            # Never leak the construction flag into later in-process loads.
+            from fusion_mlx.patches.mlx_lm_mtp import set_mtp_active
+
+            set_mtp_active(False)
     print(f"Converted model written to: {out}")
     return 0
