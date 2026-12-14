@@ -979,21 +979,29 @@ def _resolve_single_model_path(name: str) -> str:
     resolved = resolve_model(name)
     if Path(resolved).exists():
         return resolved
-    if "/" in resolved:
-        return resolved
     home = Path.home()
-    for cand in (
-        home / ".fusion-mlx" / "models" / "mlx-community" / resolved,
-        home / ".fusion-mlx" / "models" / resolved,
-        home / ".fusion-mlx" / "models" / resolved,
-    ):
-        if cand.exists():
-            return str(cand)
+    # A slash-name is not proof the model is remote: an alias can map a bare
+    # name to an HF repo id that is already mirrored locally (plain dir or
+    # models--* snapshot layout). Probe the local store for both forms of the
+    # id before giving up — the early "/" return used to skip these checks
+    # and send already-cached models into a doomed HF fetch (401/404).
+    local_ids = [resolved]
+    if "/" in resolved:
+        local_ids.append(resolved.replace("/", "--"))
+    for local_id in local_ids:
+        for cand in (
+            home / ".fusion-mlx" / "models" / "mlx-community" / local_id,
+            home / ".fusion-mlx" / "models" / local_id,
+        ):
+            if cand.exists():
+                return str(cand)
     hf_cache = home / ".cache" / "huggingface" / "hub"
-    if hf_cache.exists():
-        norm = resolved.replace("/", "--")
-        for snap in (hf_cache / f"models--{norm}").glob("snapshots/*"):
-            return str(snap)
+    for local_id in local_ids:
+        for base in (hf_cache, home / ".fusion-mlx" / "models"):
+            if not base.exists():
+                continue
+            for snap in (base / f"models--{local_id}").glob("snapshots/*"):
+                return str(snap)
     return resolved
 
 
