@@ -36,6 +36,12 @@ from .type_registry import CacheTypeRegistry
 
 logger = logging.getLogger(__name__)
 
+# Issue #1957: conservative expansion from on-disk compressed block bytes
+# to the reconstructed in-memory working set (packed -> fp16 KV arrays +
+# concat temporary + simultaneous hot-cache copy). Applied in
+# estimate_restore_bytes; the budget gate lives in the scheduler.
+PREFIX_RESTORE_BYTES_EXPANSION = 4
+
 # Audit M13: how often the lookup path re-checks pin TTLs when no new
 # pin_prefix() call arrives to trigger the sweep.
 _PIN_EXPIRY_CHECK_INTERVAL_S = 5.0
@@ -1938,6 +1944,38 @@ class BlockAwarePrefixCache(CacheManager):
             return 0
 
         return self.paged_ssd_cache.preload_matched_blocks(block_hashes)
+
+    def estimate_restore_bytes(self, block_table: BlockTable) -> int:
+        """Modeled bytes for reconstructing this block table into live KV.
+
+        Issue #1957: admission by token count or on-disk size does not
+        bound the reconstructed working set. Cold-tier blocks are stored
+        compressed (TurboQuant k8v4: ~1.5 bytes/element across K+V) and
+        restore materializes fp16 KV arrays plus a concat temporary, so
+        on-disk file_size understates the in-memory footprint. Sum the
+        per-block on-disk sizes from the SSD index and apply a
+        conservative expansion factor covering (a) packed->fp16
+        expansion, (b) the concat temporary, (c) the hot-cache copy the
+        preload path may hold simultaneously. This is a modeled upper
+        bound, not a measurement — diagnostics must keep the two apart.
+        Returns 0 when the SSD tier is absent (nothing to admit).
+        """
+        if self.paged_ssd_cache is None or block_table is None:
+            return 0
+        total = 0
+        index = getattr(self.paged_ssd_cache, "_index", None)
+        if index is None:
+            return 0
+        for block_id in block_table.block_ids or []:
+            block = self.paged_cache.allocated_blocks.get(block_id)
+            if block is None or block.block_hash is None:
+                continue
+            meta = index.get(block.block_hash)
+            if meta is not None and meta.file_size:
+                total += int(meta.file_size)
+        if total == 0:
+            return 0
+        return total * PREFIX_RESTORE_BYTES_EXPANSION
 
     def preload_blocks_async(self, block_table: BlockTable):
         """Fire SSD→hot-cache preload in a background thread.

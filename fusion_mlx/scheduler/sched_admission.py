@@ -620,6 +620,29 @@ if _raw_reconstruct_cap:
             _SSD_RECONSTRUCT_MAX_TOKENS,
         )
 
+# Issue #1957: hard cap on the modeled reconstructed-KV working set for a
+# prefix restore. Token caps do not bound bytes: cold-tier blocks are
+# compressed on disk and restore materializes fp16 KV arrays plus a concat
+# temporary, so on-disk size understates the footprint. When the modeled
+# estimate (estimate_restore_bytes: SSD file_size x expansion factor)
+# exceeds this budget the request is refused prefix reuse BEFORE any block
+# payload is read (neither preload nor reconstruct runs) and falls back to
+# a full re-prefill. <= 0 disables the gate. Default off: deployments opt
+# in with a value matched to their host reserve (issue #1946 memory limits
+# API can inform the value; wiring that automatically is future work).
+_PREFIX_RESTORE_MAX_BYTES = 0
+_raw_restore_budget = os.environ.get("FUSION_MLX_PREFIX_RESTORE_MAX_BYTES")
+if _raw_restore_budget:
+    try:
+        _PREFIX_RESTORE_MAX_BYTES = int(_raw_restore_budget)
+    except ValueError:
+        logging.getLogger(__name__).warning(
+            "Bad %s=%r — using default %d",
+            "FUSION_MLX_PREFIX_RESTORE_MAX_BYTES",
+            _raw_restore_budget,
+            _PREFIX_RESTORE_MAX_BYTES,
+        )
+
 
 # ── Admission blocker helpers ────────────────────────────────────────────
 
@@ -1077,6 +1100,20 @@ def _should_defer_for_cache_freshness(self, request: Request) -> bool:
 def _prepare_prefix_cache_for_request(self, request: Request) -> None:
     if request.request_id in self._prefix_cache_prepared:
         return
+    # Issue #1957: an explicit request to disable prefix reuse wins over a
+    # configured SSD directory. block_aware_cache is created whenever
+    # EITHER enable_prefix_cache OR paged_ssd_cache_dir is set (the SSD
+    # tier doubles as KV persistence), so without this guard a
+    # --no-prefix-cache serve with an SSD dir configured would still run
+    # fetch_cache + reconstruct + preload on every request.
+    _sched_cfg = getattr(self, "config", None)
+    if _sched_cfg is not None and not getattr(_sched_cfg, "enable_prefix_cache", True):
+        logger.debug(
+            "PREFIX-PREP skipped for %s: prefix reuse disabled by config",
+            request.request_id[:8],
+        )
+        self._prefix_cache_prepared.add(request.request_id)
+        return
     logger.debug(
         "PREFIX-PREP enter %s tokens=%d",
         request.request_id[:8],
@@ -1161,6 +1198,33 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                     request.remaining_tokens = request.prompt_token_ids
                 self._prefix_cache_prepared.add(request.request_id)
                 return
+            # Issue #1957: modeled-bytes budget — refuse reuse BEFORE any
+            # block payload is read (preload + reconstruct both skipped).
+            # estimate_restore_bytes is a modeled upper bound (SSD
+            # file_size x expansion); measured bytes are logged after a
+            # permitted reconstruct completes, keeping the two apart.
+            if _PREFIX_RESTORE_MAX_BYTES > 0:
+                modeled = self.block_aware_cache.estimate_restore_bytes(block_table)
+                if modeled > _PREFIX_RESTORE_MAX_BYTES:
+                    logger.info(
+                        "Skipping SSD prefix reuse for %s: modeled restore "
+                        "bytes %d > budget %d (num_tokens=%d)",
+                        request.request_id,
+                        modeled,
+                        _PREFIX_RESTORE_MAX_BYTES,
+                        block_table.num_tokens,
+                    )
+                    self.block_aware_cache.clear_request_entry_no_free(
+                        request.request_id
+                    )
+                    if not (
+                        getattr(request, "kv_resume_seeded", False)
+                        and request.prompt_cache is not None
+                        and request.cached_tokens > 0
+                    ):
+                        request.remaining_tokens = request.prompt_token_ids
+                    self._prefix_cache_prepared.add(request.request_id)
+                    return
             bypass_hot_cache = self._bypass_hot_cache_under_pressure()
             if bypass_hot_cache:
                 logger.info(
@@ -1214,15 +1278,30 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             else:
                 reconstructed = self.block_aware_cache.reconstruct_cache(block_table)
             _reconstruct_s = time.monotonic() - _reconstruct_t0
+            # Issue #1957: measured bytes of the reconstructed caches
+            # (metadata-only nbytes reads, no device sync) so diagnostics
+            # can compare modeled estimate vs actual working set.
+            _measured_bytes = 0
+            try:
+                for _c in reconstructed or []:
+                    _k = getattr(_c, "keys", None)
+                    _v = getattr(_c, "values", None)
+                    if _k is not None and hasattr(_k, "nbytes"):
+                        _measured_bytes += int(_k.nbytes)
+                    if _v is not None and hasattr(_v, "nbytes"):
+                        _measured_bytes += int(_v.nbytes)
+            except Exception:
+                _measured_bytes = 0
             if original_tokens >= 8192:
                 logger.info(
                     "PREFIX-PREP reconstruct done %s tokens=%d blocks=%d "
-                    "elapsed=%.2fs tok_per_s=%d",
+                    "elapsed=%.2fs tok_per_s=%d measured_bytes=%d",
                     request.request_id[:8],
                     original_tokens,
                     block_table.num_tokens,
                     _reconstruct_s,
                     int(original_tokens / _reconstruct_s) if _reconstruct_s > 0 else 0,
+                    _measured_bytes,
                 )
                 try:
                     _shape_probe = []

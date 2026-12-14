@@ -21,6 +21,7 @@ source_of_truth:
 
 ### Fixed
 - N-gram speculative decode now seeds the suffix drafter with the request prompt tail at request start (`FUSION_NGRAM_SPEC_PROMPT_SEED_TOKENS`, default 16384, 0 = off). Previously the drafter started empty per request and only learned from generated output, so long-ctx workloads whose output echoes prompt phrasing (summarization, RAG) never cleared the D1 break-even and speculation stayed paused. CPU-side indexing only; lossless verify unchanged.
+- SSD prefix restore now honors its fp16 contract and admits by modeled bytes (issue #1957). `rebuild_dequantized_kv` casts the pinned codec's float32 output back to float16 (2x restore working set, silent promotion on merge). New `FUSION_MLX_PREFIX_RESTORE_MAX_BYTES` budget refuses prefix reuse before any block payload read (preload and reconstruct both skipped) when the modeled reconstructed-KV working set exceeds it; explicit `--no-prefix-cache` now wins over a configured SSD directory; reconstruct-done diagnostics report measured bytes alongside the modeled estimate.
 
 ## [0.10.96] - 2026-12-11 — Metal ImpactingInteractivity recovery (prefill + GRPO step)
 
