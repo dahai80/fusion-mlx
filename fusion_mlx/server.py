@@ -444,6 +444,36 @@ _cors_origins: list[str] | None = None
 _cors_mounted: bool = False
 
 
+def _existing_key_candidates(settings_path: Path) -> list[str]:
+    # Collect every location a key may legally live in across the schemas
+    # seen in the wild: the released flat Settings model ("api_key"), the
+    # legacy top-level "auth" dict, and global_settings.auth. A non-empty
+    # value in any of these means the operator already has a key — first-run
+    # generation must not fire, and (below) the file must not be rewritten.
+    try:
+        data = json.loads(settings_path.read_text())
+    except Exception:
+        return []
+    if not isinstance(data, dict):
+        return []
+    candidates = []
+    flat = data.get("api_key")
+    if isinstance(flat, str) and flat:
+        candidates.append(flat)
+    for holder_key in ("auth", "global_settings"):
+        holder = data.get(holder_key)
+        if not isinstance(holder, dict):
+            continue
+        if holder_key == "global_settings":
+            holder = holder.get("auth")
+            if not isinstance(holder, dict):
+                continue
+        key = holder.get("api_key")
+        if isinstance(key, str) and key:
+            candidates.append(key)
+    return candidates
+
+
 def _bootstrap_first_run_key(
     settings: Any,
     settings_dir: Path,
@@ -454,11 +484,34 @@ def _bootstrap_first_run_key(
     # override set or persistence unavailable → caller keeps prior behavior).
     if os.environ.get("FUSION_ALLOW_ANONYMOUS", "").strip():
         return None, "none"
+    settings_path = settings_dir / "settings.json"
+    existing = _existing_key_candidates(settings_path)
+    if existing:
+        # A key exists under a schema Settings.load does not map (legacy
+        # top-level auth.api_key). Generating a new one here would lock out
+        # every client still reading the old location, and persisting via
+        # Settings.save would flatten the file and drop the legacy blocks
+        # (model_settings included). Leave the file untouched.
+        logger.info(
+            "auth: existing API key found in %s under a legacy schema; "
+            "skipping first-run generation",
+            settings_path,
+        )
+        return None, "none"
     generated = secrets.token_urlsafe(32)
     settings.api_key = generated
-    settings_path = settings_dir / "settings.json"
     try:
-        settings.save(settings_path)
+        # Lossless persist: merge the generated key into the raw JSON
+        # instead of rewriting the file through Settings.save, which only
+        # round-trips the fields the model knows about.
+        data: dict[str, Any] = {}
+        if settings_path.exists():
+            loaded = json.loads(settings_path.read_text())
+            if isinstance(loaded, dict):
+                data = loaded
+        data["api_key"] = generated
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
+        settings_path.write_text(json.dumps(data, indent=2) + "\n")
     except Exception:
         # Fail visibly: an unpersisted generated key would lock the operator
         # out on restart with no way to recover it.
