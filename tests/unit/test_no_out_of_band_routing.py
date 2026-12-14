@@ -779,6 +779,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # reconstructed from the SSD tier instead of re-prefilling; never
         # selects a model, parser, or routing tier.
         "FUSION_MLX_SSD_RECONSTRUCT_MAX_TOKENS",
+        # #1957: modeled-bytes budget for SSD prefix restore
+        # (sched_admission). Pure admission-cost knob — refuses prefix
+        # reuse when the modeled reconstructed-KV working set exceeds the
+        # budget; never selects a model, parser, or routing tier.
+        "FUSION_MLX_PREFIX_RESTORE_MAX_BYTES",
         # #1354 (M3): SSD-tier preload wait budget in seconds
         # (sched_admission). Pure admission-cost knob — how long admission
         # may wait for the background SSD->hot preload before falling back

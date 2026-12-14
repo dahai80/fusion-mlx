@@ -313,6 +313,14 @@ def rebuild_dequantized_kv(
     stored at 8 bits, so rebuilding through the plain TurboQuantKVCache
     (whose _rebuild_codecs falls back to `bits` for the key width)
     infers head_dim at 2x and dequantizes keys at the wrong width.
+
+    Issue #1957: the pinned mlx_vlm codec dequantize() returns float32
+    (an explicit .astype(mx.float32) inside mlx_vlm.turboquant), so every
+    caller of this helper got fp32 KV arrays while every comment here and
+    in prefix_cache promised fp16. The fp32 working set is 2x the modeled
+    restore budget and would be silently promoted again on any later
+    op with the live fp16 cache. Cast here so the documented contract
+    ("dequantize back to fp16 KVCache") actually holds.
     """
     if cache_type_name == "K8V4TurboQuantKVCache":
         tq = K8V4TurboQuantKVCache(bits=bits, seed=seed)
@@ -322,7 +330,8 @@ def rebuild_dequantized_kv(
     tq.values = value_state
     tq.offset = _state_length(key_state)
     _rebuild_codecs(tq, key_state, value_state)
-    return tq.dequantize()
+    keys, values = tq.dequantize()
+    return keys.astype(mx.float16), values.astype(mx.float16)
 
 
 def _concat_state_token_axis(states):
