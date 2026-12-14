@@ -46,8 +46,54 @@ def test_skips_generation_when_anonymous_override_set(tmp_path, monkeypatch):
 
 def test_refuses_to_serve_when_persistence_fails(tmp_path, monkeypatch):
     settings = Settings()
-    monkeypatch.setattr(
-        settings, "save", lambda p: (_ for _ in ()).throw(OSError("disk full"))
-    )
+
+    def _boom(self, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", _boom)
     with pytest.raises(OSError):
         _bootstrap_first_run_key(settings, tmp_path / "fusion-mlx-home")
+
+
+def test_legacy_auth_key_blocks_generation_and_preserves_file(tmp_path):
+    # Legacy schema: top-level auth dict + model_settings the Settings model
+    # does not round-trip. Generation must not fire and the file must stay
+    # byte-identical (a flatten-and-save here wiped model_settings in the
+    # field).
+    settings_path = tmp_path / "fusion-mlx-home" / "settings.json"
+    legacy = {
+        "auth": {"api_key": "legacy-key", "strict": True},
+        "model_settings": {"/models/mtp": {"mtp_enabled": True}},
+    }
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps(legacy))
+    settings = Settings()
+    key, source = _bootstrap_first_run_key(settings, tmp_path / "fusion-mlx-home")
+    assert key is None
+    assert source == "none"
+    assert settings.api_key is None
+    assert json.loads(settings_path.read_text()) == legacy
+
+
+def test_global_settings_auth_key_blocks_generation(tmp_path):
+    settings_path = tmp_path / "fusion-mlx-home" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(
+        json.dumps({"global_settings": {"auth": {"api_key": "admin-key"}}})
+    )
+    settings = Settings()
+    key, source = _bootstrap_first_run_key(settings, tmp_path / "fusion-mlx-home")
+    assert key is None
+    assert source == "none"
+
+
+def test_generated_key_merges_into_existing_file(tmp_path):
+    settings_path = tmp_path / "fusion-mlx-home" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"integrations": {"a": True}}))
+    settings = Settings()
+    key, source = _bootstrap_first_run_key(settings, tmp_path / "fusion-mlx-home")
+    assert source == "generated"
+    on_disk = json.loads(settings_path.read_text())
+    assert on_disk["api_key"] == key
+    assert on_disk["integrations"] == {"a": True}
