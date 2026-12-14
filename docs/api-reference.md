@@ -77,6 +77,22 @@ data: {"id":"chatcmpl-4","object":"chat.completion.chunk","choices":[{"index":0,
 data: [DONE]
 ```
 
+**Streaming contract for benchmark harnesses** — when building timing or
+throughput measurements against this API, rely only on the authoritative
+fields; chunk shape and chunk timing are NOT part of the contract:
+
+1. **Token counts**: pass `stream_options.include_usage=true` and read the
+   dedicated final usage chunk. Do not count SSE chunks or content deltas —
+   servers may legally buffer or coalesce chunks, which breaks any
+   chunk-counting decode-rate computation.
+2. **First-token timing (TTFT)**: read `usage.time_to_first_token` from the
+   final usage chunk (FusionMLX extension, seconds, server-measured at the
+   first content token). Time-to-first-SSE is not TTFT: an empty role chunk
+   may arrive before prefill completes.
+3. **Decode rate**: read `usage.generation_tokens_per_second` and
+   `usage.generation_duration` from the same chunk instead of dividing
+   client-side.
+
 **Thinking/reasoning mode** — Models with `<think>` tags (Qwen3, DeepSeek) return reasoning content separately:
 ```json
 {
