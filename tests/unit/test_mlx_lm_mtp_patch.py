@@ -160,6 +160,18 @@ class TestQwen35Model:
         assert hasattr(Model, "make_mtp_cache")
         assert hasattr(Model, "_fusion_mlx_mtp_patched")
 
+    def test_mtp_forward_accepts_return_hidden(self):
+        """Chain-of-K calls mtp_forward(..., return_hidden=...) for K>=2
+        verify cycles; both the TextModel and the outer Model wrapper must
+        accept the kwarg."""
+        import inspect
+
+        from mlx_lm.models.qwen3_5 import Model, TextModel
+
+        for cls in (TextModel, Model):
+            params = inspect.signature(cls.mtp_forward).parameters
+            assert "return_hidden" in params, cls.__name__
+
     def test_decoder_layer_omits_n_confirmed_when_zero(self):
         """DFlash replaces linear_attn.__call__ with a hook that has no
         n_confirmed param. The patched DecoderLayer must not pass the kwarg
