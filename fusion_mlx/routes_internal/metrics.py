@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 import logging
+import math
+import os
 import threading
 import time
 from typing import Any
@@ -383,6 +385,174 @@ def _render_disconnect_metrics() -> list[str]:
         sm["cancelled_requests"],
         None,
     )
+
+
+def _iter_pool_schedulers():
+    """Yield (engine, scheduler) pairs for every pool entry.
+
+    Mirrors _render_queue_metrics' walk but yields the scheduler object so
+    the routing-signal gauges can read queue contents (prompt tokens,
+    arrival times) the aggregate counters do not carry. Read-only access
+    to the scheduler's deque/dict attributes; never takes scheduler locks.
+    """
+    from ..server import _server_state
+
+    pool = _server_state.get("engine_pool")
+    if pool is None:
+        return
+    for _mid, entry in getattr(pool, "_entries", {}).items():
+        engine = getattr(entry, "engine", None)
+        if engine is None:
+            continue
+        sched = getattr(engine, "scheduler", None)
+        if sched is None:
+            sched = getattr(getattr(engine, "_engine", None), "scheduler", None)
+            if sched is not None:
+                sched = getattr(getattr(sched, "engine", None), "scheduler", None)
+        if sched is not None:
+            yield engine, sched
+
+
+def _render_routing_signals() -> list[str]:
+    """Issue #1958: decision-critical routing signals for the gateway.
+
+    All gauges render with an explicit 0 / absent-series pattern when the
+    underlying subsystem is not wired (standalone builds, cache disabled),
+    so consumers never need presence checks.
+    """
+    lines: list[str] = []
+    # 1. Memory pressure level (#1383): internal ok/soft/hard mapped to
+    # normal/elevated/critical. One series per level, 1 on the active one.
+    level = "normal"
+    try:
+        from ..server import _server_state
+
+        enforcer = _server_state.get("process_memory_enforcer")
+        if enforcer is not None:
+            raw = (enforcer.get_status() or {}).get("pressure_level", "ok")
+            level = {"ok": "normal", "soft": "elevated", "hard": "critical"}.get(
+                raw, "normal"
+            )
+    except Exception:
+        logger.debug("pressure level metric render error", exc_info=True)
+    for lv in ("normal", "elevated", "critical"):
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_memory_pressure_level",
+                "gauge",
+                "Memory pressure level (#1383): 1 on the active level.",
+                1.0 if lv == level else 0.0,
+                {"level": lv},
+            )
+        )
+    # 2. Queued prompt tokens: queue depth alone under-weights one 32K
+    # request vs eight 256-token ones. Summed over waiting + prefilling.
+    # 4. Head-of-line wait: current wait of each queued request (now -
+    # arrival_time, monotonic), p50/p95 over the queue snapshot.
+    queued_tokens = 0
+    waits_ms: list[float] = []
+    try:
+        now = time.monotonic()
+        for _engine, sched in _iter_pool_schedulers():
+            for req in list(getattr(sched, "waiting", ()) or ()):
+                queued_tokens += len(getattr(req, "prompt_token_ids", None) or [])
+                arrival = getattr(req, "arrival_time", None)
+                if arrival is not None:
+                    waits_ms.append(max(0.0, (now - arrival) * 1000.0))
+            for req in list(getattr(sched, "prefilling", ()) or ()):
+                queued_tokens += len(getattr(req, "prompt_token_ids", None) or [])
+    except Exception:
+        logger.debug("queued prompt tokens render error", exc_info=True)
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_queued_prompt_tokens",
+            "gauge",
+            "Total prompt tokens waiting in scheduler queues (waiting + prefilling).",
+            float(queued_tokens),
+        )
+    )
+    waits_ms.sort()
+    if waits_ms:
+        # Nearest-rank: p95 of 4 samples must surface the oldest wait,
+        # not the 3rd element (int-interpolation under-weights small n).
+        p50 = waits_ms[max(0, math.ceil(0.50 * len(waits_ms)) - 1)]
+        p95 = waits_ms[max(0, math.ceil(0.95 * len(waits_ms)) - 1)]
+    else:
+        p50 = 0.0
+        p95 = 0.0
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_head_of_line_wait_ms",
+            "gauge",
+            "Current wait of queued requests (now - arrival), in milliseconds.",
+            round(p50, 1),
+            {"quantile": "0.5"},
+        )
+    )
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_head_of_line_wait_ms",
+            "gauge",
+            "Current wait of queued requests (now - arrival), in milliseconds.",
+            round(p95, 1),
+            {"quantile": "0.95"},
+        )
+    )
+    # 3. Paged KV signals: hot-tier free blocks + cold-tier (SSD) usage.
+    hot_free = 0
+    cold_bytes = 0
+    try:
+        for _engine, sched in _iter_pool_schedulers():
+            pcm = getattr(sched, "paged_cache_manager", None)
+            if pcm is not None:
+                hot_free += len(pcm.get_all_free_blocks())
+            ssd = getattr(sched, "paged_ssd_cache_manager", None)
+            if ssd is None:
+                ssd = getattr(
+                    getattr(sched, "block_aware_cache", None),
+                    "paged_ssd_cache",
+                    None,
+                )
+            if ssd is not None:
+                tracked = getattr(ssd, "_tracked_ssd_size", None)
+                if callable(tracked):
+                    cold_bytes += int(tracked() or 0)
+    except Exception:
+        logger.debug("paged KV routing signals render error", exc_info=True)
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_kv_hot_blocks_free",
+            "gauge",
+            "Free blocks in the hot paged KV cache.",
+            float(hot_free),
+        )
+    )
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_kv_cold_tier_usage",
+            "gauge",
+            "Bytes stored in the cold (SSD) KV tier.",
+            float(cold_bytes),
+        )
+    )
+    # 5. Wired-limit ceiling: the limit metal_active/peak should be compared
+    # against. Only set when FUSION_MLX_WIRED_LIMIT_MB was configured.
+    wired_bytes = 0
+    try:
+        wired_mb = os.environ.get("FUSION_MLX_WIRED_LIMIT_MB", "")
+        if wired_mb:
+            wired_bytes = int(wired_mb) * 1024 * 1024
+    except Exception:
+        wired_bytes = 0
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_metal_wired_limit_bytes",
+            "gauge",
+            "Wired-memory ceiling configured for this process (0 = unset).",
+            float(wired_bytes),
+        )
+    )
+    return lines
 
 
 def _render_queue_metrics() -> list[str]:
@@ -2198,6 +2368,7 @@ def render_prometheus_metrics() -> str:
     lines.extend(_render_watchdog_metrics())
     lines.extend(_render_degradation_metrics())
     lines.extend(_render_queue_metrics())
+    lines.extend(_render_routing_signals())
     lines.extend(_render_output_collector_metrics())
     lines.extend(_render_immortal_registry_metrics())
     lines.extend(_render_swap_metrics())

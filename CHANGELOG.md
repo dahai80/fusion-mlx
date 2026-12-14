@@ -16,6 +16,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Added
+- Routing-decision gauges on /metrics (issue #1958): `fusion_mlx_memory_pressure_level{level=normal|elevated|critical}` (#1383 ok/soft/hard mapped), `fusion_mlx_queued_prompt_tokens` (waiting+prefilling prompt tokens, not just queue depth), `fusion_mlx_kv_hot_blocks_free` + `fusion_mlx_kv_cold_tier_usage` (paged hot headroom / SSD tier bytes), `fusion_mlx_head_of_line_wait_ms{quantile=0.5|0.95}` (nearest-rank over queued requests' current wait), and `fusion_mlx_metal_wired_limit_bytes` (the FUSION_MLX_WIRED_LIMIT_MB ceiling). All render explicit zeros when the subsystem is absent.
+
 ### Fixed
 - N-gram speculative decode now seeds the suffix drafter with the request prompt tail at request start (`FUSION_NGRAM_SPEC_PROMPT_SEED_TOKENS`, default 16384, 0 = off). Previously the drafter started empty per request and only learned from generated output, so long-ctx workloads whose output echoes prompt phrasing (summarization, RAG) never cleared the D1 break-even and speculation stayed paused. CPU-side indexing only; lossless verify unchanged.
 
