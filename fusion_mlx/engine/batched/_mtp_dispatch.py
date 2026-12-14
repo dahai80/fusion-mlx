@@ -50,6 +50,23 @@ def _resolve_hf_model_type(model: Any) -> str | None:
     return None
 
 
+def _has_native_mtp_head(model: Any) -> bool:
+    # Mirror BatchGenerator's eligibility candidate walk: the decode-enabled
+    # marker lives on the model that carries the attached head (outer model
+    # for sidecar injects, inner language_model for checkpoints whose patch
+    # attaches ``mtp`` at load time from in-checkpoint mtp.* tensors).
+    candidates = [model]
+    for attr in ("language_model", "_language_model"):
+        inner = getattr(model, attr, None)
+        if inner is not None and inner is not model:
+            candidates.append(inner)
+    return any(
+        bool(getattr(candidate, "_fusion_mlx_mtp_decode_enabled", False))
+        and hasattr(candidate, "mtp")
+        for candidate in candidates
+    )
+
+
 def _run_dispatch_mtp_inject(
     model: Any,
     model_type: str | None = None,
@@ -59,6 +76,20 @@ def _run_dispatch_mtp_inject(
     allow_random_init: bool = False,
 ) -> str:
     from ...speculative.mtp import dispatch as _disp
+
+    if _has_native_mtp_head(model):
+        # A checkpoint with in-checkpoint mtp.* tensors already carries a
+        # working head attached at load time. Injecting a sidecar over it
+        # would discard real weights for random/sidecar ones, and refusing
+        # (no sidecar passed) made --spec-decode mtp unusable for exactly
+        # the checkpoints that support MTP natively. Keep the native head
+        # and only install the hot loop.
+        logger.info(
+            "[MTP-dispatch] native MTP head present on loaded model; "
+            "skipping sidecar inject"
+        )
+        _install_mtp_hot_loop()
+        return _DISPATCH_ATTACHED
 
     effective = cli_vetted_model_type or model_type
     if effective is None:
