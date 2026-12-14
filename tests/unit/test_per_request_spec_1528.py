@@ -102,5 +102,65 @@ class TestNativeMtpStatsSnapshot(unittest.TestCase):
         self.assertEqual(_NATIVE_MTP_STATS["full_accepts"], before + 1)
 
 
+class TestPlainPathWidthOverride(unittest.TestCase):
+    # Issue #1976: the plain singleton decode path must also honor
+    # speculative.draft_tokens via model._fusion_mlx_mtp_chain_k.
+
+    def _sched(self, requests):
+        from types import SimpleNamespace
+
+        model = SimpleNamespace(_fusion_mlx_mtp_chain_k="stale")
+        sched = SimpleNamespace(
+            running={f"r{i}": r for i, r in enumerate(requests)},
+            model=model,
+            _step_counter=7,
+        )
+        return sched
+
+    def _req(self, width):
+        from types import SimpleNamespace
+
+        from fusion_mlx.request import SamplingParams
+
+        sp = SamplingParams()
+        sp.spec_draft_tokens = width
+        return SimpleNamespace(sampling_params=sp, request_id="abcdefgh1234")
+
+    def _helper(self):
+        from fusion_mlx.scheduler.core import Scheduler
+
+        return Scheduler._apply_plain_path_spec_width
+
+    def test_singleton_override_applied(self):
+        helper = self._helper()
+        sched = self._sched([self._req(1)])
+        self.assertTrue(helper(sched))
+        self.assertEqual(sched.model._fusion_mlx_mtp_chain_k, 1)
+
+    def test_singleton_override_clamped(self):
+        helper = self._helper()
+        for raw, want in ((0, 1), (9, 4), (3, 3)):
+            sched = self._sched([self._req(raw)])
+            helper(sched)
+            self.assertEqual(sched.model._fusion_mlx_mtp_chain_k, want)
+
+    def test_no_override_clears_attr(self):
+        helper = self._helper()
+        from types import SimpleNamespace
+
+        from fusion_mlx.request import SamplingParams
+
+        sp = SamplingParams()
+        sched = self._sched([SimpleNamespace(sampling_params=sp, request_id="x")])
+        helper(sched)
+        self.assertIsNone(sched.model._fusion_mlx_mtp_chain_k)
+
+    def test_batched_mix_clears_attr(self):
+        helper = self._helper()
+        sched = self._sched([self._req(2), self._req(2)])
+        helper(sched)
+        self.assertIsNone(sched.model._fusion_mlx_mtp_chain_k)
+
+
 if __name__ == "__main__":  # pragma: no cover
     pytest.main([__file__, "-v"])
