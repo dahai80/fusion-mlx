@@ -1106,7 +1106,8 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
     # tier doubles as KV persistence), so without this guard a
     # --no-prefix-cache serve with an SSD dir configured would still run
     # fetch_cache + reconstruct + preload on every request.
-    if not self.config.enable_prefix_cache:
+    _sched_cfg = getattr(self, "config", None)
+    if _sched_cfg is not None and not getattr(_sched_cfg, "enable_prefix_cache", True):
         logger.debug(
             "PREFIX-PREP skipped for %s: prefix reuse disabled by config",
             request.request_id[:8],
