@@ -329,7 +329,14 @@ def _step_impl(self) -> SchedulerOutput:
                     bg, "_unprocessed_sequences", None
                 )
                 if not has_pending:
+                    # Issue #1976: honor #1528 per-request draft width on the
+                    # plain singleton decode path too — the hot loop reads
+                    # model._fusion_mlx_mtp_chain_k and previously only the
+                    # spec-session branch ever set it, so client width
+                    # overrides silently fell back to the launch default.
+                    self._apply_plain_path_spec_width()
                     _, responses = bg._next()
+                    self.model._fusion_mlx_mtp_chain_k = None
                     _step_had_prefill = False
                 else:
                     responses = list(bg.next_generated())
@@ -675,6 +682,32 @@ def _step_impl(self) -> SchedulerOutput:
         self._publish_admin_snapshot()
 
     return output
+
+
+def _apply_plain_path_spec_width(self) -> bool:
+    # Issue #1976: honor #1528 per-request draft width on the plain
+    # singleton decode path too — the MTP hot loop reads
+    # model._fusion_mlx_mtp_chain_k and previously only the spec-session
+    # branch ever set it, so client width overrides silently fell back to
+    # the launch default. Singleton-only: a batched mix of widths falls
+    # back to the server default (attr cleared to avoid staleness).
+    _width_req = next(iter(self.running.values())) if len(self.running) == 1 else None
+    _override_k = getattr(
+        getattr(_width_req, "sampling_params", None),
+        "spec_draft_tokens",
+        None,
+    )
+    self.model._fusion_mlx_mtp_chain_k = (
+        max(1, min(4, int(_override_k))) if _override_k is not None else None
+    )
+    if _override_k:
+        logger.info(
+            "step(%d): per-request spec override draft_tokens=%s for %s",
+            self._step_counter,
+            _override_k,
+            getattr(_width_req, "request_id", "?")[:8],
+        )
+    return bool(_override_k)
 
 
 def _publish_admin_snapshot(self) -> None:
