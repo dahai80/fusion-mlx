@@ -5,6 +5,7 @@ import math
 import os
 import threading
 import time
+from collections import deque
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -555,6 +556,38 @@ def _render_routing_signals() -> list[str]:
     return lines
 
 
+# #1973: renderer-side sliding-window prefill throughput. The scheduler
+# owns the monotonic total_prompt_tokens counter; the renderer samples it
+# per scrape and differences across samples (same pattern as the swap
+# rate). No scheduler hot-path edits. The window resets when the counter
+# shrinks (engine reload) and the rate is omitted until two samples at
+# least 1s apart exist, so the gateway never divides by a fake zero.
+_PREFILL_RATE_LOCK = threading.Lock()
+_PREFILL_RATE_SAMPLES: deque = deque()
+_PREFILL_RATE_WINDOW_S = 60.0
+
+
+def _update_prefill_rate(total_tokens: int) -> float | None:
+    now = time.monotonic()
+    with _PREFILL_RATE_LOCK:
+        samples = _PREFILL_RATE_SAMPLES
+        if samples and total_tokens < samples[-1][1]:
+            samples.clear()
+        samples.append((now, total_tokens))
+        cutoff = now - _PREFILL_RATE_WINDOW_S
+        while len(samples) > 1 and samples[1][0] < cutoff:
+            samples.popleft()
+        base_ts, base_tokens = samples[0]
+        if now - base_ts < 1.0:
+            return None
+        return max(0.0, (total_tokens - base_tokens) / (now - base_ts))
+
+
+def _reset_prefill_rate_for_tests() -> None:
+    with _PREFILL_RATE_LOCK:
+        _PREFILL_RATE_SAMPLES.clear()
+
+
 def _render_queue_metrics() -> list[str]:
     lines: list[str] = []
     try:
@@ -564,7 +597,10 @@ def _render_queue_metrics() -> list[str]:
         running = 0
         waiting = 0
         prefilling = 0  # OP-20 (#0907 audit): prefill queue depth
+        max_batch = 0  # #1973: admission batch cap (0 = unset)
+        prompt_total = 0  # #1973: prefill-rate numerator source
         if pool is not None:
+            max_batch = int(getattr(pool, "max_concurrency", 0) or 0)
             for _mid, entry in getattr(pool, "_entries", {}).items():
                 engine = getattr(entry, "engine", None)
                 if engine is None:
@@ -580,6 +616,7 @@ def _render_queue_metrics() -> list[str]:
                     running += int(stats.get("num_running", 0))
                     waiting += int(stats.get("num_waiting", 0))
                     prefilling += int(stats.get("num_prefilling", 0))
+                    prompt_total += int(stats.get("total_prompt_tokens", 0) or 0)
                     continue
                 get_stats = getattr(engine, "get_stats", None)
                 if callable(get_stats):
@@ -587,6 +624,7 @@ def _render_queue_metrics() -> list[str]:
                     running += int(stats.get("num_running", 0))
                     waiting += int(stats.get("num_waiting", 0))
                     prefilling += int(stats.get("num_prefilling", 0))
+                    prompt_total += int(stats.get("total_prompt_tokens", 0) or 0)
                 else:
                     sched = getattr(engine, "scheduler", None)
                     if sched is None:
@@ -607,12 +645,16 @@ def _render_queue_metrics() -> list[str]:
                         running += int(stats.get("num_running", 0))
                         waiting += int(stats.get("num_waiting", 0))
                         prefilling += int(stats.get("num_prefilling", 0))
+                        prompt_total += int(stats.get("total_prompt_tokens", 0) or 0)
                     else:
                         running += len(getattr(sched, "running", []) or [])
                         waiting += len(getattr(sched, "waiting", []) or [])
                         # OP-20: scheduler.prefilling is a deque of requests
                         # mid-prefill (lazily initialized; absent pre-first-step)
                         prefilling += len(getattr(sched, "prefilling", ()) or ())
+                        prompt_total += int(
+                            getattr(sched, "total_prompt_tokens", 0) or 0
+                        )
         lines.extend(
             _fmt_metric(
                 "fusion_mlx_requests_running",
@@ -640,6 +682,45 @@ def _render_queue_metrics() -> list[str]:
                 prefilling,
             )
         )
+        # #1973: concurrency-side gauges for gateway admission scoring.
+        # running_batch_size / waiting_queue_len are explicit aliases of
+        # the request-count gauges above under the names the gateway
+        # collector parses; max_batch_size is the pool admission cap.
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_running_batch_size",
+                "gauge",
+                "Batch slots occupied by running requests across engines.",
+                running,
+            )
+        )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_max_batch_size",
+                "gauge",
+                "Configured admission batch cap (0 = unset).",
+                max_batch,
+            )
+        )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_waiting_queue_len",
+                "gauge",
+                "Requests waiting in scheduler queues (gateway alias).",
+                waiting,
+            )
+        )
+        prefill_rate = _update_prefill_rate(prompt_total)
+        if prefill_rate is not None:
+            lines.extend(
+                _fmt_metric(
+                    "fusion_mlx_estimated_prefill_tokens_per_sec",
+                    "gauge",
+                    "Sliding-window prefill throughput: prompt tokens "
+                    "admitted per second over the last 60s of scrapes.",
+                    round(prefill_rate, 1),
+                )
+            )
     except Exception:
         logger.debug("queue metrics render error", exc_info=True)
     # #1943: in-process training jobs holding a memory lease (the #1911
