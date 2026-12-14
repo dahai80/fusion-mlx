@@ -17,6 +17,8 @@ Wires together all API routes:
 import asyncio
 import json
 import logging
+import os
+import secrets
 import threading
 import time
 import warnings
@@ -440,6 +442,39 @@ def _effective_api_key(
 
 _cors_origins: list[str] | None = None
 _cors_mounted: bool = False
+
+
+def _bootstrap_first_run_key(
+    settings: Any,
+    settings_dir: Path,
+) -> tuple[str | None, str]:
+    # #1965: with no key from any source and no explicit anonymous override,
+    # generate one, persist it to settings.json, and log it once. Returns
+    # (key, source); (None, "none") when generation is skipped (anonymous
+    # override set or persistence unavailable → caller keeps prior behavior).
+    if os.environ.get("FUSION_ALLOW_ANONYMOUS", "").strip():
+        return None, "none"
+    generated = secrets.token_urlsafe(32)
+    settings.api_key = generated
+    settings_path = settings_dir / "settings.json"
+    try:
+        settings.save(settings_path)
+    except Exception:
+        # Fail visibly: an unpersisted generated key would lock the operator
+        # out on restart with no way to recover it.
+        logger.error(
+            "auth: failed to persist generated API key to settings.json"
+            " — refusing to serve with an unrecoverable key",
+            exc_info=True,
+        )
+        raise
+    logger.info(
+        "auth: generated first-run API key and wrote %s — clients must send "
+        "it as 'Authorization: Bearer <key>'. Set FUSION_ALLOW_ANONYMOUS=true "
+        "to serve unauthenticated instead (dev/test only).",
+        settings_path,
+    )
+    return generated, "generated"
 
 
 class _SpecAlignedCORSMiddleware(CORSMiddleware):
@@ -1455,6 +1490,16 @@ class Server:
             argv_key=_api_key,
             settings_key=self.settings.api_key,
         )
+        # #1965: first-serve bootstrap. With no key from any source and no
+        # explicit anonymous override, generate one, persist it, and print it
+        # once — the documented posture is "auth enforced by default", and an
+        # unauthenticated fresh install contradicts it. FUSION_ALLOW_ANONYMOUS
+        # stays the explicit dev/test escape hatch and skips generation.
+        bootstrap_key, bootstrap_source = _bootstrap_first_run_key(
+            self.settings, Path(self.config.settings_dir)
+        )
+        if bootstrap_key:
+            effective_key, key_source = bootstrap_key, bootstrap_source
         if effective_key:
             self.settings.api_key = effective_key
             set_api_key(effective_key)

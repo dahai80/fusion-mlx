@@ -177,7 +177,8 @@ fusion-mlx serve qwen3.5-9b-4bit
 # 4. One-time: set an API key in ~/.fusion-mlx/settings.json
 #    Generate one with: openssl rand -hex 32
 #    { "auth": { "api_key": "<your-key>" } }
-#    (a fresh serve boot with no key prints these exact steps)
+#    (a fresh serve boot with no key generates one for you, writes it to
+#    settings.json, and prints it once — use that, or set your own)
 
 # 5. Verified result — a real model token:
 KEY=<your-key> curl -s http://127.0.0.1:11434/v1/chat/completions \
@@ -315,8 +316,9 @@ API access requires a key set once in `~/.fusion-mlx/settings.json`:
 
 Loopback requests are **not** anonymous — every call needs
 `Authorization: Bearer <key>` (or `x-api-key`). A serve boot with no key
-configured prints the exact fix inline instead of leaving you with a bare
-401. For dev/test only, `FUSION_ALLOW_ANONYMOUS=true` disables auth entirely.
+configured generates one, writes it to `~/.fusion-mlx/settings.json`, and
+prints it once in the startup log. For dev/test only,
+`FUSION_ALLOW_ANONYMOUS=true` disables auth entirely (and skips generation).
 
 ### Chat API
 
