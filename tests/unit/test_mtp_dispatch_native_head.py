@@ -44,9 +44,7 @@ def test_plain_model_is_not_native() -> None:
     assert not _has_native_mtp_head(_Outer())
 
 
-def test_dispatch_short_circuits_on_native_head(
-    monkeypatch, caplog
-) -> None:
+def test_dispatch_short_circuits_on_native_head(monkeypatch, caplog) -> None:
     model = _Outer(_Inner(enabled=True, has_head=True))
     installed = []
 
