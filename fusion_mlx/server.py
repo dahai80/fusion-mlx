@@ -2328,6 +2328,13 @@ class Server:
             # ENG-05 (#0909 audit): stop the watchdog before shutdown so it
             # does not fire SIGKILL during graceful request draining.
             stop_watchdog()
+            # Issue #1959: stop shm publisher + close UDS event socket.
+            try:
+                from .routes_internal.route_snapshot import stop_route_publisher
+
+                stop_route_publisher()
+            except Exception:
+                logger.debug("route snapshot stop failed", exc_info=True)
             # P1-10: run _shutdown even when _startup raised partway, so MCP
             # manager / engines / mDNS partly initialized get torn down. The
             # method internally None-checks every subsystem it touches.
@@ -2553,6 +2560,15 @@ class Server:
         # (instead of using getter functions) can find engine_pool etc.
         _server_state["engine_pool"] = self.pool
         _server_state["process_memory_enforcer"] = self.pool.process_memory_enforcer
+        # Issue #1959: shm routing snapshot + UDS transition events. Pure
+        # optimization over HTTP /metrics polling; every failure mode inside
+        # is self-disabling, so only the start call is guarded here.
+        try:
+            from .routes_internal.route_snapshot import start_route_publisher
+
+            start_route_publisher()
+        except Exception:
+            logger.warning("route snapshot publisher failed to start", exc_info=True)
         # Initialize ModelSettingsManager for per-model settings + profiles
         settings_manager = None
         try:
