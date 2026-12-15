@@ -98,8 +98,9 @@ class TestQwen35Model:
         assert getattr(args, "mtp_num_hidden_layers", None) == 1
 
     def test_active_mtp_mode_infers_head_for_undeclared_checkpoint(self):
-        from fusion_mlx.patches.mlx_lm_mtp import set_mtp_active
         from mlx_lm.models.qwen3_5 import TextModelArgs
+
+        from fusion_mlx.patches.mlx_lm_mtp import set_mtp_active
 
         try:
             set_mtp_active(True)
