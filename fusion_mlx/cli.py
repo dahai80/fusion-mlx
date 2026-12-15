@@ -21,6 +21,7 @@ import sys
 from fusion_mlx._cli_base import (
     _auto_detect_single_cached_model,
     _listen_fd_arg,
+    _local_model_dir_exists,
     _log_level_choice,
     _port_arg,
     _print_unknown_model_help,
@@ -2336,7 +2337,9 @@ Examples:
             # text/vision alias accidentally bypassing the fail-fast.
             from .audio.probe import is_audio_model_alias
 
-            if not is_audio_model_alias(args.model):
+            if not is_audio_model_alias(args.model) and not _local_model_dir_exists(
+                args.model
+            ):
                 # Not an alias, not a HuggingFace org/name path, not a
                 # local directory, not an audio alias — fail fast with
                 # suggestions instead of letting the request hit
