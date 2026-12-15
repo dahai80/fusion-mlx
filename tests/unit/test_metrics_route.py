@@ -593,3 +593,137 @@ def test_sched_decode_profile_absent_when_no_steps(metrics_client, monkeypatch):
     body = metrics_client.client.get("/metrics").text
 
     assert "fusion_mlx_sched_decode" not in body
+
+
+# ---------------------------------------------------------------------------
+# #1973: concurrency gauges for gateway admission scoring
+# ---------------------------------------------------------------------------
+
+
+def test_concurrency_gauges_render_under_stubbed_scheduler(metrics_client, monkeypatch):
+    """running_batch_size / max_batch_size / waiting_queue_len render from
+    the same pool walk as the request-count gauges, with the batch-slot
+    view the gateway collector parses."""
+    from fusion_mlx.routes_internal import metrics as metrics_mod
+
+    metrics_mod._reset_prefill_rate_for_tests()
+    stats = dict(_QUEUE_STATS, total_prompt_tokens=500)
+    pool = _fake_pool({"m1": _entry(_stub_engine(get_stats=lambda: stats))})
+    pool.max_concurrency = 8
+    _set_pool(monkeypatch, pool)
+    body = metrics_client.client.get("/metrics").text
+
+    assert "fusion_mlx_running_batch_size 3" in body
+    assert "fusion_mlx_max_batch_size 8" in body
+    assert "fusion_mlx_waiting_queue_len 2" in body
+    assert "# TYPE fusion_mlx_running_batch_size gauge" in body
+    assert "# TYPE fusion_mlx_max_batch_size gauge" in body
+    assert "# TYPE fusion_mlx_waiting_queue_len gauge" in body
+
+
+def test_max_batch_size_zero_when_pool_cap_unset(metrics_client, monkeypatch):
+    """_fake_pool-style pools without max_concurrency render 0 (= unset),
+    never raise."""
+    from fusion_mlx.routes_internal import metrics as metrics_mod
+
+    metrics_mod._reset_prefill_rate_for_tests()
+    _set_pool(
+        monkeypatch, _fake_pool({"m1": _entry(_stub_engine(get_stats=lambda: {}))})
+    )
+    body = metrics_client.client.get("/metrics").text
+
+    assert "fusion_mlx_max_batch_size 0" in body
+
+
+def test_prefill_rate_absent_on_first_scrape(metrics_client, monkeypatch):
+    """Rate needs two samples >=1s apart; the first scrape omits the series
+    instead of advertising a fake zero the gateway would divide by."""
+    from fusion_mlx.routes_internal import metrics as metrics_mod
+
+    metrics_mod._reset_prefill_rate_for_tests()
+    stats = dict(_QUEUE_STATS, total_prompt_tokens=1000)
+    _set_pool(
+        monkeypatch, _fake_pool({"m1": _entry(_stub_engine(get_stats=lambda: stats))})
+    )
+    body = metrics_client.client.get("/metrics").text
+
+    assert "fusion_mlx_estimated_prefill_tokens_per_sec" not in body
+
+
+def test_prefill_rate_positive_after_second_scrape(metrics_client, monkeypatch):
+    import time
+
+    from fusion_mlx.routes_internal import metrics as metrics_mod
+
+    metrics_mod._reset_prefill_rate_for_tests()
+    state = {"tokens": 1000}
+    _set_pool(
+        monkeypatch,
+        _fake_pool(
+            {
+                "m1": _entry(
+                    _stub_engine(
+                        get_stats=lambda: dict(
+                            _QUEUE_STATS, total_prompt_tokens=state["tokens"]
+                        )
+                    )
+                )
+            }
+        ),
+    )
+    metrics_client.client.get("/metrics")
+    time.sleep(1.05)
+    state["tokens"] = 2500
+    body = metrics_client.client.get("/metrics").text
+
+    line = next(
+        line
+        for line in body.splitlines()
+        if line.startswith("fusion_mlx_estimated_prefill_tokens_per_sec ")
+    )
+    rate = float(line.rsplit(" ", 1)[1])
+    assert rate > 0.0
+    # 1500 tokens over ~1s of window; loose bounds absorb scheduler jitter.
+    assert 500.0 < rate < 5000.0
+
+
+def test_prefill_rate_window_resets_on_counter_shrink(metrics_client, monkeypatch):
+    """Engine reload shrinks total_prompt_tokens; the window clears so the
+    rate never renders negative."""
+    import time
+
+    from fusion_mlx.routes_internal import metrics as metrics_mod
+
+    metrics_mod._reset_prefill_rate_for_tests()
+    state = {"tokens": 5000}
+    _set_pool(
+        monkeypatch,
+        _fake_pool(
+            {
+                "m1": _entry(
+                    _stub_engine(
+                        get_stats=lambda: dict(
+                            _QUEUE_STATS, total_prompt_tokens=state["tokens"]
+                        )
+                    )
+                )
+            }
+        ),
+    )
+    metrics_client.client.get("/metrics")
+    time.sleep(1.05)
+    state["tokens"] = 100
+    # The reset scrape is treated as a fresh first sample: the rate series
+    # is omitted again until the next sample >=1s later.
+    body = metrics_client.client.get("/metrics").text
+    assert "fusion_mlx_estimated_prefill_tokens_per_sec" not in body
+    time.sleep(1.05)
+    state["tokens"] = 400
+    body = metrics_client.client.get("/metrics").text
+
+    line = next(
+        line
+        for line in body.splitlines()
+        if line.startswith("fusion_mlx_estimated_prefill_tokens_per_sec ")
+    )
+    assert float(line.rsplit(" ", 1)[1]) >= 0.0
