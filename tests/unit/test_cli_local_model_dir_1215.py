@@ -6,7 +6,6 @@ cwd, so `serve qwen3.5-4b-4bit-mtp` exited with "not a known alias"
 before serve_command's resolver could find the local directory.
 """
 
-
 import pytest
 
 from fusion_mlx._cli_base import _local_model_dir_exists
