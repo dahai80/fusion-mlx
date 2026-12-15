@@ -126,6 +126,9 @@ class Request:
     # Prefix cache fields
     prompt_cache: list[Any] | None = None
     cached_tokens: int = 0
+    # #1983: optional project/role prefix tag and its matched block length.
+    prefix_id: str | None = None
+    cached_prefix_tokens: int = 0
     remaining_tokens: list[int] | None = None
 
     # #1890: bits of the TurboQuant KV conversion applied to this request's
@@ -301,6 +304,8 @@ class RequestOutput:
     time_to_first_token: float | None = None
     tool_calls: list[dict[str, str]] | None = None
     cached_tokens: int = 0
+    cached_prefix_tokens: int = 0
+    prefix_id: str | None = None
     error: str | None = None
     error_code: str | None = None
     error_metadata: dict | None = None

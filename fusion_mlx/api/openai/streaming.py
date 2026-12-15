@@ -429,6 +429,7 @@ async def _stream_chat_generator(
         # RFC-012 stage 1a (#1915): KV prefix provenance label from the
         # scheduler; "" = cold start or unknown.
         cache_source = ""
+        cached_prefix_tokens = 0
         # Streaming thinking parser: splits <think...</think > blocks into
         # reasoning_content vs content so OpenAI clients can tell thinking
         # from the real answer (issue #21). No-op for tag-free text.
@@ -508,6 +509,7 @@ async def _stream_chat_generator(
             # content delta below attaches converted TokenLogProb entries.
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
+            prefix_id=request.prefix_id,
         )
         # Prefill-phase keepalive: engine yields nothing before first token,
         # so long prefills left the stream silent past client idle timeouts.
@@ -538,6 +540,9 @@ async def _stream_chat_generator(
             # so the final stream chunk's Usage is not null.
             if getattr(gen, "model_load_duration", None) is not None:
                 _stream_model_load = gen.model_load_duration
+            cached_prefix_tokens = (
+                getattr(gen, "cached_prefix_tokens", 0) or cached_prefix_tokens
+            )
             # #1890: capture the TurboQuant KV conversion signal when the
             # funnel sets it on the RequestOutput.
             if getattr(gen, "kv_cache_quantized_bits", None) is not None:
@@ -855,6 +860,8 @@ async def _stream_chat_generator(
         # Final chunk with finish_reason
         _final_prompt = prompt_tokens
         _final_cached = cached_tokens
+        if request.prefix_id:
+            _final_cached = cached_prefix_tokens
         if _ctx_scale_factor is not None:
             _final_prompt = int(prompt_tokens * _ctx_scale_factor)
             _final_cached = int(cached_tokens * _ctx_scale_factor)
@@ -876,6 +883,9 @@ async def _stream_chat_generator(
             ),
             generation_duration=time.perf_counter() - _start,
             cache_source=cache_source or None,
+            prefix_cache_hit=(cached_prefix_tokens > 0 if request.prefix_id else None),
+            cached_prefix_tokens=(cached_prefix_tokens if request.prefix_id else None),
+            prefix_id=request.prefix_id,
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)
