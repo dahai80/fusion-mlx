@@ -313,7 +313,9 @@ def apply() -> bool:
                                 self._fusion_mlx_mtp_stepped = True
                                 return result
                         except _MtpStepFallback as exc:
-                            logger.debug("MTP next() fallback to standard step: %s", exc)
+                            logger.debug(
+                                "MTP next() fallback to standard step: %s", exc
+                            )
                             active = getattr(self, "_fusion_mlx_mtp_state", None)
                             if active is not None:
                                 _reconcile_mtp_to_standard(self, active)
@@ -1749,9 +1751,14 @@ def _post_init_block_drafter(gen_batch: Any, drafter: Any) -> None:
         try:
             from ...speculative.inkling2.context_copy import ContextCopy
 
-            max_verify = int(getattr(gen_batch.model, "_omlx_mtp_max_verify_rows", 8) or 8)
+            max_verify = int(
+                getattr(gen_batch.model, "_omlx_mtp_max_verify_rows", 8) or 8
+            )
             cc = ContextCopy(wide_window=max_verify >= 16)
-            cc.extend(gen_batch.tokens[0], [int(main_tok.tolist()[0]), int(next_main_tok.tolist()[0])])
+            cc.extend(
+                gen_batch.tokens[0],
+                [int(main_tok.tolist()[0]), int(next_main_tok.tolist()[0])],
+            )
             state.context_copy = cc
         except Exception:
             state.context_copy = None
@@ -1868,10 +1875,9 @@ def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
             if q_lp is None:
                 ok = verify_ids[j] == draft_ids[j]
             else:
-                log_accept = (
-                    float(verify_accept_lps[j][0, draft_ids[j]].item())
-                    - float(q_lp[draft_ids[j]].item())
-                )
+                log_accept = float(
+                    verify_accept_lps[j][0, draft_ids[j]].item()
+                ) - float(q_lp[draft_ids[j]].item())
                 ok = log_accept >= 0.0 or (
                     float(mx.random.uniform(shape=()).item()) < math.exp(log_accept)
                 )
@@ -1947,7 +1953,9 @@ def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
 
     for j in range(m):
         state.queue.append((int(draft_ids[j]), combined_lp[j], "draft"))
-    state.queue.append((int(emit_last_id), emit_last_lp, "bonus" if m == k else "verify"))
+    state.queue.append(
+        (int(emit_last_id), emit_last_lp, "bonus" if m == k else "verify")
+    )
 
     cycle_ms = (time.perf_counter() - cycle_t0) * 1000.0
     if controller is not None and not copy_cycle:
@@ -1958,7 +1966,9 @@ def _run_verify_cycle_block_drafter(gen_batch: Any, state: _MtpState) -> None:
     state.next_main = next_main_tok
 
     # Skip drafting if this cycle already reached max_tokens or stop.
-    done_after_queue = (gen_batch._num_tokens[0] + len(state.queue)) >= gen_batch.max_tokens[0]
+    done_after_queue = (
+        gen_batch._num_tokens[0] + len(state.queue)
+    ) >= gen_batch.max_tokens[0]
     if done_after_queue:
         if predrafted:
             drafter.discard_predraft()
@@ -2596,13 +2606,13 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
     # want_hidden so state.draft_head_hidden holds its head-hidden).
     draft_tokens = [state.draft_tok]
     draft_lps = [state.draft_lp]
-    draft_accept_lps = [
-        (
+    draft_accept_lps = []
+    if not is_greedy:
+        draft_accept_lps.append(
             state.draft_accept_lp
             if state.draft_accept_lp is not None
             else _accept_lp_for(sampler, state.draft_lp)
         )
-    ]
     draft_ids = [state.draft_id]
     head_hiddens = [state.draft_head_hidden]
 
@@ -2628,7 +2638,8 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
         )
         draft_tokens.append(d_tok)
         draft_lps.append(d_lp)
-        draft_accept_lps.append(state.draft_accept_lp)
+        if not is_greedy:
+            draft_accept_lps.append(state.draft_accept_lp)
         draft_ids.append(state.draft_id)
         head_hiddens.append(d_hidden)
         if procs is not None:
@@ -2656,18 +2667,28 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
             _apply_processors(procs, prev_bufs[i], pos_logits[i]) for i in range(K + 1)
         ]
     combined_logits = mx.concatenate(pos_logits, axis=0)  # (K+1, vocab)
-    combined_lp = combined_logits - mx.logsumexp(
-        combined_logits, axis=-1, keepdims=True
-    )
-    verify_lp = [combined_lp[i : i + 1] for i in range(K)]  # K verify positions
-    bonus_lp_2d = combined_lp[K : K + 1]
-    verify_tok = [sampler(verify_lp[i]) for i in range(K)]
-    bonus_tok = sampler(bonus_lp_2d)
+    if is_greedy:
+        verify_tok = [sampler(combined_logits[i : i + 1]) for i in range(K)]
+        bonus_tok = sampler(combined_logits[K : K + 1])
+        verify_lp = [None] * K
+        bonus_lp_2d = None
+    else:
+        combined_lp = combined_logits - mx.logsumexp(
+            combined_logits, axis=-1, keepdims=True
+        )
+        verify_lp = [combined_lp[i : i + 1] for i in range(K)]
+        bonus_lp_2d = combined_lp[K : K + 1]
+        verify_tok = [sampler(verify_lp[i]) for i in range(K)]
+        bonus_tok = sampler(bonus_lp_2d)
     mx.eval(*verify_tok, bonus_tok)
 
     verify_ids = [int(t.tolist()[0]) for t in verify_tok]
     bonus_id = int(bonus_tok.tolist()[0])
-    verify_accept_lps = [_accept_lp_for(sampler, verify_lp[i]) for i in range(K)]
+    verify_accept_lps = (
+        [_accept_lp_for(sampler, verify_lp[i]) for i in range(K)]
+        if not is_greedy
+        else []
+    )
 
     # Accept-prefix: find first reject index r (0..K). r==K = all accepted.
     accepts = []
@@ -2701,7 +2722,13 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
 
         for i in range(K):
             state.queue.append((draft_ids[i], draft_lps[i], "draft"))
-        state.queue.append((bonus_id, bonus_lp_2d.squeeze(0), "bonus"))
+        state.queue.append(
+            (
+                bonus_id,
+                bonus_lp_2d.squeeze(0) if bonus_lp_2d is not None else None,
+                "bonus",
+            )
+        )
 
         # Seed next cycle: draft off the bonus-position hidden (hidden[K]).
         next_main_tok = _ensure_uint32(bonus_tok)
@@ -2746,7 +2773,7 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
     # Residual / verify token at the reject point.
     if is_greedy:
         emit_id = verify_ids[r]
-        emit_lp = verify_lp[r].squeeze(0)
+        emit_lp = None
     else:
         emit_id, _ = _residual_sample(verify_accept_lps[r], draft_accept_lps[r])
         emit_lp = verify_lp[r].squeeze(0)
