@@ -742,6 +742,24 @@ def _render_queue_metrics() -> list[str]:
             training_active,
         )
     )
+    # #1975: fencing-token rejections on lease-guarded mutations (adapter
+    # hot-load/unload). A nonzero value means a holder whose lease died
+    # kept mutating state and was refused — fail-closed worked.
+    fencing_rejected = 0
+    try:
+        from ..admin.memory_lease import MANAGER as _lease_manager
+
+        fencing_rejected = int(getattr(_lease_manager, "fencing_rejections_total", 0))
+    except Exception:
+        logger.debug("lease-plane fencing counter unavailable", exc_info=True)
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_lease_fencing_rejections_total",
+            "counter",
+            "Adapter hot-load/unload requests rejected by lease fencing checks.",
+            fencing_rejected,
+        )
+    )
     return lines
 
 

@@ -93,6 +93,12 @@ class LeaseRecord:
     step: int = 0
     expires_at: float = 0.0
     created_at: float = field(default_factory=time.monotonic)
+    # #1975: monotonic fencing token, minted at acquire time. Holders echo
+    # it back on state-mutating calls (adapter hot-load/unload); a token
+    # that no longer matches the live lease record means the holder lost
+    # the lease (released, expired, dead-pid swept) and the mutation must
+    # fail closed.
+    fencing_token: int = 0
 
 
 class MemoryLeaseManager:
@@ -101,6 +107,11 @@ class MemoryLeaseManager:
         self._lock = threading.Lock()
         self._free_headroom_bytes = free_headroom_fn or _engine_free_headroom_bytes
         self._ttl_s = float(ttl_s if ttl_s is not None else _LEASE_TTL_S)
+        # #1975: fencing-token mint. Strictly increasing within this
+        # process; a released lease's token is never reused, so a stale
+        # holder can never re-validate against a newer lease.
+        self._next_fencing_token = 1
+        self.fencing_rejections_total = 0
 
     # -- bookkeeping ------------------------------------------------------
 
@@ -176,7 +187,9 @@ class MemoryLeaseManager:
                 min_gb=float(min_gb),
                 granted_gb=granted_bytes / _GB,
                 expires_at=time.monotonic() + self._ttl_s,
+                fencing_token=self._next_fencing_token,
             )
+            self._next_fencing_token += 1
             self._leases[rec.lease_id] = rec
             logger.info(
                 "memory lease ACQUIRED job=%s lease=%s granted_gb=%.1f",
@@ -216,6 +229,48 @@ class MemoryLeaseManager:
             return False
         logger.info("memory lease RELEASED job=%s lease=%s", rec.job_id, lease_id)
         return True
+
+    # -- fencing (#1975) ---------------------------------------------------
+
+    def check_fencing(self, lease_id: str, fencing_token: int) -> LeaseRecord:
+        # Fail-closed validation for state-mutating calls made on behalf
+        # of a lease (adapter hot-load/unload). Unknown/expired/swept
+        # lease -> 410 (gone); a live lease whose minted token differs
+        # from the caller's -> 409 (stale holder). Both rejections bump
+        # fencing_rejections_total for the /metrics surface.
+        with self._lock:
+            self._sweep_locked()
+            rec = self._leases.get(lease_id)
+            if rec is None:
+                self.fencing_rejections_total += 1
+                logger.warning(
+                    "fencing check FAILED (lease gone) lease=%s token=%s",
+                    lease_id,
+                    fencing_token,
+                )
+                raise HTTPException(
+                    status_code=410,
+                    detail={"error": "lease_gone", "directive": "PREEMPT"},
+                )
+            if rec.fencing_token != int(fencing_token):
+                self.fencing_rejections_total += 1
+                logger.warning(
+                    "fencing check FAILED (stale token) lease=%s "
+                    "job=%s presented=%s current=%s",
+                    lease_id,
+                    rec.job_id,
+                    fencing_token,
+                    rec.fencing_token,
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "stale_fencing_token",
+                        "job_id": rec.job_id,
+                        "directive": "PREEMPT",
+                    },
+                )
+            return rec
 
     def _directive_locked(self, rec: LeaseRecord) -> tuple[str, int | None]:
         free = self._free_headroom_bytes()
