@@ -2505,7 +2505,13 @@ class EngineCore:
             ),
             finished_event=asyncio.Event(),
         )
-        self._terminal_usage.start(request_id)
+        registry = getattr(self, "_terminal_usage", None)
+        if registry is None:
+            from .terminal_usage import TerminalUsageRegistry
+
+            registry = TerminalUsageRegistry(scheduler=self.scheduler)
+            self._terminal_usage = registry
+        registry.start(request_id)
 
         if self.scheduler:
             # Route through the MLX executor so prefix cache reconstruction
