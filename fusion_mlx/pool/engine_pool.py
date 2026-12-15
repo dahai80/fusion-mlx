@@ -318,6 +318,10 @@ class EnginePool:
         self._inplace_swap: bool = (
             os.getenv("FUSION_LORA_INPLACE_SWAP", "0").strip() == "1"
         )
+        # #1982: opt-in delta cache never owns a base model. The first
+        # prefetch enables it only for the same base, preserving legacy
+        # acquire behavior until a caller explicitly requests prefetching.
+        self._adapter_delta_pool = None
         self._adapter_swap_locks: dict[str, asyncio.Lock] = {}
         self._active_swap: dict[str, object] = {}
         self._load_seconds_per_gb_ema: float | None = None
@@ -1745,6 +1749,10 @@ class EnginePool:
                     f"in-place swap: base engine {base_model_id} has no _model"
                 )
             swap = InPlaceLoRASwap(model, adapter_path)
+            staged = getattr(self, "_adapter_delta_pool", None)
+            if staged is not None:
+                adapter = await staged.get_adapter(base_model_id, adapter_path)
+                swap._staged_weights = adapter.weights
             try:
                 swap.apply()
             except Exception as apply_err:
@@ -1790,6 +1798,27 @@ class EnginePool:
         except Exception:
             lock.release()
             raise
+
+    async def prefetch_adapter(self, base_model_id: str, adapter_path: str) -> None:
+        # Non-blocking: returns a task whose completion makes subsequent
+        # in-place apply skip adapter tensor I/O. Base loading is explicit.
+        if not self._inplace_swap:
+            raise RuntimeError("adapter prefetch requires FUSION_LORA_INPLACE_SWAP=1")
+        if self._adapter_delta_pool is None:
+            from ..adapter.pool import AdapterPool
+
+            self._adapter_delta_pool = AdapterPool(
+                max_resident_adapters=self._max_adapter_engines,
+                memory_budget_mb=int(os.getenv("FUSION_LORA_DELTA_BUDGET_MB", "8192")),
+            )
+        adapter_path = self._validate_adapter_path(adapter_path)
+        base_entry = self._entries.get(base_model_id)
+        if base_entry is None or base_entry.engine is None:
+            raise ModelNotFoundError(base_model_id, list(self._entries.keys()))
+        self._adapter_delta_pool.prefetch(base_model_id, adapter_path)
+        logger.info(
+            "adapter prefetch scheduled: base=%s path=%s", base_model_id, adapter_path
+        )
 
     async def _release_inplace_adapter(
         self, base_model_id: str, adapter_path: str

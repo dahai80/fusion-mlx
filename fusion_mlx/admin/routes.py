@@ -92,6 +92,7 @@ def _refresh_i18n_globals() -> None:
 
 # Sub-routers (split by function for maintainability)
 from .accuracy_bench import router as accuracy_bench_router
+from .adapter_pool_route import router as adapter_pool_router
 from .auth_routes import router as auth_routes_router
 from .bench import router as bench_router
 from .canvas_routes import init_canvas
@@ -124,6 +125,7 @@ from .update_check import router as update_check_router
 # Register all sub-routers
 router.include_router(html_router)
 router.include_router(auth_routes_router)
+router.include_router(adapter_pool_router)
 router.include_router(subkey_router)
 router.include_router(grammar_router)
 router.include_router(models_router)
