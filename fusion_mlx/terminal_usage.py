@@ -24,6 +24,7 @@ class TerminalUsageRecord:
     usage_completeness: str
     started_at: float
     terminal_at: float
+    terminal_monotonic: float
     usage_sequence: int
     usage_source: str
     incomplete_reason: str | None = None
@@ -124,7 +125,8 @@ class TerminalUsageRegistry:
                 reasoning_tokens=reasoning,
                 usage_completeness=completeness,
                 started_at=self._started.get(request_id, time.time()),
-                terminal_at=now,
+                terminal_at=time.time(),
+                terminal_monotonic=now,
                 usage_sequence=sequence,
                 usage_source="scheduler_request_counts",
                 incomplete_reason=incomplete_reason,
@@ -175,7 +177,7 @@ class TerminalUsageRegistry:
         stale = [
             key
             for key, record in self._records.items()
-            if now - record.terminal_at >= self.ttl_s
+            if now - record.terminal_monotonic >= self.ttl_s
         ]
         for key in stale:
             self._records.pop(key, None)
