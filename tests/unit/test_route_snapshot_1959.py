@@ -12,6 +12,23 @@ def _fake_snapshot(**overrides):
     return snap
 
 
+def test_route_paths_share_configured_port_without_env(monkeypatch):
+    from fusion_mlx.config import reset_config
+
+    monkeypatch.delenv("FUSION_MLX_PORT", raising=False)
+    cfg = reset_config()
+    cfg.port = 12345
+    assert rs._default_snapshot_path() == "/tmp/fusion-mlx-route-snapshot-12345.bin"
+    assert rs._default_event_path() == "/tmp/fusion-mlx-route-events-12345.sock"
+    assert "-0.sock" not in rs._default_event_path()
+
+
+def test_route_path_env_is_explicit_override(monkeypatch):
+    monkeypatch.setenv("FUSION_MLX_PORT", "12444")
+    assert rs._default_snapshot_path().endswith("-12444.bin")
+    assert rs._default_event_path().endswith("-12444.sock")
+
+
 def test_seqlock_roundtrip_real_shm():
     path = "/tmp/fusion-mlx-test-1959-a.bin"
     w = rs.SeqLockShmWriter(path)
