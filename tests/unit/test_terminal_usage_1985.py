@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+import time
+from types import SimpleNamespace
+
+from fusion_mlx.terminal_usage import TerminalUsageRegistry
+
+
+def _output(prompt=100, completion=12, cached=64, finish="stop"):
+    return SimpleNamespace(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        cached_tokens=cached,
+        finish_reason=finish,
+    )
+
+
+def test_normal_terminal_usage_and_idempotent_repeat():
+    registry = TerminalUsageRegistry()
+    registry.start("r1")
+    first = registry.finalize("r1", state="completed", output=_output())
+    assert first["usage_completeness"] == "exact"
+    assert first["total_tokens"] == 112
+    assert first["cached_prompt_tokens"] == 64
+    again = registry.finalize(
+        "r1", state="failed", output=_output(prompt=0, completion=0)
+    )
+    assert again["usage_sequence"] == first["usage_sequence"]
+    assert again["total_tokens"] == 112
+
+
+def test_length_stop_and_empty_output():
+    registry = TerminalUsageRegistry()
+    result = registry.finalize(
+        "r2", state="length_stopped", output=_output(completion=0, finish="length")
+    )
+    assert result["usage_completeness"] == "exact"
+    assert result["prompt_tokens"] == 100
+
+
+def test_cancel_before_first_token_is_partial_not_exact_zero():
+    registry = TerminalUsageRegistry()
+    registry.start("r3")
+    result = registry.finalize(
+        "r3", state="cancelled", output=_output(completion=0, finish="abort")
+    )
+    assert result["usage_completeness"] == "partial"
+    assert result["state"] == "cancelled"
+    assert result["total_tokens"] == 100
+
+
+def test_scheduler_counts_override_abort_defaults():
+    scheduler = SimpleNamespace(
+        requests={
+            "r4": SimpleNamespace(
+                num_prompt_tokens=1000, num_output_tokens=25, cached_tokens=256
+            )
+        }
+    )
+    registry = TerminalUsageRegistry(scheduler=scheduler)
+    result = registry.finalize(
+        "r4", state="cancelled", output=_output(prompt=0, completion=0, cached=0)
+    )
+    assert result["prompt_tokens"] == 1000
+    assert result["completion_tokens"] == 25
+    assert result["cached_prompt_tokens"] == 256
+    assert result["total_tokens"] == 1025
+
+
+def test_count_clamps_and_missing_usage_is_unknown():
+    registry = TerminalUsageRegistry()
+    record = registry.finalize(
+        "r5", state="failed", output=_output(prompt=10, completion=2, cached=50)
+    )
+    assert record["cached_prompt_tokens"] == 10
+    unknown = registry.finalize(
+        "r6", state="failed", output=SimpleNamespace(finish_reason="error")
+    )
+    assert unknown["usage_completeness"] == "unknown"
+    assert unknown["total_tokens"] is None
+
+
+def test_pending_expired_and_instance_identity():
+    registry = TerminalUsageRegistry(max_entries=1, ttl_s=0.001)
+    registry.start("running")
+    assert registry.lookup("running")["status"] == "pending"
+    registry.finalize("running", state="completed", output=_output())
+    time.sleep(0.002)
+    result = registry.lookup("running")
+    assert result["status"] == "expired"
+    assert registry.evictions_total == 1
+    assert registry.lookup("unknown")["status"] == "not_found"
