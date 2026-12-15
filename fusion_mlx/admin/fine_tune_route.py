@@ -611,28 +611,78 @@ def _split_adapter_ref(adapter_ref: str) -> tuple[str, str]:
     return model_id, adapter_name
 
 
+# #1975: fail-closed fencing gate for adapter hot-load/unload. A request
+# that claims a memory lease (lease_id + fencing_token from the lease
+# plane) is validated against the live lease record both before the swap
+# and after it returns: a lease released/expired/swept mid-swap (410) or
+# a stale token (409) rejects the mutation. The post-check compensates a
+# swap that applied under a revoked lease by unloading the adapter it
+# just served. Requests without lease fields keep the legacy open path.
+def _check_adapter_lease(body: dict) -> None:
+    lease_id = body.get("lease_id") or ""
+    if not lease_id:
+        return
+    from .memory_lease import MANAGER
+
+    MANAGER.check_fencing(lease_id, int(body.get("fencing_token") or 0))
+
+
 @_router.post("/api/fine-tune/adapters/{adapter_ref:path}/serve")
 async def serve_adapter(
     adapter_ref: str,
+    request: Request,
     is_admin: bool = Depends(require_admin),
 ):
     model_id, adapter_name = _split_adapter_ref(adapter_ref)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    _check_adapter_lease(body)
     svc = _get_service()
     try:
         result = await svc.serve_adapter(model_id, adapter_name)
-        return result
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
+    if body.get("lease_id"):
+        try:
+            _check_adapter_lease(body)
+        except HTTPException:
+            # Lease died while the swap was in flight: fail closed by
+            # unloading what this call just served, then re-raise.
+            logger.warning(
+                "adapter lease revoked mid-serve, unloading %s/%s",
+                model_id,
+                adapter_name,
+            )
+            try:
+                await svc.unload_adapter_engine(model_id, adapter_name)
+            except Exception:
+                logger.exception(
+                    "compensation unload failed for %s/%s", model_id, adapter_name
+                )
+            raise
+    return result
 
 
 @_router.post("/api/fine-tune/adapters/{adapter_ref:path}/unload")
 async def unload_adapter(
     adapter_ref: str,
+    request: Request,
     is_admin: bool = Depends(require_admin),
 ):
     model_id, adapter_name = _split_adapter_ref(adapter_ref)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    _check_adapter_lease(body)
     svc = _get_service()
     ok = await svc.unload_adapter_engine(model_id, adapter_name)
     if not ok:
