@@ -646,6 +646,13 @@ class Usage(BaseUsage):
 
     prompt_tokens_details: PromptTokensDetails | None = None
     completion_tokens_details: CompletionTokensDetails | None = None
+    # #1981: explicit per-request prefix-cache accounting. Hit and miss
+    # tokens partition prompt_tokens; they are never added to total_tokens.
+    prompt_cache_hit: bool | None = None
+    prompt_cache_hit_tokens: int | None = None
+    prompt_cache_miss_tokens: int | None = None
+    prefix_cache_hit: bool | None = None
+    cached_prefix_tokens: int | None = None
     # Timing metrics (FusionMLX extension, seconds)
     model_load_duration: float | None = None
     time_to_first_token: float | None = None

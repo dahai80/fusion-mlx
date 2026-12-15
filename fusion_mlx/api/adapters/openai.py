@@ -10,6 +10,10 @@ import json
 import logging
 import uuid
 
+from ..cache_usage import (
+    log_prompt_cache_usage,
+    prompt_cache_usage_fields,
+)
 from ..openai_models import (
     AssistantMessage,
     ChatCompletionChoice,
@@ -188,6 +192,16 @@ class OpenAIAdapter(BaseAdapter):
         else:
             _completion_details = None
 
+        _prompt_cache = prompt_cache_usage_fields(
+            response.prompt_tokens, response.cached_tokens
+        )
+        log_prompt_cache_usage(
+            request_id=response.request_id or "unknown",
+            model=request.model,
+            prompt_tokens=response.prompt_tokens,
+            cached_tokens=response.cached_tokens,
+            cache_source=getattr(response, "cache_source", "") or None,
+        )
         return ChatCompletionResponse(
             id=response.request_id or f"chatcmpl-{uuid.uuid4().hex[:12]}",
             model=request.model,
@@ -218,6 +232,7 @@ class OpenAIAdapter(BaseAdapter):
                     cache_source=getattr(response, "cache_source", "") or None,
                 ),
                 completion_tokens_details=_completion_details,
+                **_prompt_cache,
                 model_load_duration=response.model_load_duration,
                 time_to_first_token=response.time_to_first_token,
                 generation_tokens_per_second=response.generation_tokens_per_second,
@@ -295,6 +310,14 @@ class OpenAIAdapter(BaseAdapter):
         )
 
         if chunk.is_last and (chunk.prompt_tokens > 0 or chunk.completion_tokens > 0):
+            _prompt_cache = log_prompt_cache_usage(
+                request_id=request_id,
+                model=request.model,
+                prompt_tokens=chunk.prompt_tokens,
+                cached_tokens=chunk.cached_tokens,
+                cache_source=getattr(chunk, "cache_source", None),
+                stream=True,
+            )
             # #1915 RFC-012 stage 1a: cached vs uncached prompt reported
             # separately (cached_tokens <= prompt_tokens, uncached is the
             # remainder); reasoning tokens ride completion_tokens_details as
@@ -318,6 +341,7 @@ class OpenAIAdapter(BaseAdapter):
                     if chunk.reasoning_tokens
                     else None
                 ),
+                **_prompt_cache,
                 model_load_duration=chunk.model_load_duration,
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
