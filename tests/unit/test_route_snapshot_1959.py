@@ -105,6 +105,37 @@ def test_publisher_emits_pressure_transition(tmp_path):
         os.unlink(name)
 
 
+def test_model_reload_uses_public_pool_accessor():
+    import fusion_mlx.server as server_mod
+
+    class PublicPool:
+        @staticmethod
+        def get_loaded_model_ids():
+            return ["loaded-model"]
+
+    pub = object.__new__(rs.RouteSnapshotPublisher)
+    orig_state = server_mod._server_state
+    server_mod._server_state = {"engine_pool": PublicPool()}
+    try:
+        assert pub._loaded_models() == {"loaded-model"}
+    finally:
+        server_mod._server_state = orig_state
+
+
+def test_missing_pool_accessor_logs_and_disables_transitions(caplog):
+    import fusion_mlx.server as server_mod
+
+    pub = object.__new__(rs.RouteSnapshotPublisher)
+    orig_state = server_mod._server_state
+    server_mod._server_state = {"engine_pool": object()}
+    try:
+        with caplog.at_level("WARNING", logger=rs.logger.name):
+            assert pub._loaded_models() == set()
+        assert "model_reload transitions disabled" in caplog.text
+    finally:
+        server_mod._server_state = orig_state
+
+
 def test_publisher_emits_model_reload(tmp_path):
     import fusion_mlx.server as server_mod
 
@@ -113,10 +144,14 @@ def test_publisher_emits_model_reload(tmp_path):
     w = rs.SeqLockShmWriter(name)
 
     class FakePool:
-        _entries = {"m1": None}
+        @staticmethod
+        def get_loaded_model_ids():
+            return ["m1"]
 
     class FakePool2:
-        _entries = {"m1": None, "m2": None}
+        @staticmethod
+        def get_loaded_model_ids():
+            return ["m1", "m2"]
 
     orig_state = server_mod._server_state
     server_mod._server_state = {"engine_pool": FakePool()}
