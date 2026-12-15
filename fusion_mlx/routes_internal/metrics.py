@@ -1119,6 +1119,22 @@ def _render_prefix_cache_metrics() -> list[str]:
                         labels,
                     )
                 )
+                pinned = pc.get("pinned")
+                if isinstance(pinned, dict):
+                    for field, label in (
+                        ("count", "prefixes"),
+                        ("blocks", "blocks"),
+                        ("tokens", "tokens"),
+                    ):
+                        lines.extend(
+                            _fmt_metric(
+                                f"fusion_mlx_prefix_pinned_{field}",
+                                "gauge",
+                                f"Explicitly retained {label} (no prefix_id labels).",
+                                int(pinned.get(field, 0)),
+                                labels,
+                            )
+                        )
                 # D2.1: tiered cache coordinator stats (hot/cold/demote/promote).
                 tc = cstats.get("tiered")
                 if isinstance(tc, dict):

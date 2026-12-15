@@ -212,12 +212,20 @@ class OpenAIAdapter(BaseAdapter):
                     # #1939: serving-side sanity clamp — cached is a split of
                     # the prompt, never larger than it.
                     cached_tokens=min(
-                        response.cached_tokens or 0, response.prompt_tokens or 0
+                        (
+                            getattr(response, "cached_prefix_tokens", None)
+                            if getattr(response, "prefix_id", None)
+                            else (response.cached_tokens or 0)
+                        ),
+                        response.prompt_tokens or 0,
                     ),
                     # RFC-012 stage 1a (#1915): KV prefix provenance.
                     cache_source=getattr(response, "cache_source", "") or None,
                 ),
                 completion_tokens_details=_completion_details,
+                prefix_cache_hit=getattr(response, "prefix_cache_hit", None),
+                cached_prefix_tokens=getattr(response, "cached_prefix_tokens", None),
+                prefix_id=getattr(response, "prefix_id", None),
                 model_load_duration=response.model_load_duration,
                 time_to_first_token=response.time_to_first_token,
                 generation_tokens_per_second=response.generation_tokens_per_second,
@@ -319,6 +327,9 @@ class OpenAIAdapter(BaseAdapter):
                     else None
                 ),
                 model_load_duration=chunk.model_load_duration,
+                prefix_cache_hit=chunk.prefix_cache_hit,
+                cached_prefix_tokens=chunk.cached_prefix_tokens,
+                prefix_id=chunk.prefix_id,
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
                 generation_duration=chunk.generation_duration,

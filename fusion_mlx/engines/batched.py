@@ -1822,6 +1822,7 @@ class BatchedEngine(BaseEngine):
             **lsa_repair_kwargs,
             **priority_kwargs,
             **resume_kwargs,
+            prefix_id=kwargs.pop("prefix_id", None),
         )
         finished_normally = False
         _t0 = time.perf_counter()
@@ -1887,6 +1888,8 @@ class BatchedEngine(BaseEngine):
                     finish_reason=output.finish_reason,
                     tool_calls=output.tool_calls,
                     cached_tokens=output.cached_tokens,
+                    cached_prefix_tokens=output.cached_prefix_tokens,
+                    prefix_id=output.prefix_id,
                     logprobs=_host_logprobs(output.logprobs),
                     new_token_ids=output.new_token_ids,
                     time_to_first_token=_ttft,
@@ -2073,6 +2076,7 @@ class BatchedEngine(BaseEngine):
                 prompt=token_ids,
                 sampling_params=sampling_params,
                 request_id=kwargs.pop("request_id", None),
+                prefix_id=kwargs.pop("prefix_id", None),
             )
             self._engine.scheduler.import_kv_state(request_id, kv_handoff.kv_buffers)
             # P1-06 (#0909 audit): mirror stream_generate's abort guard —
@@ -2116,6 +2120,8 @@ class BatchedEngine(BaseEngine):
                         finish_reason=output.finish_reason,
                         tool_calls=output.tool_calls,
                         cached_tokens=output.cached_tokens,
+                        cached_prefix_tokens=output.cached_prefix_tokens,
+                        prefix_id=output.prefix_id,
                         logprobs=_host_logprobs(output.logprobs),
                         new_token_ids=output.new_token_ids,
                         time_to_first_token=_ttft,

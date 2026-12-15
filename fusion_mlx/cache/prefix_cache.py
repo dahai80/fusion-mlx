@@ -86,7 +86,25 @@ def _collect_store_arrays(data: Any, arrays: list) -> None:
 
 
 class BlockAwarePrefixCache(CacheManager):
-    """
+    def pin_prefix(self, prefix_id: str, block_table: BlockTable) -> bool:
+        # #1983: optional named retention for BlockAware/chain-hash caches.
+        from .pinned_prefix import PinnedPrefixRegistry
+
+        if getattr(self, "_prefix_pins", None) is None:
+            self._prefix_pins = PinnedPrefixRegistry(self.paged_cache_manager)
+        return self._prefix_pins.pin(prefix_id, list(block_table.block_ids)) is not None
+
+    def release_prefix(self, prefix_id: str) -> bool:
+        pins = getattr(self, "_prefix_pins", None)
+        return pins.release(prefix_id) if pins is not None else False
+
+    def get_pinned_prefix_stats(self) -> dict:
+        pins = getattr(self, "_prefix_pins", None)
+        return (
+            pins.stats() if pins is not None else {"count": 0, "blocks": 0, "tokens": 0}
+        )
+
+    """Prefix cache that uses PagedCacheManager for block-based storage.
     Prefix cache that uses PagedCacheManager for block-based storage.
 
     Features:

@@ -120,6 +120,7 @@ def _async_store_cache_worker(
     extra_keys: tuple[Any, ...] | None,
     extra_key_token_start: int | None,
     extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None,
+    prefix_id: str | None = None,
 ) -> None:
     """Run store_cache + paged_cache cleanup off the inference thread.
 
@@ -177,6 +178,15 @@ def _async_store_cache_worker(
         )
         if block_table is None and self.paged_cache_manager is not None:
             block_table = self.paged_cache_manager.get_block_table(request_id)
+        if prefix_id and block_table is not None:
+            pin = getattr(self.block_aware_cache, "pin_prefix", None)
+            if callable(pin):
+                if pin(prefix_id, block_table):
+                    request = self.requests.get(request_id)
+                    if request is not None:
+                        request.prefix_id = prefix_id
+                else:
+                    logger.warning("prefix pin failed for request %s", request_id)
         if block_table and self.paged_cache_manager is not None:
             self.paged_cache_manager.release_for_eviction(block_table.block_ids)
         if self.block_aware_cache is not None:
