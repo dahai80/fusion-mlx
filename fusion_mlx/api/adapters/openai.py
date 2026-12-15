@@ -369,6 +369,8 @@ class OpenAIAdapter(BaseAdapter):
                 ),
                 **_prompt_cache,
                 model_load_duration=chunk.model_load_duration,
+                prefix_cache_hit=chunk.prefix_cache_hit,
+                cached_prefix_tokens=chunk.cached_prefix_tokens,
                 prefix_id=chunk.prefix_id,
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
