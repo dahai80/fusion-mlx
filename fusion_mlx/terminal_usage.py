@@ -144,6 +144,22 @@ class TerminalUsageRegistry:
             )
             return record.to_dict()
 
+    def mark_disconnected(self, request_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            self._sweep(time.monotonic())
+            record = self._records.get(request_id)
+            if record is None or record.state != "cancelled":
+                return None
+            record.state = "disconnected"
+            record.incomplete_reason = "downstream_disconnect_abort"
+            record.usage_sequence += 1
+            logger.info(
+                "terminal usage: request=%s state=disconnected sequence=%d",
+                request_id,
+                record.usage_sequence,
+            )
+            return record.to_dict()
+
     def lookup(self, request_id: str, after_sequence: int = 0) -> dict[str, Any]:
         with self._lock:
             self._sweep(time.monotonic())

@@ -2638,12 +2638,7 @@ class EngineCore:
         result = scheduler.abort_request(request_id)
         registry = getattr(self, "_terminal_usage", None)
         if registry is not None:
-            current = registry.lookup(request_id)
-            if current.get("status") == "terminal":
-                record = current["record"]
-                if record["state"] == "cancelled":
-                    record["state"] = "disconnected"
-                    record["incomplete_reason"] = "downstream_disconnect_abort"
+            registry.mark_disconnected(request_id)
         return result
 
     async def drop_cache_segments(

@@ -2,6 +2,7 @@
 import time
 from types import SimpleNamespace
 
+from fusion_mlx.engine_core import EngineCore
 from fusion_mlx.terminal_usage import TerminalUsageRegistry
 
 
@@ -92,3 +93,39 @@ def test_pending_expired_and_instance_identity():
     assert result["status"] == "expired"
     assert registry.evictions_total == 1
     assert registry.lookup("unknown")["status"] == "not_found"
+
+
+async def test_engine_abort_persists_disconnect_provenance_for_relookup():
+    engine = object.__new__(EngineCore)
+    registry = TerminalUsageRegistry()
+    engine._terminal_usage = registry
+    engine._active_contexts = {}
+    engine._closed = False
+    engine.scheduler = SimpleNamespace(
+        requests={
+            "r-disconnect": SimpleNamespace(
+                num_prompt_tokens=100,
+                num_output_tokens=7,
+                cached_tokens=40,
+            )
+        },
+        abort_request=lambda request_id: True,
+    )
+    engine._terminal_usage.finalize(
+        "r-disconnect", state="cancelled", output=_output(completion=7, cached=40)
+    )
+
+    assert await engine.abort_request("r-disconnect") is True
+
+    terminal = registry.lookup("r-disconnect")
+    assert terminal["status"] == "terminal"
+    record = terminal["record"]
+    assert record["state"] == "disconnected"
+    assert record["incomplete_reason"] == "downstream_disconnect_abort"
+    assert record["prompt_tokens"] == 100
+    assert record["completion_tokens"] == 7
+    assert record["cached_prompt_tokens"] == 40
+    assert record["total_tokens"] == 107
+    unchanged = registry.lookup("r-disconnect", after_sequence=record["usage_sequence"])
+    assert unchanged["status"] == "unchanged"
+    assert unchanged["record"] == record
