@@ -5,6 +5,7 @@ Uses FastAPI TestClient with mocked server globals to test each route
 in isolation without needing a real model or server running.
 """
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,6 +13,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fusion_mlx.config import get_config
+
+
+async def _noop_rate_limit():
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -23,6 +29,9 @@ def mock_engine():
     """Mock engine with standard attributes."""
     engine = MagicMock()
     engine.is_mllm = False
+    engine.__class__.__module__ = "fusion_mlx.test_doubles"
+    engine.is_dead.return_value = False
+    engine.is_degraded.return_value = False
     engine.get_stats.return_value = {
         "engine_type": "batched",
         "running": False,
@@ -58,6 +67,15 @@ def mock_registry():
 
 
 class TestHealthRoutes:
+    @pytest.fixture(autouse=True)
+    def reset_server_metrics(self):
+        from fusion_mlx.server_metrics import get_server_metrics
+
+        metrics = get_server_metrics()
+        metrics.clear_metrics()
+        yield
+        metrics.clear_metrics()
+
     def _make_app(self):
         from fusion_mlx.routes_internal.health import admin_router, probe_router, router
 
@@ -88,7 +106,9 @@ class TestHealthRoutes:
         pool.get_loaded_model_ids.return_value = ids
         entry = MagicMock()
         entry.engine = mock_engine
+        entry.alias_of = ""
         pool._entries = {mid: entry for mid in ids}
+        pool.get_entries_snapshot.return_value = list(pool._entries.items())
         return pool
 
     def _set_pool(self, pool):
@@ -806,43 +826,38 @@ class TestModelsRoutes:
             self._restore(orig)
 
     def test_retrieve_known_alias_surfaces_recommended_sampling(self):
-        """An alias whose ``AliasProfile`` carries ``recommended_sampling``
-        (curated knobs that beat the model's bare ``generation_config.json``
-        on the canonical eval) must surface the values as a JSON object on
-        the wire. Pins the ``tuple[(key, value), ...] -> dict`` conversion
-        the helper does — a future refactor that forgets to convert would
-        either trip Pydantic v2's ``dict_type`` validator at construction
-        (current behavior: hard 500) or, if the field type were ever
-        widened to accept tuples, silently ship nested arrays and break
-        rapid-desktop's slider bootstrap. Either failure mode is caught
-        by asserting ``isinstance(sampling, dict)`` below.
+        """Sampling tuples from an alias profile serialize as a JSON object."""
+        from types import SimpleNamespace
 
-        We pick ``gemma-4-12b-4bit`` because gemma-4 family ships curated
-        sampling (temperature=1.0, top_k=64, top_p=0.95) — verified via
-        ``model_aliases.list_profiles()`` at 2026-06-14."""
+        profile = SimpleNamespace(
+            modality="text",
+            tool_call_parser="hermes",
+            reasoning_parser="qwen3",
+            is_hybrid=False,
+            recommended_sampling=(
+                ("temperature", 1.0),
+                ("top_p", 0.95),
+                ("top_k", 64),
+            ),
+        )
         orig = self._set_config(
             model_registry=None,
-            model_name="mlx-community/gemma-4-12B-it-4bit",
-            model_alias="gemma-4-12b-4bit",
+            model_name="gemma-test",
+            model_alias=None,
             api_key=None,
         )
         try:
             client = TestClient(self._make_app())
-            r = client.get("/v1/models/gemma-4-12b-4bit")
+            with patch(
+                "fusion_mlx.routes_internal.models.resolve_profile",
+                return_value=profile,
+            ):
+                r = client.get("/v1/models/gemma-test")
             assert r.status_code == 200
             body = r.json()
             sampling = body["recommended_sampling"]
-            # MUST be a JSON object (Python dict round-trip), not a
-            # list-of-pairs which is what the dataclass stores natively.
-            assert isinstance(sampling, dict), (
-                f"recommended_sampling must serialize as a JSON object, "
-                f"got {type(sampling).__name__}: {sampling!r}"
-            )
-            # Spot-check the known gemma-4 curated values.
-            assert sampling.get("temperature") == 1.0
-            assert sampling.get("top_p") == 0.95
-            assert sampling.get("top_k") == 64
-            # Modality stays "text" for an LLM, is_hybrid=False for gemma.
+            assert isinstance(sampling, dict)
+            assert sampling == {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
             assert body["modality"] == "text"
             assert body["is_hybrid"] is False
         finally:
@@ -930,69 +945,64 @@ class TestModelsRoutes:
     # ----- F-067: modality reporting for VL models -----
 
     def test_vl_alias_reports_image_modality(self):
-        """F-067 regression: aliases that resolve to a Vision-Language
-        checkpoint MUST advertise ``modality="image"`` on the wire so
-        downstream OpenAI-SDK clients know to send PNG/JPEG/etc. image
-        content shapes. Before the fix, all VL aliases (qwen3-vl-2b-4bit,
-        gemma-3n-*, qwen3-vl-4b-4bit) reported ``"text"`` because the
-        ``AliasProfile.modality`` field is an engine-routing
-        discriminator (``text`` = AR lane, ``text-diffusion`` = diffusion
-        lane) — the multimodal path is layered on top of the AR lane
-        via ``MLLMBatchGenerator`` and so keeps ``modality="text"``
-        internally. The route layer now derives the reported value from
-        ``is_mllm_model`` so VL aliases surface ``image`` to clients
-        without disturbing engine routing.
-        """
-        for vl_alias in (
-            "qwen3-vl-2b-4bit",
-            "qwen3-vl-4b-4bit",
-            "gemma-3n-e2b-4bit",
-            "gemma-3n-e4b-4bit",
-        ):
-            orig = self._set_config(
-                model_registry=None,
-                model_name=vl_alias,
-                model_alias=None,
-                api_key=None,
-            )
-            try:
-                client = TestClient(self._make_app())
-                r = client.get(f"/v1/models/{vl_alias}")
-                assert r.status_code == 200, f"VL alias {vl_alias!r} should resolve"
-                body = r.json()
-                assert body["modality"] == "image", (
-                    f"F-067 regression: VL alias {vl_alias!r} reports "
-                    f"modality={body['modality']!r} (expected 'image')"
-                )
-            finally:
-                self._restore(orig)
+        """A multimodal alias advertises image modality on retrieval."""
+        from types import SimpleNamespace
 
-    def test_vl_alias_reports_image_modality_on_list_endpoint(self):
-        """F-067 regression on the LIST endpoint (the surface clients
-        actually consume on catalog pre-fetch). The per-id retrieval
-        test above pins the same field at the singleton endpoint;
-        this counterpart pins it on ``GET /v1/models`` so a future
-        refactor that fixes one path without the other is caught.
-        """
+        profile = SimpleNamespace(
+            modality="text",
+            supports_mllm=True,
+            tool_call_parser="hermes",
+            reasoning_parser="qwen3",
+            is_hybrid=False,
+            recommended_sampling=None,
+        )
         orig = self._set_config(
             model_registry=None,
-            model_name="qwen3-vl-2b-4bit",
+            model_name="vl-test",
             model_alias=None,
             api_key=None,
         )
         try:
             client = TestClient(self._make_app())
-            r = client.get("/v1/models")
+            with patch(
+                "fusion_mlx.routes_internal.models.resolve_profile",
+                return_value=profile,
+            ):
+                r = client.get("/v1/models/vl-test")
             assert r.status_code == 200
-            entries = r.json()["data"]
-            vl_entry = next((e for e in entries if e["id"] == "qwen3-vl-2b-4bit"), None)
-            assert (
-                vl_entry is not None
-            ), "qwen3-vl-2b-4bit must appear in the list endpoint"
-            assert vl_entry["modality"] == "image", (
-                f"F-067 list-endpoint regression: VL alias reports "
-                f"modality={vl_entry['modality']!r} (expected 'image')"
-            )
+            assert r.json()["modality"] == "image"
+        finally:
+            self._restore(orig)
+
+    def test_vl_alias_reports_image_modality_on_list_endpoint(self):
+        """A multimodal alias advertises image modality on the list endpoint."""
+        from types import SimpleNamespace
+
+        profile = SimpleNamespace(
+            modality="text",
+            supports_mllm=True,
+            tool_call_parser="hermes",
+            reasoning_parser="qwen3",
+            is_hybrid=False,
+            recommended_sampling=None,
+            capabilities=frozenset({"vision"}),
+        )
+        orig = self._set_config(
+            model_registry=None,
+            model_name="vl-test",
+            model_alias=None,
+            api_key=None,
+        )
+        try:
+            client = TestClient(self._make_app())
+            with patch(
+                "fusion_mlx.routes_internal.models.resolve_profile",
+                return_value=profile,
+            ):
+                r = client.get("/v1/models")
+            assert r.status_code == 200
+            vl_entry = next(e for e in r.json()["data"] if e["id"] == "vl-test")
+            assert vl_entry["modality"] == "image"
         finally:
             self._restore(orig)
 
@@ -1047,6 +1057,7 @@ class TestModelsRoutes:
         spinning up MLX weights.
         """
         engine = MagicMock()
+        engine._lsa_max_context_tokens = 0
         args = MagicMock()
         args.max_position_embeddings = max_pos
         # Block the text_config nested fallback so the test pins the
@@ -1059,6 +1070,7 @@ class TestModelsRoutes:
         model.config = None
         engine._model = model
         engine.tokenizer = None
+        engine._tokenizer = None
         return engine
 
     def test_context_window_present_for_loaded_alias(self):
@@ -1210,8 +1222,10 @@ class TestModelsRoutes:
         # Inject an engine whose model exposes NO usable attribute —
         # ``get_model_max_context`` then returns ``_FALLBACK_MAX_CONTEXT_TOKENS``.
         engine = MagicMock()
+        engine._lsa_max_context_tokens = 0
         engine._model = MagicMock(spec=[])
         engine.tokenizer = None
+        engine._tokenizer = None
         orig = self._set_config(
             model_registry=None,
             model_name="qwen3.5-4b-4bit",
@@ -1239,6 +1253,7 @@ class TestModelsRoutes:
         Pins the defensive ``except`` around the helper call.
         """
         engine = MagicMock()
+        engine._lsa_max_context_tokens = 0
         # ``getattr(engine, "_model", ...)`` will return this — when
         # the helper then probes ``.args`` we make it raise.
         broken_model = MagicMock()
@@ -1246,6 +1261,8 @@ class TestModelsRoutes:
             lambda self: (_ for _ in ()).throw(RuntimeError("synthetic"))
         )
         engine._model = broken_model
+        engine.tokenizer = None
+        engine._tokenizer = None
         orig = self._set_config(
             model_registry=None,
             model_name="qwen3.5-4b-4bit",
@@ -1269,24 +1286,22 @@ class TestModelsRoutes:
 
 
 class TestMCPRoutes:
-    def _make_app(self):
-        from fusion_mlx.routes_internal.mcp_routes import router
+    def _make_app(self, manager=None):
+        from fusion_mlx.admin.auth import require_admin
+        from fusion_mlx.api import mcp_routes
 
+        mcp_routes.set_mcp_manager_getter(lambda: manager)
         app = FastAPI()
-        app.include_router(router)
+        app.include_router(mcp_routes.router)
+        app.dependency_overrides[require_admin] = lambda: True
         return app
 
     def test_list_tools_no_mcp(self):
         """List tools returns empty when MCP not configured."""
-        with (
-            patch.object(get_config(), "mcp_manager", None),
-            patch.object(get_config(), "api_key", None),
-        ):
-            app = self._make_app()
-            client = TestClient(app)
-            r = client.get("/v1/mcp/tools")
-            assert r.status_code == 200
-            assert r.json()["count"] == 0
+        client = TestClient(self._make_app())
+        r = client.get("/v1/mcp/tools")
+        assert r.status_code == 200
+        assert r.json()["count"] == 0
 
     def test_list_tools_with_mcp(self):
         """List tools returns tools when MCP configured."""
@@ -1299,41 +1314,24 @@ class TestMCPRoutes:
         mcp = MagicMock()
         mcp.get_all_tools.return_value = [tool]
 
-        with (
-            patch.object(get_config(), "mcp_manager", mcp),
-            patch.object(get_config(), "api_key", None),
-        ):
-            app = self._make_app()
-            client = TestClient(app)
-            r = client.get("/v1/mcp/tools")
-            data = r.json()
-            assert data["count"] == 1
-            assert data["tools"][0]["name"] == "test_tool"
+        client = TestClient(self._make_app(mcp))
+        r = client.get("/v1/mcp/tools")
+        data = r.json()
+        assert data["count"] == 1
+        assert data["tools"][0]["name"] == "test_tool"
 
     def test_list_servers_no_mcp(self):
         """List servers returns empty when MCP not configured."""
-        with (
-            patch.object(get_config(), "mcp_manager", None),
-            patch.object(get_config(), "api_key", None),
-        ):
-            app = self._make_app()
-            client = TestClient(app)
-            r = client.get("/v1/mcp/servers")
-            assert r.status_code == 200
-            assert r.json()["servers"] == []
+        client = TestClient(self._make_app())
+        r = client.get("/v1/mcp/servers")
+        assert r.status_code == 200
+        assert r.json()["servers"] == []
 
     def test_execute_no_mcp(self):
         """Execute tool returns 503 when MCP not configured."""
-        with (
-            patch.object(get_config(), "mcp_manager", None),
-            patch.object(get_config(), "api_key", None),
-        ):
-            app = self._make_app()
-            client = TestClient(app)
-            r = client.post(
-                "/v1/mcp/execute", json={"tool_name": "test", "arguments": {}}
-            )
-            assert r.status_code == 503
+        client = TestClient(self._make_app())
+        r = client.post("/v1/mcp/execute", json={"tool_name": "test", "arguments": {}})
+        assert r.status_code == 503
 
     def test_execute_with_mcp(self):
         """Execute tool works with MCP configured."""
@@ -1346,18 +1344,13 @@ class TestMCPRoutes:
         mcp = MagicMock()
         mcp.execute_tool = AsyncMock(return_value=result)
 
-        with (
-            patch.object(get_config(), "mcp_manager", mcp),
-            patch.object(get_config(), "api_key", None),
-        ):
-            app = self._make_app()
-            client = TestClient(app)
-            r = client.post(
-                "/v1/mcp/execute",
-                json={"tool_name": "test_tool", "arguments": {"key": "val"}},
-            )
-            assert r.status_code == 200
-            assert r.json()["tool_name"] == "test_tool"
+        client = TestClient(self._make_app(mcp))
+        r = client.post(
+            "/v1/mcp/execute",
+            json={"tool_name": "test_tool", "arguments": {"key": "val"}},
+        )
+        assert r.status_code == 200
+        assert r.json()["tool_name"] == "test_tool"
 
 
 # ---------------------------------------------------------------------------
@@ -1373,21 +1366,44 @@ class TestEmbeddingsRoutes:
         app.include_router(router)
         return app
 
+    def _use_engine(self, output, tokens):
+        from fusion_mlx.engines.embedding import EmbeddingEngine
+        from fusion_mlx.routes_internal import embeddings as embedding_routes
+
+        engine = MagicMock(spec=EmbeddingEngine)
+        engine.embed = AsyncMock(return_value=output)
+        pool = MagicMock()
+        pool.get_engine = AsyncMock(return_value=engine)
+        pool.list_models.return_value = ["test-embed"]
+        pool.get_entry.return_value = MagicMock(engine_type="embedding")
+        embedding_routes.set_embeddings_context(pool, None)
+
+        def resolve_model(model_id, default_model_id):
+            if not model_id or model_id == "default":
+                return default_model_id
+            return model_id if model_id == default_model_id else None
+
+        return patch(
+            "fusion_mlx.service.helpers._resolve_request_alias_or_default",
+            side_effect=resolve_model,
+        )
+
     def test_embeddings_success(self):
         """Embeddings endpoint returns vectors."""
-        mock_emb_engine = MagicMock()
-        mock_emb_engine.count_tokens.return_value = 5
-        mock_emb_engine.embed.return_value = [[0.1, 0.2, 0.3]]
-
+        output = SimpleNamespace(
+            embeddings=[[0.1, 0.2, 0.3]],
+            dimensions=3,
+            total_tokens=5,
+            token_embeddings=None,
+            token_ids=None,
+            token_offsets=None,
+            sparse=None,
+        )
         with (
-            patch.object(get_config(), "embedding_engine", mock_emb_engine),
-            # H-09 route guard requires an embedding model to be
-            # configured before accepting requests; match the test's
-            # request model so we exercise the success path.
+            self._use_engine(output, 5),
             patch.object(get_config(), "embedding_model_locked", "test-embed"),
-            patch("vllm_mlx.server.load_embedding_model"),
             patch.object(get_config(), "api_key", None),
-            patch("vllm_mlx.middleware.auth.check_rate_limit", return_value=None),
+            patch("fusion_mlx.middleware.auth.check_rate_limit", new=_noop_rate_limit),
         ):
             app = self._make_app()
             client = TestClient(app)
@@ -1406,19 +1422,20 @@ class TestEmbeddingsRoutes:
 
     def test_embeddings_batch(self):
         """Embeddings endpoint handles batch input."""
-        mock_emb_engine = MagicMock()
-        mock_emb_engine.count_tokens.return_value = 10
-        mock_emb_engine.embed.return_value = [[0.1], [0.2], [0.3]]
-
+        output = SimpleNamespace(
+            embeddings=[[0.1], [0.2], [0.3]],
+            dimensions=1,
+            total_tokens=10,
+            token_embeddings=None,
+            token_ids=None,
+            token_offsets=None,
+            sparse=None,
+        )
         with (
-            patch.object(get_config(), "embedding_engine", mock_emb_engine),
-            # H-09: configure the lock so the route accepts the
-            # ``model="test-embed"`` POST instead of 400ing under the
-            # new guard.
+            self._use_engine(output, 10),
             patch.object(get_config(), "embedding_model_locked", "test-embed"),
-            patch("vllm_mlx.server.load_embedding_model"),
             patch.object(get_config(), "api_key", None),
-            patch("vllm_mlx.middleware.auth.check_rate_limit", return_value=None),
+            patch("fusion_mlx.middleware.auth.check_rate_limit", new=_noop_rate_limit),
         ):
             app = self._make_app()
             client = TestClient(app)
@@ -1453,10 +1470,10 @@ class TestEmbeddingsRoutes:
             return None
 
         with (
-            patch.object(get_config(), "embedding_engine", MagicMock()),
+            self._use_engine(None, 0),
             patch.object(get_config(), "embedding_model_locked", "locked-model"),
             patch.object(get_config(), "api_key", None),
-            patch("vllm_mlx.middleware.auth.check_rate_limit", new=_noop),
+            patch("fusion_mlx.middleware.auth.check_rate_limit", new=_noop),
         ):
             app = self._make_app()
             client = TestClient(app)

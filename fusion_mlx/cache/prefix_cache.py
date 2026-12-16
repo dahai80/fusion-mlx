@@ -3271,16 +3271,20 @@ class BlockAwarePrefixCache(CacheManager):
             tokens_requested_total=self._tokens_requested_total,
         )
 
+    def get_stats_snapshot(self) -> dict[str, Any]:
+        return self._get_stats_dict(snapshot=True)
+
     def get_stats_dict(self) -> dict[str, Any]:
-        """
-        Get cache statistics as a dictionary.
-        Returns:
-            Dictionary with cache statistics.
-        """
-        # Metrics scrapes also drive the TTL sweep, so an idle server with
-        # stale pins still releases them (audit M13).
-        self._maybe_expire_pinned_blocks()
-        paged_stats = self.paged_cache.get_memory_usage()
+        return self._get_stats_dict(snapshot=False)
+
+    def _get_stats_dict(self, *, snapshot: bool) -> dict[str, Any]:
+        if snapshot:
+            get_memory = getattr(self.paged_cache, "get_memory_usage_snapshot", None)
+            paged_stats = get_memory() if callable(get_memory) else {}
+        else:
+            # Administrative stats retain TTL maintenance and coherent locks.
+            self._maybe_expire_pinned_blocks()
+            paged_stats = self.paged_cache.get_memory_usage()
         bucket_stats = {}
         for name, (h, m) in self._hit_buckets.items():
             total = h + m
