@@ -482,9 +482,35 @@ def _bootstrap_first_run_key(
     # generate one, persist it to settings.json, and log it once. Returns
     # (key, source); (None, "none") when generation is skipped (anonymous
     # override set or persistence unavailable → caller keeps prior behavior).
+    # Anonymous mode also consumes stale managed bootstrap so it cannot
+    # unexpectedly rotate credentials on the next authenticated launch.
+    bootstrap_env = os.environ.get("FUSION_MLX_BOOTSTRAP_AUTH_FILE", "").strip()
+    bootstrap_path = (
+        Path(bootstrap_env) if bootstrap_env else settings_dir / "bootstrap-auth.json"
+    )
     if os.environ.get("FUSION_ALLOW_ANONYMOUS", "").strip():
+        from .auth_bootstrap import consume_bootstrap_api_key
+
+        consume_bootstrap_api_key(bootstrap_path)
         return None, "none"
     settings_path = settings_dir / "settings.json"
+    if bootstrap_path.exists() or bootstrap_env:
+        from .auth_bootstrap import consume_bootstrap_api_key, persist_api_key
+
+        managed_key = consume_bootstrap_api_key(bootstrap_path)
+        if settings.api_key:
+            logger.info(
+                "auth: explicit API key takes precedence; removed stale managed bootstrap"
+            )
+            return None, "none"
+        if managed_key is None:
+            raise RuntimeError("auth: managed bootstrap is missing a valid API key")
+        if existing_key := _existing_key_candidates(settings_path):
+            if managed_key not in existing_key:
+                logger.warning("auth: managed bootstrap replaces an existing local key")
+        settings.api_key = managed_key
+        persist_api_key(settings_path, managed_key)
+        return managed_key, "managed"
     existing = _existing_key_candidates(settings_path)
     if existing:
         # A key exists under a schema Settings.load does not map (legacy
@@ -501,17 +527,9 @@ def _bootstrap_first_run_key(
     generated = secrets.token_urlsafe(32)
     settings.api_key = generated
     try:
-        # Lossless persist: merge the generated key into the raw JSON
-        # instead of rewriting the file through Settings.save, which only
-        # round-trips the fields the model knows about.
-        data: dict[str, Any] = {}
-        if settings_path.exists():
-            loaded = json.loads(settings_path.read_text())
-            if isinstance(loaded, dict):
-                data = loaded
-        data["api_key"] = generated
-        settings_path.parent.mkdir(parents=True, exist_ok=True)
-        settings_path.write_text(json.dumps(data, indent=2) + "\n")
+        from .auth_bootstrap import persist_api_key
+
+        persist_api_key(settings_path, generated)
     except Exception:
         # Fail visibly: an unpersisted generated key would lock the operator
         # out on restart with no way to recover it.

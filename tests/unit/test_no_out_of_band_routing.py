@@ -111,6 +111,9 @@ ROUTING_WRITE_ALLOWED_LOCATIONS: dict[str, frozenset[str]] = {
 ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
     {
         "FUSION_MLX_DISABLE_VERSION_CHECK",  # opt-out of version check
+        # Managed child one-time credential handoff path, not a key value.
+        # Read by server.py during first-run authentication bootstrap only.
+        "FUSION_MLX_BOOTSTRAP_AUTH_FILE",
         "FUSION_MLX_PROFILE_VERBOSE",  # debug verbosity for profile logs
         # #1959: shm routing snapshot publisher knobs (on/off + cadence ms).
         # Telemetry-export toggles, not routing: which model loads or which

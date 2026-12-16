@@ -75,6 +75,29 @@ final class FusionClient: ObservableObject {
 
     // MARK: - Endpoints
 
+    func authenticate() async throws {
+        guard let apiKey, !apiKey.isEmpty else { throw FusionClientError.unauthenticated }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = port
+        components.path = "/admin/api/global-settings"
+        guard let url = components.url else { throw FusionClientError.invalidURL }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw FusionClientError.invalidResponse }
+        guard 200..<300 ~= http.statusCode else {
+            throw FusionClientError.http(status: http.statusCode, body: String(data: data, encoding: .utf8))
+        }
+        NSLog("FusionMLX: direct bearer authentication succeeded")
+    }
+
     func getGlobalSettings() async throws -> GlobalSettingsDTO {
         try await get("/admin/api/global-settings")
     }
