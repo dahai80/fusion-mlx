@@ -36,6 +36,7 @@ def compute_ppl(
     text: str,
     window: int = _DEFAULT_WINDOW,
     max_windows: int | None = None,
+    progress_callback=None,
 ) -> dict:
     """Windowed token NLL over `text`; ppl = exp(mean NLL).
 
@@ -59,7 +60,7 @@ def compute_ppl(
 
     total_nll = 0.0
     total_tokens = 0
-    for chunk in windows:
+    for step, chunk in enumerate(windows, start=1):
         src = mx.array([chunk[:-1]])
         tgt = mx.array([chunk[1:]])
         logits = model(src)
@@ -68,6 +69,8 @@ def compute_ppl(
         nll = -picked.sum().item()
         total_nll += nll
         total_tokens += int(tgt.size)
+        if progress_callback is not None:
+            progress_callback(step)
 
     mean_nll = total_nll / total_tokens
     ppl = math.exp(mean_nll) if mean_nll < 700 else float("inf")

@@ -367,6 +367,8 @@ class FineTuneJob:
     cond: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     def to_dict(self) -> dict:
+        from ..admin.memory_lease import MANAGER
+
         return {
             "job_id": self.job_id,
             "model_id": self.model_id,
@@ -382,6 +384,7 @@ class FineTuneJob:
             "error": self.error,
             "attempts": self.attempts,
             "distributed": self.distributed,
+            "leases": MANAGER.snapshot(self.job_id),
         }
 
 
@@ -517,7 +520,7 @@ class _ProgressCallback(_BaseProgressCallback):
         try:
             from ..admin.memory_lease import gate_for_job
 
-            gate_for_job(self._job.job_id)
+            gate_for_job(self._job.job_id, event.get("step"))
         except Exception as exc:
             from ..admin.memory_lease import MemoryLeasePreempted
 
@@ -571,6 +574,9 @@ def _apply_progress_event(job: FineTuneJob, event: dict):
         )
     elif etype == "val_loss":
         job.progress.val_loss = event.get("val_loss", 0.0)
+    from ..admin.memory_lease import gate_for_job
+
+    gate_for_job(job.job_id, event.get("step"))
     job.events.append(event)
 
 
@@ -1102,16 +1108,17 @@ class FineTuneService:
             logger.info(f"Fine-tune job cancelled (queued): {job_id}")
             return True
         if job.status == JobStatus.RUNNING:
+            from .abort import request_abort
+
+            request_abort(job_id, "Training job cancelled by user")
             # #1186: in process mode the child must die with the job, or the
             # GPU keeps training a cancelled run for hours.
             self._kill_training_process()
             job.status = JobStatus.CANCELLED
             job.terminal = True
             job.finished_at = time.time()
-            self._current_job_id = None
             self._notify_job(job)
             self._persist_jobs()
-            self._process_queue()
             logger.info(f"Fine-tune job cancelled (running): {job_id}")
             return True
         return False
@@ -1238,16 +1245,44 @@ class FineTuneService:
         _t.add_done_callback(self._pending_tasks.discard)
 
     async def _run_job(self, job: FineTuneJob):
+        from ..admin.memory_lease import MANAGER
+        from .mem_preflight import resolve_training_budget_bytes
+
+        requested_gb = float(job.config.memory_limit_gb)
+        if requested_gb == 0:
+            budget, reason = resolve_training_budget_bytes(
+                job_id=job.job_id,
+                memory_limit_gb=0.0,
+                model_path=self._resolve_model_path(job.model_id),
+                needs_reference=False,
+            )
+            if reason is not None or budget <= 0:
+                raise RuntimeError(reason or "Training memory budget is unavailable")
+            requested_gb = budget / 1024**3
+        lease = None
         try:
+            lease = await asyncio.to_thread(
+                MANAGER.acquire,
+                job.job_id,
+                requested_gb,
+                0.0,
+                os.getpid(),
+            )
             if job.config.execution_mode == "process":
                 await self._run_job_in_process(job)
             else:
                 await asyncio.to_thread(self._execute_training, job)
+            if job.status == JobStatus.CANCELLED:
+                logger.info("Fine-tune job %s stopped after cancellation", job.job_id)
+                return
             self._mark_job_completed(job)
         except TrainingProcessKilled as exc:
             # #1186: child died without reporting — apply the kill policy.
             self._handle_training_killed(job, exc)
         except Exception as exc:
+            if job.status == JobStatus.CANCELLED:
+                logger.info("Fine-tune job %s stopped after cancellation", job.job_id)
+                return
             logger.exception(f"Fine-tune job {job.job_id} failed: {exc}")
             job.status = JobStatus.FAILED
             job.error = format_job_error(exc)
@@ -1256,6 +1291,8 @@ class FineTuneService:
             self._persist_jobs()
             self._notify_job(job)
         finally:
+            if lease is not None:
+                MANAGER.release(lease.lease_id)
             self._proc = None
             self._child_kill_note = None
             self._current_job_id = None

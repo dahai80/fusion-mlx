@@ -55,7 +55,7 @@ def stub_service(monkeypatch):
 
 
 def _acquire(job_id: str) -> tuple[str, int]:
-    rec = MANAGER.acquire(job_id=job_id, requested_gb=0, min_gb=0, pid=os.getpid())
+    rec = MANAGER.acquire(job_id=job_id, requested_gb=1, min_gb=0, pid=os.getpid())
     return rec.lease_id, rec.fencing_token
 
 

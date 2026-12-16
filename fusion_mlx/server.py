@@ -34,6 +34,7 @@ from starlette.responses import StreamingResponse
 
 from ._version import __version__
 from .admin.auth import require_admin
+from .admin.eval_route import router as eval_router
 from .admin.routes import router as admin_router
 from .api.anthropic_routes import router as anthropic_router
 from .api.anthropic_routes import set_anthropic_context
@@ -1782,6 +1783,7 @@ class Server:
             ("config_reload", config_reload_router, None),
             ("runtime_config", runtime_config_router, None),
             ("admin", admin_router, None),
+            ("eval", eval_router, None),
             ("cluster", cluster_router, None),
             ("decisions", decisions_router, None),
             # #1489: shell-module manifest endpoints — always-on (modality
@@ -3267,6 +3269,13 @@ class Server:
                     exc_info=True,
                 )
         self._training_services.clear()
+
+        try:
+            from .admin.eval_jobs import shutdown_eval_jobs
+
+            await shutdown_eval_jobs()
+        except Exception:
+            logger.error("Eval job shutdown failed", exc_info=True)
 
         # ENG-02 (#0909 audit): wrap pool.shutdown() in try/except so a
         # failure here doesn't skip prefix cache save, temp cleanup, and
