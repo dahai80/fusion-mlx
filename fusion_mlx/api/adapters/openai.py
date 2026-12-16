@@ -195,6 +195,13 @@ class OpenAIAdapter(BaseAdapter):
         _prompt_cache = prompt_cache_usage_fields(
             response.prompt_tokens, response.cached_tokens
         )
+        if getattr(response, "prefix_id", None):
+            # Tagged-prefix usage replaces automatic radix accounting and
+            # omits its hit/miss split to avoid mixing two cache domains.
+            _prompt_cache = {
+                "prefix_cache_hit": getattr(response, "prefix_cache_hit", None),
+                "cached_prefix_tokens": getattr(response, "cached_prefix_tokens", None),
+            }
         log_prompt_cache_usage(
             request_id=response.request_id or "unknown",
             model=request.model,
@@ -238,8 +245,6 @@ class OpenAIAdapter(BaseAdapter):
                 ),
                 completion_tokens_details=_completion_details,
                 **_prompt_cache,
-                prefix_cache_hit=getattr(response, "prefix_cache_hit", None),
-                cached_prefix_tokens=getattr(response, "cached_prefix_tokens", None),
                 prefix_id=getattr(response, "prefix_id", None),
                 model_load_duration=response.model_load_duration,
                 time_to_first_token=response.time_to_first_token,
@@ -338,7 +343,13 @@ class OpenAIAdapter(BaseAdapter):
                     # #1939: serving-side sanity clamp — cached is a split of
                     # the prompt, never larger than it.
                     cached_tokens=min(
-                        chunk.cached_tokens or 0, chunk.prompt_tokens or 0
+                        (
+                            chunk.cached_prefix_tokens
+                            if chunk.prefix_id
+                            else (chunk.cached_tokens or 0)
+                        )
+                        or 0,
+                        chunk.prompt_tokens or 0,
                     ),
                     cache_source=getattr(chunk, "cache_source", None) or None,
                 ),
@@ -351,8 +362,6 @@ class OpenAIAdapter(BaseAdapter):
                 ),
                 **_prompt_cache,
                 model_load_duration=chunk.model_load_duration,
-                prefix_cache_hit=chunk.prefix_cache_hit,
-                cached_prefix_tokens=chunk.cached_prefix_tokens,
                 prefix_id=chunk.prefix_id,
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
