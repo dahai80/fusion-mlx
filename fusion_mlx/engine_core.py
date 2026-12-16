@@ -1356,6 +1356,9 @@ class EngineCore:
                 logger.debug("registry release on failed init", exc_info=True)
             raise
         self.scheduler = _sched_result[0]
+        from .terminal_usage import TerminalUsageRegistry
+
+        self._terminal_usage = TerminalUsageRegistry(scheduler=self.scheduler)
 
         # Draft-model speculative decode safety gate. The draft-model verify
         # path (``model([D1..DK], cache)``) has not been audited for hybrid
@@ -2165,6 +2168,7 @@ class EngineCore:
                                             req_output.completion_tokens
                                         )
                             if req_output.finished:
+                                self._settle_terminal_usage(rid, req_output)
                                 self._mark_request_finished(rid)
 
                     # Yield to event loop so SSE handlers can flush queued
@@ -2501,6 +2505,13 @@ class EngineCore:
             ),
             finished_event=asyncio.Event(),
         )
+        registry = getattr(self, "_terminal_usage", None)
+        if registry is None:
+            from .terminal_usage import TerminalUsageRegistry
+
+            registry = TerminalUsageRegistry(scheduler=self.scheduler)
+            self._terminal_usage = registry
+        registry.start(request_id)
 
         if self.scheduler:
             # Route through the MLX executor so prefix cache reconstruction
@@ -2602,14 +2613,14 @@ class EngineCore:
         # duplicate "abort" terminal).
         already_finished = ctx is not None and ctx.finished_event.is_set()
         if ctx is not None and not already_finished:
-            ctx.collector.put(
-                RequestOutput(
-                    request_id=request_id,
-                    finished=True,
-                    finish_reason="abort",
-                    error="Request aborted",
-                )
+            terminal = RequestOutput(
+                request_id=request_id,
+                finished=True,
+                finish_reason="abort",
+                error="Request aborted",
             )
+            self._settle_terminal_usage(request_id, terminal, "cancelled")
+            ctx.collector.put(terminal)
             self._mark_request_finished(request_id)
             self._wake_engine_loop()
         # #1056: _closed path previously returned False without putting a
@@ -2625,6 +2636,9 @@ class EngineCore:
             )
             return False
         result = scheduler.abort_request(request_id)
+        registry = getattr(self, "_terminal_usage", None)
+        if registry is not None:
+            registry.mark_disconnected(request_id)
         return result
 
     async def drop_cache_segments(
@@ -2715,15 +2729,17 @@ class EngineCore:
                         "Reduce context size or lower memory_guard_tier."
                     )
                 )
-                ctx.collector.put(
-                    RequestOutput(
-                        request_id=rid,
-                        finished=True,
-                        finish_reason="error",
-                        new_text=f"\n\n[Error: {error_msg}]",
-                        error=error_msg,
-                    )
+                terminal = RequestOutput(
+                    request_id=rid,
+                    finished=True,
+                    finish_reason="error",
+                    new_text=f"\n\n[Error: {error_msg}]",
+                    error=error_msg,
                 )
+                self._settle_terminal_usage(
+                    rid, terminal, "failed", "memory_pressure_abort"
+                )
+                ctx.collector.put(terminal)
             self._mark_request_finished(rid)
         if request_ids:
             logger.warning(
@@ -2791,14 +2807,14 @@ class EngineCore:
             if ctx.finished_event.is_set():
                 continue
             try:
-                ctx.collector.put(
-                    RequestOutput(
-                        request_id=rid,
-                        finished=True,
-                        finish_reason="error",
-                        error=error_msg,
-                    )
+                terminal = RequestOutput(
+                    request_id=rid,
+                    finished=True,
+                    finish_reason="error",
+                    error=error_msg,
                 )
+                self._settle_terminal_usage(rid, terminal, "failed", error_msg)
+                ctx.collector.put(terminal)
             except Exception as exc:
                 # Audit L21: swallowing this left the consumer waiting on
                 # finished_event with no terminal output and no trace.
@@ -2819,6 +2835,29 @@ class EngineCore:
                 n,
             )
         return n
+
+    def _settle_terminal_usage(
+        self,
+        request_id: str,
+        output: RequestOutput,
+        state: str | None = None,
+        incomplete_reason: str | None = None,
+    ) -> None:
+        if state is None:
+            reason = output.finish_reason or "stop"
+            state = "length_stopped" if reason == "length" else "completed"
+        registry = getattr(self, "_terminal_usage", None)
+        if registry is None:
+            return
+        record = registry.finalize(
+            request_id,
+            state=state,
+            output=output,
+            incomplete_reason=incomplete_reason,
+        )
+        output.prompt_tokens = record["prompt_tokens"] or 0
+        output.completion_tokens = record["completion_tokens"] or 0
+        output.cached_tokens = record["cached_prompt_tokens"] or 0
 
     def _mark_request_finished(self, request_id: str) -> None:
         """Stamp finish time and signal the consumer.

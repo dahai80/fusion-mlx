@@ -120,6 +120,7 @@ from .settings import router as settings_router
 from .stats import router as stats_router
 from .subkey import router as subkey_router
 from .telemetry_route import router as telemetry_router
+from .terminal_usage_route import router as terminal_usage_router
 from .update_check import router as update_check_router
 
 # Register all sub-routers
@@ -131,6 +132,7 @@ router.include_router(models_router)
 router.include_router(model_manager_router)
 router.include_router(pool_router)
 router.include_router(prefix_cache_router)
+router.include_router(terminal_usage_router)
 # #1914 part 3 (#1947): real-weights ppl eval + quant-variant discovery.
 from .eval_route import router as eval_router
 
