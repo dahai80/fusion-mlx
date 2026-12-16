@@ -283,6 +283,7 @@ async def completions(
         chat_req = ChatCompletionRequest(
             model=request.model,
             adapters=request.adapters,
+            adapter_id=request.adapter_id,
             messages=[{"role": "user", "content": request.prompt}],
             max_tokens=request.max_tokens,
             temperature=request.temperature,

@@ -957,6 +957,7 @@ class FineTuneService:
         self._current_job_id: str | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._engine_pool = None
+        self._adapter_registry = None
         self._running = False
         # M-P3-3 (#0908 audit): hold strong refs to ensure_future tasks —
         # asyncio only weak-references Tasks; GC can cancel mid-training.
@@ -1027,6 +1028,9 @@ class FineTuneService:
 
     def set_engine_pool(self, pool):
         self._engine_pool = pool
+
+    def set_adapter_registry(self, registry):
+        self._adapter_registry = registry
 
     def set_loop(self, loop: asyncio.AbstractEventLoop):
         self._loop = loop
@@ -1527,8 +1531,14 @@ class FineTuneService:
             raise ValueError(f"Adapter weights missing: {weights}")
         if self._engine_pool is None:
             raise RuntimeError("Engine pool not initialized")
-        engine = await self._engine_pool.get_engine(model_id, adapter_path=adapter_path)
-        derived_key = f"{model_id}::lora::{adapter_path}"
+        if self._adapter_registry is not None:
+            entry = await self._adapter_registry.mount(
+                self._engine_pool, adapter_name, adapter_path, model_id
+            )
+            derived_key = self._adapter_registry._engine_key(entry)
+        else:
+            await self._engine_pool.get_engine(model_id, adapter_path=adapter_path)
+            derived_key = f"{model_id}::lora::{adapter_path}"
         logger.info(f"Serving adapter {model_id}/{adapter_name} as {derived_key}")
         return {
             "served_model_id": derived_key,
@@ -1543,6 +1553,18 @@ class FineTuneService:
             return False
         if self._engine_pool is None:
             return False
+        if self._adapter_registry is not None:
+            entry = self._adapter_registry.get(adapter_name)
+            if (
+                entry is None
+                or entry.state == "retired"
+                or entry.base_model != model_id
+                or entry.adapter_path != adapter_path
+            ):
+                return False
+            await self._adapter_registry.retire_live(self._engine_pool, adapter_name)
+            logger.info(f"Retired adapter lifecycle: {model_id}/{adapter_name}")
+            return True
         derived_key = f"{model_id}::lora::{adapter_path}"
         entry = self._engine_pool.get_entry(derived_key)
         if entry is None or entry.engine is None:

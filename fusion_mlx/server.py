@@ -2806,13 +2806,19 @@ class Server:
         set_models_context(self.pool)
 
         # Wire fine-tune service
-        from .admin.fine_tune_route import set_fine_tune_context
+        from .admin.fine_tune_route import _get_adapter_registry, set_fine_tune_context
         from .training.service import FineTuneService
 
         _fine_tune_svc = FineTuneService()
         _fine_tune_svc.set_engine_pool(self.pool)
         _fine_tune_svc.set_loop(asyncio.get_running_loop())
-        set_fine_tune_context(self.pool, _fine_tune_svc)
+        _adapter_registry = _get_adapter_registry()
+        set_fine_tune_context(
+            self.pool, _fine_tune_svc, adapter_registry=_adapter_registry
+        )
+        from .api.openai._common import set_openai_adapter_registry
+
+        set_openai_adapter_registry(_adapter_registry)
         self._training_services.append(_fine_tune_svc)
 
         # Wire activation readout + guarded delta apply (#1751)
@@ -3033,6 +3039,8 @@ class Server:
 
         # Preload models from PRELOAD_MODELS env var or settings.json
         await self._preload_models()
+
+        await _adapter_registry.reconcile(self.pool)
 
         # Load prefix cache from disk (best-effort)
         try:

@@ -240,6 +240,13 @@ class BatchedEngine(BaseEngine):
         self._model_name = model_name
         self._trust_remote_code = trust_remote_code
         self._lora_path = lora_path
+        self._adapter_cache_identity = ""
+        if lora_path:
+            from ..cache.model_fingerprint import adapter_model_cache_identity
+
+            self._adapter_cache_identity = adapter_model_cache_identity(
+                model_name, lora_path
+            )
         self._scheduler_config = scheduler_config
         self._stream_interval = stream_interval
         self._enable_thinking = enable_thinking
@@ -823,6 +830,7 @@ class BatchedEngine(BaseEngine):
 
         engine_config = EngineConfig(
             model_name=self._model_name,
+            adapter_path=self._lora_path or "",
             scheduler_config=scheduler_config,
             stream_interval=self._stream_interval,
         )
@@ -1696,6 +1704,7 @@ class BatchedEngine(BaseEngine):
             has_tools=bool(kwargs.pop("has_tools", False)),
             priority=int(kwargs.pop("priority", 0) or 0),
             cache_namespace=request_namespace,
+            adapter_cache_identity=self._adapter_cache_identity,
         )
         from ..api.utils import clean_special_tokens
 
@@ -1828,6 +1837,7 @@ class BatchedEngine(BaseEngine):
             **resume_kwargs,
             prefix_id=kwargs.pop("prefix_id", None),
             cache_namespace=request_namespace,
+            adapter_cache_identity=self._adapter_cache_identity,
         )
         finished_normally = False
         _t0 = time.perf_counter()
@@ -2089,6 +2099,7 @@ class BatchedEngine(BaseEngine):
                 request_id=kwargs.pop("request_id", None),
                 prefix_id=kwargs.pop("prefix_id", None),
                 cache_namespace=kwargs.get("cache_namespace", "default"),
+                adapter_cache_identity=self._adapter_cache_identity,
             )
             self._engine.scheduler.import_kv_state(request_id, kv_handoff.kv_buffers)
             # P1-06 (#0909 audit): mirror stream_generate's abort guard —

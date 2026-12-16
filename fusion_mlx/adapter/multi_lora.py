@@ -8,12 +8,37 @@ the canary gate writes the share after each nightly round.
 
 Pure stdlib; the registry is a dict with persistence to jsonl."""
 
+import asyncio
 import json
 import logging
+import os
 import time
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def _default_registry_path() -> str:
+    return os.path.expanduser("~/.fusion-mlx/adapters/registry.jsonl")
+
+
+class LazyDefaultRegistry:
+    def __init__(self):
+        self._registry = None
+        self._path = None
+
+    def _get(self) -> "MultiLoRARegistry":
+        path = _default_registry_path()
+        if self._registry is None or self._path != path:
+            self._registry = MultiLoRARegistry(path)
+            self._path = path
+        return self._registry
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
+DEFAULT_REGISTRY = LazyDefaultRegistry()
 
 
 class AdapterState:
@@ -74,6 +99,7 @@ class MultiLoRARegistry:
     def __init__(self, path: str | None = None):
         self._path = path
         self._entries: dict[str, LoRAEntry] = {}
+        self._lifecycle_lock = asyncio.Lock()
         if path:
             try:
                 with open(path, encoding="utf-8") as fh:
@@ -85,6 +111,106 @@ class MultiLoRARegistry:
                         self._entries[e.adapter_id] = e
             except FileNotFoundError:
                 logger.info("multi-lora-registry: no existing registry at %s", path)
+        self._migrate_legacy_adapters()
+
+    def _migrate_legacy_adapters(self) -> None:
+        from pathlib import Path
+
+        from ..training import service as training_service
+
+        root = Path(training_service.ADAPTER_BASE_DIR)
+        if not root.is_dir():
+            return
+        migrated = False
+        for weights in sorted(root.glob("**/adapters.safetensors")):
+            adapter_dir = weights.parent
+            relative = adapter_dir.relative_to(root)
+            if len(relative.parts) < 2:
+                continue
+            adapter_id = adapter_dir.name
+            base_model = relative.parent.as_posix()
+            if adapter_id in self._entries:
+                existing = self._entries[adapter_id]
+                if existing.base_model != base_model or existing.adapter_path != str(
+                    adapter_dir
+                ):
+                    logger.error(
+                        "multi-lora-registry: conflicting legacy adapter %s: %s / %s versus %s / %s",
+                        adapter_id,
+                        existing.base_model,
+                        existing.adapter_path,
+                        base_model,
+                        adapter_dir,
+                    )
+                    continue
+                continue
+            entry = LoRAEntry(adapter_id, str(adapter_dir), base_model)
+            self._entries[adapter_id] = entry
+            migrated = True
+            logger.info(
+                "multi-lora-registry: migrated legacy adapter %s for %s",
+                adapter_id,
+                base_model,
+            )
+        if migrated:
+            self._persist()
+
+    def snapshot(self, adapter_id: str) -> dict[str, Any]:
+        entry = self._entries.get(adapter_id)
+        return {"entry": entry.to_dict() if entry is not None else None}
+
+    def restore(self, snapshot: dict[str, Any]) -> None:
+        payload = snapshot.get("entry")
+        if payload is None:
+            return
+        self._entries[payload["adapter_id"]] = LoRAEntry.from_dict(payload)
+        self._persist()
+
+    async def remove_live(self, pool: Any, adapter_id: str) -> None:
+        async with self._lifecycle_lock:
+            entry = self._entries.pop(adapter_id, None)
+            if entry is None:
+                return
+            try:
+                await pool.unload_engine_async(self._engine_key(entry))
+            finally:
+                self._persist()
+            logger.info("multi-lora-registry: removed %s", adapter_id)
+
+    async def remount(self, pool: Any, snapshot: dict[str, Any]) -> LoRAEntry:
+        payload = snapshot.get("entry")
+        if payload is None:
+            raise ValueError("cannot remount absent adapter")
+        entry = LoRAEntry.from_dict(payload)
+        await pool.get_engine(entry.base_model, adapter_path=entry.adapter_path)
+        self._entries[entry.adapter_id] = entry
+        self._persist()
+        logger.info("multi-lora-registry: restored mounted %s", entry.adapter_id)
+        return entry
+
+    async def reconcile(self, pool: Any, strict: bool = False) -> None:
+        if pool is None:
+            raise RuntimeError("Engine pool not initialized")
+        async with self._lifecycle_lock:
+            for entry in self._entries.values():
+                if entry.state == AdapterState.RETIRED:
+                    continue
+                if pool.get_entry(entry.base_model) is None:
+                    if strict:
+                        raise ValueError(f"base model not loaded: {entry.base_model}")
+                    logger.warning(
+                        "multi-lora-registry: skipped %s; base model not loaded: %s",
+                        entry.adapter_id,
+                        entry.base_model,
+                    )
+                    continue
+                if pool.get_entry(self._engine_key(entry)) is None:
+                    await pool.get_engine(
+                        entry.base_model, adapter_path=entry.adapter_path
+                    )
+                    logger.info(
+                        "multi-lora-registry: remounted persisted %s", entry.adapter_id
+                    )
 
     def register(
         self, adapter_id: str, adapter_path: str, base_model: str
@@ -98,6 +224,8 @@ class MultiLoRARegistry:
         return e
 
     def activate(self, adapter_id: str, traffic_share: float) -> None:
+        if not 0.0 <= traffic_share <= 1.0:
+            raise ValueError("traffic_share must be between 0 and 1")
         e = self._entries[adapter_id]
         e.state = AdapterState.ACTIVE
         e.traffic_share = traffic_share
@@ -117,6 +245,97 @@ class MultiLoRARegistry:
     def get(self, adapter_id: str) -> LoRAEntry | None:
         return self._entries.get(adapter_id)
 
+    def list_adapters(self) -> list[LoRAEntry]:
+        return list(self._entries.values())
+
+    def resolve(
+        self, base_model: str, adapter_id: str | None = None
+    ) -> LoRAEntry | None:
+        candidates = self.active_for_model(base_model)
+        if adapter_id:
+            entry = self.get(adapter_id)
+            if entry is None or entry not in candidates:
+                raise ValueError(
+                    f"active adapter {adapter_id} not found for {base_model}"
+                )
+            return entry
+        selected = [entry for entry in candidates if entry.traffic_share > 0]
+        if len(selected) > 1:
+            raise ValueError(f"ambiguous adapter selection for {base_model}")
+        if selected:
+            return selected[0]
+        return None
+
+    async def mount(
+        self,
+        pool: Any,
+        adapter_id: str,
+        adapter_path: str,
+        base_model: str,
+    ) -> LoRAEntry:
+        async with self._lifecycle_lock:
+            if pool is None:
+                raise RuntimeError("Engine pool not initialized")
+            real_path = os.path.realpath(os.path.expanduser(adapter_path or ""))
+            if not os.path.isdir(real_path) or not os.path.isfile(
+                os.path.join(real_path, "adapters.safetensors")
+            ):
+                raise ValueError(f"adapter path or weights missing: {adapter_path}")
+            if pool.get_entry(base_model) is None:
+                raise ValueError(f"base model not loaded: {base_model}")
+            if adapter_id in self._entries:
+                raise ValueError(f"adapter {adapter_id} already registered")
+            entry = LoRAEntry(adapter_id, real_path, base_model)
+            self._entries[adapter_id] = entry
+            try:
+                await pool.get_engine(base_model, adapter_path=real_path)
+                self._persist()
+            except Exception:
+                self._entries.pop(adapter_id, None)
+                derived_key = f"{base_model}::lora::{real_path}"
+                try:
+                    await pool.unload_engine_async(derived_key)
+                except Exception:
+                    logger.exception(
+                        "multi-lora-registry: mount rollback failed for %s", adapter_id
+                    )
+                raise
+            logger.info("multi-lora-registry: mounted %s", adapter_id)
+            return entry
+
+    async def activate_live(
+        self, pool: Any, adapter_id: str, traffic_share: float
+    ) -> LoRAEntry:
+        async with self._lifecycle_lock:
+            entry = self._entries[adapter_id]
+            if pool.get_entry(self._engine_key(entry)) is None:
+                raise RuntimeError(f"mounted engine missing for {adapter_id}")
+            previous = (entry.state, entry.traffic_share, entry.activated_at)
+            try:
+                self.activate(adapter_id, traffic_share)
+            except Exception:
+                entry.state, entry.traffic_share, entry.activated_at = previous
+                self._persist()
+                raise
+            return entry
+
+    async def retire_live(self, pool: Any, adapter_id: str) -> LoRAEntry:
+        async with self._lifecycle_lock:
+            entry = self._entries[adapter_id]
+            previous = (entry.state, entry.retired_at)
+            try:
+                await pool.unload_engine_async(self._engine_key(entry))
+                self.retire(adapter_id)
+            except Exception:
+                entry.state, entry.retired_at = previous
+                self._persist()
+                raise
+            return entry
+
+    @staticmethod
+    def _engine_key(entry: LoRAEntry) -> str:
+        return f"{entry.base_model}::lora::{entry.adapter_path}"
+
     def active_for_model(self, base_model: str) -> list[LoRAEntry]:
         return [
             e
@@ -127,6 +346,7 @@ class MultiLoRARegistry:
     def _persist(self) -> None:
         if not self._path:
             return
+        os.makedirs(os.path.dirname(os.path.abspath(self._path)), exist_ok=True)
         with open(self._path, "w", encoding="utf-8") as fh:
             for e in self._entries.values():
                 fh.write(json.dumps(e.to_dict(), sort_keys=True) + "\n")

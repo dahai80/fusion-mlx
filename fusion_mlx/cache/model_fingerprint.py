@@ -53,20 +53,49 @@ def model_path_signature(path: str) -> str:
 
 
 def adapter_path_signature(adapter_path: str) -> str:
-    """Return a content-aware signature for a LoRA adapter path.
-
-    Same idea as :func:`model_path_signature` but for adapter weights, called
-    per cached request (adapter dirs are tiny, so the walk is cheap). Returns
-    the raw path when no weight files are found.
-    """
+    """Return a content-aware signature for a LoRA adapter path."""
     if not adapter_path:
         return ""
-    total, max_mtime = _scan_weight_files(adapter_path)
-    if total == 0:
+    digest = hashlib.sha256()
+    total = 0
+    found = False
+    try:
+        for root, dirs, files in os.walk(adapter_path):
+            dirs.sort()
+            for filename in sorted(files):
+                if not filename.endswith(_WEIGHT_SUFFIXES):
+                    continue
+                file_path = os.path.join(root, filename)
+                relative_path = os.path.relpath(file_path, adapter_path)
+                try:
+                    with open(file_path, "rb") as handle:
+                        digest.update(relative_path.encode())
+                        while chunk := handle.read(1024 * 1024):
+                            digest.update(chunk)
+                            total += len(chunk)
+                    found = True
+                except OSError:
+                    logger.warning("adapter fingerprint read failed: %s", file_path)
+    except OSError:
         return adapter_path
-    return hashlib.sha256(
-        f"{adapter_path}|{total}|{int(max_mtime)}".encode()
-    ).hexdigest()
+    if not found:
+        return adapter_path
+    signature = digest.hexdigest()
+    logger.debug(
+        "adapter content signature %s -> %s (bytes=%d)",
+        adapter_path,
+        signature[:12],
+        total,
+    )
+    return signature
+
+
+def adapter_model_cache_identity(model_path: str, adapter_path: str = "") -> str:
+    base = model_path_signature(model_path)
+    if not adapter_path:
+        return base
+    adapter = adapter_path_signature(adapter_path)
+    return hashlib.sha256(f"{base}|lora|{adapter}".encode()).hexdigest()
 
 
 def _scan_weight_files(path: str) -> tuple[int, float]:

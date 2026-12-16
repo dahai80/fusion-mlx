@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from .model_fingerprint import adapter_path_signature
+from .model_fingerprint import adapter_model_cache_identity
 
 logger = logging.getLogger(__name__)
 
@@ -121,12 +121,15 @@ class ResponseCache:
     ) -> str:
         parts = [
             model or "",
-            # CS-5 (#811 audit 0906): fold adapter content (weight size+mtime)
-            # into the key, not just the path string. Overwriting the adapter
-            # at the same path would otherwise reuse completions built against
-            # the old adapter weights. Missing weights fall back to the raw
-            # path (no regression vs. the pre-fix path-only key).
-            adapter_path_signature(adapters) if adapters else "",
+            (
+                (
+                    adapters
+                    if adapters.startswith("adapter:")
+                    else adapter_model_cache_identity(model, adapters)
+                )
+                if adapters
+                else ""
+            ),
             json.dumps(messages, sort_keys=True, separators=(",", ":")),
             # #1036: use `is not None` (not `or`) so an explicit 0 is not
             # collapsed into the None sentinel; 0 and None are distinct
@@ -151,6 +154,8 @@ class ResponseCache:
                     default=str,
                 )
             )
+        if extra.get("cache_namespace", "default") != "default":
+            parts.append(f"namespace:{extra['cache_namespace']}")
         blob = "|".join(parts)
         return hashlib.sha256(blob.encode()).hexdigest()
 

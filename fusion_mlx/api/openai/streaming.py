@@ -47,6 +47,7 @@ from ._common import (
     _messages_for_engine,
     _release_engine,
     _resolve_engine,
+    _select_adapter_path,
     logger,
 )
 from .grammar import _compile_grammar_for_request
@@ -1019,7 +1020,11 @@ async def _stream_chat(
     from ...server import resolve_model_with_profile
 
     model_name, profile_overrides = resolve_model_with_profile(request.model)
-    adapter_path = getattr(request, "adapters", None)
+    adapter_path = _select_adapter_path(
+        model_name,
+        getattr(request, "adapters", None),
+        getattr(request, "adapter_id", None),
+    )
 
     # Resolve engine first — exceptions propagate to route handler
     engine = await _resolve_engine(model_name, adapter_path=adapter_path)

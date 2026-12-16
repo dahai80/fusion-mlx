@@ -36,6 +36,7 @@ def stub_service(monkeypatch):
             self.serve_calls = []
             self.unload_calls = []
             self.serve_hook = None
+            self.unload_hook = None
 
         async def serve_adapter(self, model_id, adapter_name):
             self.serve_calls.append((model_id, adapter_name))
@@ -45,6 +46,8 @@ def stub_service(monkeypatch):
 
         async def unload_adapter_engine(self, model_id, adapter_name):
             self.unload_calls.append((model_id, adapter_name))
+            if self.unload_hook is not None:
+                self.unload_hook()
             return True
 
     stub = _StubService()
@@ -180,6 +183,18 @@ def test_unload_with_revoked_lease_rejected(client, stub_service):
     )
     assert resp.status_code == 410
     assert stub_service.unload_calls == []
+
+
+def test_unload_lease_revoked_mid_swap_restores_previous_engine(client, stub_service):
+    lease_id, token = _acquire("fence-1975-unload-midswap")
+    stub_service.unload_hook = lambda: MANAGER.release(lease_id)
+    response = client.post(
+        "/api/fine-tune/adapters/m1/adapter-a/unload",
+        json={"lease_id": lease_id, "fencing_token": token},
+    )
+    assert response.status_code == 410
+    assert stub_service.serve_calls == [("m1", "adapter-a")]
+    assert stub_service.unload_calls == [("m1", "adapter-a")]
 
 
 def test_fencing_rejection_counter_renders_on_metrics(client, stub_service):
