@@ -97,6 +97,20 @@ class TestQwen35Model:
         )
         assert getattr(args, "mtp_num_hidden_layers", None) == 1
 
+    def test_active_mtp_mode_infers_head_for_undeclared_checkpoint(self):
+        from mlx_lm.models.qwen3_5 import TextModelArgs
+
+        from fusion_mlx.patches.mlx_lm_mtp import set_mtp_active
+
+        try:
+            set_mtp_active(True)
+            args = TextModelArgs.from_dict({"model_type": "qwen3_5"})
+            assert args.mtp_num_hidden_layers == 1
+            args = TextModelArgs.from_dict({"num_nextn_predict_layers": 2})
+            assert args.mtp_num_hidden_layers == 2
+        finally:
+            set_mtp_active(False)
+
     def test_text_model_args_default_zero_when_missing(self):
         from mlx_lm.models.qwen3_5 import TextModelArgs
 
