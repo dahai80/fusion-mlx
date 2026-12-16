@@ -313,6 +313,7 @@ def _process_batch_responses(
             cached_tokens=request.cached_tokens,
             cached_prefix_tokens=getattr(request, "cached_prefix_tokens", 0),
             prefix_id=getattr(request, "prefix_id", None),
+            cache_namespace=getattr(request, "cache_namespace", "default"),
             # RFC-012 stage 1a (#1915): per-request cache provenance label.
             cache_source=getattr(request, "cache_source", "") or "",
             generation_duration_s=_gen_duration,
@@ -727,6 +728,9 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                     request.vlm_extra_key_token_start_for_cache,
                                     request.vlm_extra_key_ranges_for_cache,
                                     getattr(request, "prefix_id", None),
+                                    cache_namespace=getattr(
+                                        request, "cache_namespace", "default"
+                                    ),
                                 )
                             except BaseException:
                                 if gate is not None:
@@ -748,6 +752,10 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                 request.vlm_extra_keys_for_cache,
                                 request.vlm_extra_key_token_start_for_cache,
                                 request.vlm_extra_key_ranges_for_cache,
+                                getattr(request, "prefix_id", None),
+                                cache_namespace=getattr(
+                                    request, "cache_namespace", "default"
+                                ),
                             )
                         logger.debug(
                             f"Submitted async store_cache for {request_id} "

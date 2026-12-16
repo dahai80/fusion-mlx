@@ -225,7 +225,14 @@ def add_request(self, request: Request) -> None:
         # getattr + tuple check: test fakes and partial mocks may not
         # implement content_warm_start; absence must be a clean no-op.
         _warm_fn = getattr(self.block_aware_cache, "content_warm_start", None)
-        _warm = _warm_fn(request.prompt_token_ids) if callable(_warm_fn) else None
+        _warm = (
+            _warm_fn(
+                request.prompt_token_ids,
+                cache_namespace=getattr(request, "cache_namespace", "default"),
+            )
+            if callable(_warm_fn)
+            else None
+        )
         if isinstance(_warm, tuple) and len(_warm) == 2:
             _warm_cache, _warm_tokens = _warm
             request.prompt_cache = _warm_cache
@@ -293,6 +300,7 @@ def add_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            cache_namespace=getattr(request, "cache_namespace", "default"),
         )
         if block_table and block_table.num_tokens > 0:
             # #1532: keep stateful exact hits from regressing (see helper).
@@ -1150,6 +1158,7 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            cache_namespace=getattr(request, "cache_namespace", "default"),
         )
         if block_table and block_table.num_tokens > 0:
             # #1532: keep stateful exact hits from regressing (see helper).
@@ -1479,6 +1488,7 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            cache_namespace=getattr(request, "cache_namespace", "default"),
         )
         request.cached_prefix_tokens = table.num_tokens if table else 0
         self.block_aware_cache.clear_request_entry(probe_id)

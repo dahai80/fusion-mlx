@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock
+
+import pytest
 
 from fusion_mlx.cache.radix_prefix_cache import RadixPrefixCache, _RadixNode
 
@@ -121,6 +124,39 @@ class _FakeKV:
         self._request_tables.pop(request_id, None)
         self.paged_cache.delete_block_table(request_id)
 
+    def pin_prefix(
+        self,
+        prefix_id: str,
+        block_table,
+        cache_namespace: str = "default",
+        prefix_role: str = "system",
+    ) -> bool:
+        from fusion_mlx.cache.pinned_prefix import PinnedPrefixRegistry
+
+        if getattr(self, "_prefix_pins", None) is None:
+            self._prefix_pins = PinnedPrefixRegistry(self.paged_cache)
+        return (
+            self._prefix_pins.pin(
+                prefix_id,
+                list(block_table.block_ids),
+                cache_namespace=cache_namespace,
+                prefix_role=prefix_role,
+            )
+            is not None
+        )
+
+    def release_prefix(
+        self,
+        prefix_id: str,
+        cache_namespace: str = "default",
+        prefix_role: str = "system",
+    ) -> bool:
+        return self._prefix_pins.release(
+            prefix_id,
+            cache_namespace=cache_namespace,
+            prefix_role=prefix_role,
+        )
+
     def clear_request_entry(self, request_id):
         self._request_tables.pop(request_id, None)
 
@@ -166,6 +202,16 @@ def _make_cache(block_size: int = 4, max_blocks: int = 64):
     return cache, paged
 
 
+@pytest.fixture
+def mx():
+    try:
+        import mlx.core as mx
+
+        return mx
+    except ImportError:
+        pytest.skip("MLX not available")
+
+
 class TestInsertAndLookup:
     def test_miss_on_empty(self):
         cache, _ = _make_cache()
@@ -191,6 +237,25 @@ class TestInsertAndLookup:
         assert len(bt.block_ids) == 2
         assert cache.get_stats()["hits"] == 1
 
+    def test_same_namespace_hits_but_other_namespace_misses(self):
+        cache, _ = _make_cache(block_size=4)
+        tokens = [10, 11, 12, 13]
+        cache.store_cache("r1", tokens, cache_data=[], cache_namespace="canary")
+        bt, remaining = cache.fetch_cache("r2", tokens, cache_namespace="canary")
+        assert bt is not None
+        assert remaining == []
+        other, remaining = cache.fetch_cache("r3", tokens, cache_namespace="default")
+        assert other is None
+        assert remaining == tokens
+
+    def test_legacy_calls_share_default_namespace(self):
+        cache, _ = _make_cache(block_size=4)
+        tokens = [10, 11, 12, 13]
+        cache.store_cache("r1", tokens, cache_data=[], cache_namespace="default")
+        bt, remaining = cache.fetch_cache("r2", tokens)
+        assert bt is not None
+        assert remaining == []
+
     def test_partial_prefix_hit_returns_remaining(self):
         cache, _ = _make_cache(block_size=4)
         cache.store_cache("r1", [10, 11, 12, 13, 14, 15, 16, 17], cache_data=[])
@@ -208,6 +273,38 @@ class TestInsertAndLookup:
         assert bt is None
         assert remaining == [10, 11, 12, 99]
         assert cache.get_stats()["misses"] == 1
+
+    def test_concurrent_namespaced_insertions_keep_independent_roots(self):
+        cache, _ = _make_cache(block_size=4)
+        barrier = threading.Barrier(3)
+
+        def store(namespace, token):
+            barrier.wait()
+            cache.store_cache(
+                f"request-{namespace}",
+                [token, token + 1, token + 2, token + 3],
+                cache_data=[],
+                cache_namespace=namespace,
+            )
+
+        workers = [
+            threading.Thread(target=store, args=("default", 10)),
+            threading.Thread(target=store, args=("canary", 20)),
+        ]
+        for worker in workers:
+            worker.start()
+        barrier.wait()
+        for worker in workers:
+            worker.join(timeout=10)
+            assert not worker.is_alive()
+        for namespace, token in (("default", 10), ("canary", 20)):
+            bt, remaining = cache.fetch_cache(
+                f"lookup-{namespace}",
+                [token, token + 1, token + 2, token + 3],
+                cache_namespace=namespace,
+            )
+            assert bt is not None
+            assert remaining == []
 
     def test_subblock_tokens_not_cached(self):
         cache, _ = _make_cache(block_size=4)
@@ -247,6 +344,41 @@ class TestEvictionAndRelease:
         bt, _ = cache.fetch_cache("r3", [1, 2, 3, 4])
         assert bt is not None
 
+    def test_named_release_removes_only_owned_radix_chain(self):
+        cache, _ = _make_cache(block_size=4)
+        shared = [1, 2, 3, 4]
+        owned = [5, 6, 7, 8]
+        sibling = [20, 21, 22, 23]
+        cache.store_cache("owner", shared + owned, cache_data=[])
+        cache.store_cache("sibling", shared + sibling, cache_data=[])
+        table = cache._kv_cache._request_tables["owner"].block_table
+        assert cache.pin_prefix("pinned", table)
+        assert cache.release_prefix("pinned")
+        miss, remaining = cache.fetch_cache("owner-fetch", shared + owned)
+        assert miss is not None
+        assert miss.num_tokens == 4
+        assert remaining == owned
+        hit, remaining = cache.fetch_cache("sibling-fetch", shared + sibling)
+        assert hit is not None
+        assert hit.num_tokens == 8
+        assert remaining == []
+
+    def test_named_release_uses_namespace_identity(self):
+        cache, _ = _make_cache(block_size=4)
+        tokens = [1, 2, 3, 4]
+        cache.store_cache("default", tokens, cache_data=[])
+        cache.store_cache("canary", tokens, cache_data=[], cache_namespace="canary")
+        default_table = cache._kv_cache._request_tables["default"].block_table
+        canary_table = cache._kv_cache._request_tables["canary"].block_table
+        assert cache.pin_prefix("default-pin", default_table)
+        assert cache.pin_prefix("canary-pin", canary_table, cache_namespace="canary")
+        assert cache.release_prefix("canary-pin", cache_namespace="canary")
+        assert cache.fetch_cache("default-hit", tokens)[0] is not None
+        assert cache.fetch_cache("canary-miss", tokens, cache_namespace="canary") == (
+            None,
+            tokens,
+        )
+
 
 class TestFork:
     def test_fork_copies_block_ids(self):
@@ -282,6 +414,78 @@ class TestInterfaceParity:
     def test_root_is_radix_node(self):
         cache, _ = _make_cache()
         assert isinstance(cache._root, _RadixNode)
+
+
+def test_real_radix_named_release_uses_delegate_pin_registry(mx, tmp_path):
+    from fusion_mlx.cache.paged_cache import PagedCacheManager
+    from fusion_mlx.cache.paged_ssd_cache import PagedSSDCacheManager
+
+    paged = PagedCacheManager(
+        block_size=4,
+        max_blocks=16,
+        model_name="test-model",
+        initial_blocks=16,
+    )
+    cache = RadixPrefixCache(
+        model=MagicMock(),
+        paged_cache_manager=paged,
+        paged_ssd_cache_manager=PagedSSDCacheManager(tmp_path),
+    )
+    tokens = list(range(4))
+    table = cache.store_cache(
+        "pinned",
+        tokens,
+        [
+            {
+                "state": (
+                    mx.ones((1, 8, 4, 64)),
+                    mx.ones((1, 8, 4, 64)),
+                ),
+                "cache_type": "KVCache",
+                "class_name": "KVCache",
+            }
+        ],
+    )
+    assert cache.pin_prefix("pin", table)
+    assert cache.release_prefix("pin")
+    assert cache.fetch_cache("released", tokens) == (None, tokens)
+
+
+def test_real_radix_store_forwards_zone_quota_and_skips_spill(mx, tmp_path):
+    from fusion_mlx.cache.paged_cache import PagedCacheManager
+    from fusion_mlx.cache.paged_ssd_cache import PagedSSDCacheManager
+
+    paged = PagedCacheManager(
+        block_size=4,
+        max_blocks=16,
+        model_name="test-model",
+        initial_blocks=16,
+    )
+    cache = RadixPrefixCache(
+        model=MagicMock(),
+        paged_cache_manager=paged,
+        paged_ssd_cache_manager=PagedSSDCacheManager(tmp_path),
+        prefix_quota_bytes=64,
+    )
+    cache._kv_cache._radix_reservation_size = lambda data: 1024
+    tokens = list(range(8))
+    table = cache.store_cache(
+        "spill",
+        tokens,
+        [
+            {
+                "state": (
+                    mx.ones((1, 8, 8, 64)),
+                    mx.ones((1, 8, 8, 64)),
+                ),
+                "cache_type": "KVCache",
+                "class_name": "KVCache",
+            }
+        ],
+    )
+    assert table is not None
+    assert cache._node_index == {}
+    assert cache.fetch_cache("miss", tokens) == (None, tokens)
 
 
 class TestSharedPrefixAcrossRequests:

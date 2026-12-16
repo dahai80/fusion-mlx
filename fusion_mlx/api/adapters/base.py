@@ -97,6 +97,7 @@ class InternalResponse:
     prefix_cache_hit: bool | None = None
     cached_prefix_tokens: int | None = None
     prefix_id: str | None = None
+    cache_namespace: str = "default"
 
 
 @dataclass
@@ -139,6 +140,7 @@ class StreamChunk:
     prefix_cache_hit: bool | None = None
     cached_prefix_tokens: int | None = None
     prefix_id: str | None = None
+    cache_namespace: str = "default"
 
 
 class BaseAdapter(ABC):

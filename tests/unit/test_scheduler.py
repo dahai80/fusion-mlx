@@ -2112,6 +2112,42 @@ class TestSchedulerRemoveFinishedRequest:
 
         assert result is None
 
+    @pytest.mark.parametrize("use_executor", [False, True])
+    def test_cleanup_finished_forwards_cache_namespace_and_pin(
+        self, mock_model, mock_tokenizer, use_executor
+    ):
+        scheduler = Scheduler(
+            model=mock_model, tokenizer=mock_tokenizer, config=SchedulerConfig()
+        )
+        scheduler.block_aware_cache = MagicMock()
+        scheduler.paged_cache_manager = None
+        scheduler._store_cache_executor = MagicMock() if use_executor else None
+        request = Request(
+            request_id="req-namespace",
+            prompt="hello",
+            sampling_params=SamplingParams(),
+            prefix_id="shared",
+            cache_namespace="canary",
+        )
+        request.prompt_token_ids = [1, 2, 3, 4]
+        request._extracted_cache = [{"state": "cache"}]
+        scheduler.running[request.request_id] = request
+        scheduler.requests[request.request_id] = request
+
+        if use_executor:
+            with patch.object(scheduler, "_async_store_cache_worker") as worker:
+                scheduler._cleanup_finished({request.request_id})
+                args, kwargs = scheduler._store_cache_executor.submit.call_args
+                assert args[1] == request.request_id
+                assert args[9] == "shared"
+                assert kwargs["cache_namespace"] == "canary"
+        else:
+            scheduler._cleanup_finished({request.request_id})
+            _, kwargs = scheduler.block_aware_cache.store_cache.call_args
+            assert kwargs["cache_namespace"] == "canary"
+            _, pin_kwargs = scheduler.block_aware_cache.pin_prefix.call_args
+            assert pin_kwargs["cache_namespace"] == "canary"
+
 
 class TestSchedulerBoundarySnapshots:
     """Tests for boundary cache snapshots on non-sliceable cache models."""

@@ -401,12 +401,14 @@ def __init__(
                 model=model,
                 paged_cache_manager=self.paged_cache_manager,
                 paged_ssd_turboquant=_ssd_tq,
+                prefix_quota_bytes=self.config.hot_cache_max_size or 1024**3,
             )
         else:
             self.block_aware_cache = BlockAwarePrefixCache(
                 model=model,
                 paged_cache_manager=self.paged_cache_manager,
                 paged_ssd_turboquant=_ssd_tq,
+                prefix_quota_bytes=self.config.hot_cache_max_size or 1024**3,
             )
         if _ssd_tq:
             logger.info("paged SSD cold tier: TurboQuant compression enabled")

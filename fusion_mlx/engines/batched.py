@@ -1689,11 +1689,13 @@ class BatchedEngine(BaseEngine):
             top_logprobs=kwargs.get("top_logprobs"),
         )
         _t0 = time.perf_counter()
+        request_namespace = kwargs.pop("cache_namespace", "default")
         output = await self._engine.generate(
             prompt=prompt,
             sampling_params=sampling_params,
             has_tools=bool(kwargs.pop("has_tools", False)),
             priority=int(kwargs.pop("priority", 0) or 0),
+            cache_namespace=request_namespace,
         )
         from ..api.utils import clean_special_tokens
 
@@ -1723,6 +1725,7 @@ class BatchedEngine(BaseEngine):
             generation_tokens_per_second=_tok_s,
             time_to_first_token=getattr(output, "time_to_first_token", None),
             model_load_duration=self._model_load_duration,
+            cache_namespace=getattr(output, "cache_namespace", request_namespace),
         )
 
     async def stream_generate(
@@ -1812,6 +1815,7 @@ class BatchedEngine(BaseEngine):
         # M9 (#1645): honor the API-level request id (chatcmpl-*) so
         # scheduler.requests is addressable by the id clients see.
         # Absent → scheduler generates its internal uuid4 as before.
+        request_namespace = kwargs.pop("cache_namespace", "default")
         request_id = await engine.add_request(
             prompt=prompt,
             sampling_params=sampling_params,
@@ -1823,6 +1827,7 @@ class BatchedEngine(BaseEngine):
             **priority_kwargs,
             **resume_kwargs,
             prefix_id=kwargs.pop("prefix_id", None),
+            cache_namespace=request_namespace,
         )
         finished_normally = False
         _t0 = time.perf_counter()
@@ -1890,6 +1895,9 @@ class BatchedEngine(BaseEngine):
                     cached_tokens=output.cached_tokens,
                     cached_prefix_tokens=getattr(output, "cached_prefix_tokens", 0),
                     prefix_id=getattr(output, "prefix_id", None),
+                    cache_namespace=getattr(
+                        output, "cache_namespace", request_namespace
+                    ),
                     logprobs=_host_logprobs(output.logprobs),
                     new_token_ids=output.new_token_ids,
                     time_to_first_token=_ttft,
@@ -1915,6 +1923,7 @@ class BatchedEngine(BaseEngine):
         tools: list[dict] | None = None,
         **kwargs,
     ) -> GenerationOutput:
+        request_namespace = kwargs.get("cache_namespace", "default")
         if not self._loaded:
             await self.start()
         messages = self._preprocess_messages(messages)
@@ -1952,6 +1961,7 @@ class BatchedEngine(BaseEngine):
                 tool_calls=[],
                 cached_tokens=0,
                 kv_state=result.get("kv_state", {}),
+                cache_namespace=request_namespace,
             )
         if kv_handoff is not None:
             sampling_params = SamplingParams(
@@ -1977,6 +1987,7 @@ class BatchedEngine(BaseEngine):
                 finish_reason=ro.finish_reason,
                 tool_calls=ro.tool_calls,
                 cached_tokens=ro.cached_tokens,
+                cache_namespace=getattr(ro, "cache_namespace", request_namespace),
             )
         gen = await self.generate(
             prompt=prompt,
@@ -2077,6 +2088,7 @@ class BatchedEngine(BaseEngine):
                 sampling_params=sampling_params,
                 request_id=kwargs.pop("request_id", None),
                 prefix_id=kwargs.pop("prefix_id", None),
+                cache_namespace=kwargs.get("cache_namespace", "default"),
             )
             self._engine.scheduler.import_kv_state(request_id, kv_handoff.kv_buffers)
             # P1-06 (#0909 audit): mirror stream_generate's abort guard —
@@ -2127,6 +2139,11 @@ class BatchedEngine(BaseEngine):
                         time_to_first_token=_ttft,
                         generation_tokens_per_second=_tok_s,
                         model_load_duration=self._model_load_duration,
+                        cache_namespace=getattr(
+                            output,
+                            "cache_namespace",
+                            kwargs.get("cache_namespace", "default"),
+                        ),
                     )
             except GeneratorExit:
                 logger.info(

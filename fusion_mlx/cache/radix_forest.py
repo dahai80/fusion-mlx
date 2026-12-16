@@ -12,6 +12,7 @@ which engine instance serves it."""
 
 import hashlib
 import logging
+import threading
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -60,19 +61,64 @@ class NamespacedRadixForest:
         per_zone = total_quota_bytes // n_zones
         self.zones = [RadixZone(i, per_zone) for i in range(n_zones)]
         self._prefix_zone: dict[bytes, int] = {}
+        self._prefix_sizes: dict[bytes, int] = {}
+        self._lock = threading.RLock()
 
     def zone_for(self, prefix: bytes) -> RadixZone:
         zid = zone_for_prefix(prefix, self.n_zones)
-        self._prefix_zone[prefix] = zid
         return self.zones[zid]
 
     def admit(self, prefix: bytes, size_bytes: int) -> bool:
-        return self.zone_for(prefix).admit(size_bytes)
+        size_bytes = max(0, int(size_bytes))
+        zid = zone_for_prefix(prefix, self.n_zones)
+        with self._lock:
+            if not self.zones[zid].admit(size_bytes):
+                return False
+            self._prefix_zone[prefix] = zid
+            self._prefix_sizes[prefix] = self._prefix_sizes.get(prefix, 0) + size_bytes
+            return True
 
-    def release(self, prefix: bytes, size_bytes: int) -> None:
-        zid = self._prefix_zone.get(prefix)
-        if zid is not None:
-            self.zones[zid].release(size_bytes)
+    def evict_for(self, prefix: bytes, size_bytes: int) -> list[bytes]:
+        zid = zone_for_prefix(prefix, self.n_zones)
+        zone = self.zones[zid]
+        size_bytes = max(0, int(size_bytes))
+        with self._lock:
+            if (
+                size_bytes > zone.quota_bytes
+                or zone.used_bytes + size_bytes <= zone.quota_bytes
+            ):
+                return []
+            evicted = []
+            for candidate, candidate_zone in list(self._prefix_zone.items()):
+                if candidate_zone != zid:
+                    continue
+                size = self._prefix_sizes.get(candidate, 0)
+                self._prefix_zone.pop(candidate, None)
+                self._prefix_sizes.pop(candidate, None)
+                zone.release(size)
+                evicted.append(candidate)
+                if zone.used_bytes + size_bytes <= zone.quota_bytes:
+                    break
+            if evicted:
+                logger.info("radix zone %d evicted %d prefixes", zid, len(evicted))
+            return evicted
+
+    def release(self, prefix: bytes, size_bytes: int | None = None) -> None:
+        with self._lock:
+            zid = self._prefix_zone.get(prefix)
+            if zid is None:
+                return
+            owned = self._prefix_sizes.get(prefix, 0)
+            released = (
+                owned if size_bytes is None else min(owned, max(0, int(size_bytes)))
+            )
+            remaining = owned - released
+            if remaining:
+                self._prefix_sizes[prefix] = remaining
+            else:
+                self._prefix_zone.pop(prefix, None)
+                self._prefix_sizes.pop(prefix, None)
+            self.zones[zid].release(released)
 
     def stats(self) -> dict[str, Any]:
         return {

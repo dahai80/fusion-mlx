@@ -4,10 +4,12 @@ import asyncio
 import logging
 from functools import partial
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from ..middleware.auth import request_principal
 from .auth import require_admin
+from .cache_namespaces import REGISTRY
 from .helpers import _audit_admin_action
 
 logger = logging.getLogger(__name__)
@@ -16,12 +18,16 @@ router = APIRouter(prefix="/api/prefix-cache", tags=["admin-prefix-cache"])
 
 class PrefixReleaseRequest(BaseModel):
     prefix_id: str = Field(min_length=1, max_length=256)
+    cache_namespace: str = Field(default="default", min_length=1, max_length=128)
+    role: str = Field(default="system", min_length=1, max_length=64)
 
 
 def _loaded_pool_entries(pool):
     entries = getattr(pool, "_entries", {})
     return [
-        engine for entry in entries.values() if (engine := entry.engine) is not None
+        (model, engine)
+        for model, entry in entries.items()
+        if (engine := entry.engine) is not None
     ]
 
 
@@ -34,18 +40,39 @@ def _scheduler(engine):
     return sched
 
 
-def _release_one(engine, prefix_id: str) -> bool:
+def _release_one(
+    engine,
+    prefix_id: str,
+    cache_namespace: str = "default",
+    prefix_role: str = "system",
+) -> bool:
     sched = _scheduler(engine)
     cache = getattr(sched, "block_aware_cache", None)
     release = getattr(cache, "release_prefix", None)
-    return bool(release(prefix_id)) if callable(release) else False
+    return (
+        bool(
+            release(
+                prefix_id,
+                cache_namespace=cache_namespace,
+                prefix_role=prefix_role,
+            )
+        )
+        if callable(release)
+        else False
+    )
 
 
 @router.delete("/pins")
 async def release_prefix_pin(
     body: PrefixReleaseRequest,
+    request: Request,
     is_admin: bool = Depends(require_admin),
 ):
+    try:
+        REGISTRY.authorize(request_principal(request), body.cache_namespace)
+    except PermissionError as exc:
+        logger.warning("prefix pin release rejected: unauthorized namespace")
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     from ..server import _server_state
 
     pool = _server_state.get("engine_pool")
@@ -54,15 +81,22 @@ async def release_prefix_pin(
     entries = _loaded_pool_entries(pool)
     released = 0
     loop = asyncio.get_running_loop()
-    for engine in entries:
+    for _model, engine in entries:
         sched = _scheduler(engine)
         executor = getattr(getattr(engine, "_engine", None), "_mlx_executor", None)
         if executor is not None:
             ok = await loop.run_in_executor(
-                executor, partial(_release_one, engine, body.prefix_id)
+                executor,
+                partial(
+                    _release_one,
+                    engine,
+                    body.prefix_id,
+                    body.cache_namespace,
+                    body.role,
+                ),
             )
         else:
-            ok = _release_one(engine, body.prefix_id)
+            ok = _release_one(engine, body.prefix_id, body.cache_namespace, body.role)
         released += int(ok)
     if released == 0:
         raise HTTPException(status_code=404, detail="Prefix pin not found")

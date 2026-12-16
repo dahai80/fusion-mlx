@@ -359,6 +359,9 @@ async def _stream_chat_generator(
         sampling.max_tokens, model_name, prompt_token_estimate=prompt_token_estimate
     )
     request_id = request_id or f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    from ...admin.cache_namespaces import REGISTRY
+
+    cache_namespace = REGISTRY.resolve(principal)
 
     # SSE keepalive: prevent client/proxy timeout during long inference
     from ...server import get_settings
@@ -510,6 +513,7 @@ async def _stream_chat_generator(
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
+            cache_namespace=cache_namespace,
         )
         # Prefill-phase keepalive: engine yields nothing before first token,
         # so long prefills left the stream silent past client idle timeouts.
@@ -886,6 +890,7 @@ async def _stream_chat_generator(
             prefix_cache_hit=(cached_prefix_tokens > 0 if request.prefix_id else None),
             cached_prefix_tokens=(cached_prefix_tokens if request.prefix_id else None),
             prefix_id=request.prefix_id,
+            cache_namespace=cache_namespace,
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)

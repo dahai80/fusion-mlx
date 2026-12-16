@@ -66,6 +66,7 @@ class GenerationOutput:
     logprobs: Any = None
     # Sampled token ids aligned 1:1 with ``logprobs``.
     new_token_ids: list[int] = field(default_factory=list)
+    cache_namespace: str = "default"
 
 
 def _normalize_tools_to_dicts(tools: list[dict] | None) -> list[dict] | None:

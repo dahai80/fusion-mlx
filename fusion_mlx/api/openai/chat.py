@@ -351,6 +351,9 @@ async def _run_chat(
         sampling.max_tokens, model_name, prompt_token_estimate=prompt_token_estimate
     )
     request_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    from ...admin.cache_namespaces import REGISTRY
+
+    cache_namespace = REGISTRY.resolve(principal)
 
     try:
         ct_kwargs = dict(getattr(request, "chat_template_kwargs", {}) or {})
@@ -399,6 +402,7 @@ async def _run_chat(
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
+            cache_namespace=cache_namespace,
         )
         gen = await engine.chat(**_gen_kwargs)
         # R12-4 (#514): strict json_schema post-generate validation +
