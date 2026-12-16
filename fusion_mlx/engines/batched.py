@@ -499,22 +499,29 @@ class BatchedEngine(BaseEngine):
         # and a settings-only deployment is untouched.
         scheduler = self._scheduler_config
         enabled = bool(getattr(scheduler, "lsa_enabled", False))
-        if not enabled and self._model_settings is None:
+        mtp_enabled = bool(getattr(scheduler, "spec_decode", "none") == "mtp")
+        if not enabled and not mtp_enabled and self._model_settings is None:
             return None
-        if not enabled:
+        if not enabled and not mtp_enabled:
             return self._model_settings
         import dataclasses
 
         from ..model_settings import ModelSettings
 
         settings = self._model_settings or ModelSettings()
-        return dataclasses.replace(
-            settings,
-            lsa_enabled=True,
-            lsa_map_path=getattr(scheduler, "lsa_map_path", None),
-            tier_weights_path=getattr(scheduler, "tier_weights_path", None),
-            tier_latent_clamp=getattr(scheduler, "tier_latent_clamp", None),
-        )
+        updates = {}
+        if enabled:
+            updates.update(
+                lsa_enabled=True,
+                lsa_map_path=getattr(scheduler, "lsa_map_path", None),
+                tier_weights_path=getattr(scheduler, "tier_weights_path", None),
+                tier_latent_clamp=getattr(scheduler, "tier_latent_clamp", None),
+            )
+        if mtp_enabled:
+            # --spec-decode mtp must activate the native head during model
+            # construction, not just routing after a headless load.
+            updates["mtp_enabled"] = True
+        return dataclasses.replace(settings, **updates)
 
     def _resolve_inkling2_dspark_path(self):
         # External drafter dir wins; otherwise detect the bundled
