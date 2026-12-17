@@ -1,9 +1,9 @@
 ---
-doc_id: fusion-mlx/runbook-sigterm-recovery
+doc_id: fusion-mlx/guide-sigterm-recovery
 product: fusion-mlx
 class: core
 entry: service
-doc_type: runbook
+doc_type: guide
 title:
   zh: "SIGTERM 终止前台服务后的安全恢复"
   en: "Safe recovery after SIGTERM kills a foreground-started server"
@@ -15,7 +15,7 @@ owner: "@dahai"
 source_of_truth:
   - start.sh
   - docs/troubleshooting.md
-  - ../fusion-supervisor/README.md
+  - docs/gateway-sole-entry.md
 related:
   - issue #2003
   - fusion-supervisor#223
