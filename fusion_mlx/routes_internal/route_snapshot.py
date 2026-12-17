@@ -498,8 +498,18 @@ class RouteSnapshotPublisher:
             pool = _server_state.get("engine_pool")
             if pool is None:
                 return set()
-            return {str(mid) for mid in getattr(pool, "_entries", {})}
+            # Public accessor owns loaded/alias semantics and keeps this
+            # collector independent of EnginePool entry-container refactors.
+            accessor = getattr(pool, "get_loaded_model_ids", None)
+            if not callable(accessor):
+                logger.warning(
+                    "route snapshot: EnginePool.get_loaded_model_ids missing; "
+                    "model_reload transitions disabled"
+                )
+                return set()
+            return {str(mid) for mid in accessor()}
         except Exception:
+            logger.exception("route snapshot: failed to read loaded model ids")
             return set()
 
     def stop(self) -> None:

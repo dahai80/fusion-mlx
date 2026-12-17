@@ -356,8 +356,15 @@ class OpenAIAdapter(BaseAdapter):
                 completion_tokens_details=(
                     # 0 = uncountable/absent split — omit the field rather
                     # than report silent zero reasoning (RFC-012 1a).
-                    CompletionTokensDetails(reasoning_tokens=chunk.reasoning_tokens)
-                    if chunk.reasoning_tokens
+                    # #1939 reopen: reasoning is a split of completion_tokens
+                    # — bounded to 0..completion_tokens after mutation.
+                    CompletionTokensDetails(
+                        reasoning_tokens=min(
+                            max(chunk.reasoning_tokens, 0),
+                            chunk.completion_tokens or 0,
+                        )
+                    )
+                    if chunk.reasoning_tokens and chunk.reasoning_tokens > 0
                     else None
                 ),
                 **_prompt_cache,

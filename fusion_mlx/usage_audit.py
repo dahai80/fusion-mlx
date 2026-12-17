@@ -50,17 +50,20 @@ def append_usage_record(
         return
     try:
         now = datetime.now(UTC)
-        _prompt = int(prompt_tokens)
+        # #1939 reopen: token counts are nonnegative after every mutation —
+        # an upper-bound-only clamp still let negative probes reach JSONL.
+        _prompt = max(0, int(prompt_tokens))
+        _completion = max(0, int(completion_tokens))
         # #1939: serving-side sanity clamps — cached is a split of the
         # prompt; the audit line must never carry an impossible pair.
-        _cached = min(int(cached_tokens), _prompt)
+        _cached = max(0, min(int(cached_tokens), _prompt))
         record = {
             "ts": now.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
             "model": model,
             "prompt_tokens": _prompt,
-            "completion_tokens": int(completion_tokens),
+            "completion_tokens": _completion,
             "cached_tokens": _cached,
-            "total_tokens": _prompt + int(completion_tokens),
+            "total_tokens": _prompt + _completion,
             # #1939: labeled wall-clock basis — duration_s is arrival-to-
             # finish wall time, never presented as GPU time.
             "duration_basis": "arrival_wall",

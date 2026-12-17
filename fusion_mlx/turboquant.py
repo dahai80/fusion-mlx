@@ -108,3 +108,30 @@ def is_incompatible_with_turboquant(
         if pattern.search(needle):
             return True, reason
     return False, None
+
+
+def _register_in_mlx_lm_cache_globals() -> None:
+    # mlx_lm load_prompt_cache resolves cache classes from its own module
+    # globals (globals()[class_name].from_state(state)). Without this
+    # registration every TurboQuant prefix-cache entry saved through
+    # save_prompt_cache raises KeyError at load (#1957 lineage).
+    import mlx_lm.models.cache as _mlx_cache
+
+    from .turboquant_kv import K8V4TurboQuantKVCache, turboquant_cache_class
+
+    # Bits-carrier classes for every width the plain cache can hold:
+    # auto_select_bits yields 3 and 4, explicit configs use the integer
+    # set, and fractional widths go through _SplitCodec states. The
+    # factory registers each name it creates, so pre-creating the common
+    # set here makes load_prompt_cache work in a fresh process that only
+    # imports fusion_mlx.turboquant.
+    for _bits in (1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 6.0, 8.0):
+        turboquant_cache_class(_bits)
+
+    _mlx_cache.__dict__.setdefault("K8V4TurboQuantKVCache", K8V4TurboQuantKVCache)
+    # Legacy saves of bare vendored-class instances were unloadable before
+    # (base from_state crashed on the list state); map the bare name to the
+    # B4 carrier, the dominant auto-selected width, so they load instead.
+    _mlx_cache.__dict__.setdefault(
+        "TurboQuantKVCache", _mlx_cache.__dict__["TurboQuantKVCacheB4"]
+    )
