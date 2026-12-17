@@ -608,9 +608,7 @@ def _turboquant_compress_cache(
             # persists only the class name, so the bits must ride in it for
             # load_prompt_cache to rebuild the codecs at the right width.
             result.append(
-                turboquant_cache_class(actual_bits).from_cache(
-                    layer, bits=actual_bits
-                )
+                turboquant_cache_class(actual_bits).from_cache(layer, bits=actual_bits)
             )
             compressed_count += 1
         else:
