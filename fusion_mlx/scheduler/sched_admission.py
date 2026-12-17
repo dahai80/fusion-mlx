@@ -300,6 +300,16 @@ def add_request(self, request: Request) -> None:
                 self, block_table, request.prompt_token_ids
             )
         if block_table and block_table.num_tokens > 0:
+            prefix_id = getattr(request, "prefix_id", None)
+            if prefix_id:
+                request.cached_prefix_tokens = block_table.num_tokens
+                logger.info(
+                    "prefix cache tagged hit: request=%s prefix_id=%s "
+                    "cached_prefix_tokens=%d",
+                    request.request_id,
+                    prefix_id,
+                    block_table.num_tokens,
+                )
             if _ssd_reconstruct_cap_exceeded(
                 block_table.num_tokens, _SSD_RECONSTRUCT_MAX_TOKENS
             ):
@@ -1146,6 +1156,16 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             block_table = _drop_terminal_partial_for_stateful(
                 self, block_table, request.prompt_token_ids
             )
+            prefix_id = getattr(request, "prefix_id", None)
+            if prefix_id and block_table and block_table.num_tokens > 0:
+                request.cached_prefix_tokens = block_table.num_tokens
+                logger.info(
+                    "prefix cache tagged hit: request=%s prefix_id=%s "
+                    "cached_prefix_tokens=%d",
+                    request.request_id,
+                    prefix_id,
+                    block_table.num_tokens,
+                )
             # #1299: scope the reconstruct skip to relevant (same-conversation)
             # in-flight stores. The old global guard let ANY session's store
             # block reconstruct every turn — full re-prefill (37-110s) despite
@@ -1448,6 +1468,27 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
         ):
             request.remaining_tokens = request.prompt_token_ids
 
+    prefix_id = getattr(request, "prefix_id", None)
+    if prefix_id:
+        # Other warm-start mechanisms may have populated the paged cache;
+        # report the longest token-aligned prefix match independently.
+        probe_id = f"prefix-probe-{request.request_id}"
+        table, _remaining = self.block_aware_cache.fetch_cache(
+            probe_id,
+            request.prompt_token_ids,
+            extra_keys=request.vlm_extra_keys_for_cache,
+            extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
+            extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+        )
+        request.cached_prefix_tokens = table.num_tokens if table else 0
+        self.block_aware_cache.clear_request_entry(probe_id)
+        logger.info(
+            "prefix cache tagged lookup: request=%s prefix_id=%s "
+            "cached_prefix_tokens=%d",
+            request.request_id,
+            prefix_id,
+            request.cached_prefix_tokens,
+        )
     self._try_specprefill_scoring(request)
     self._prefix_cache_prepared.add(request.request_id)
 

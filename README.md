@@ -1542,6 +1542,7 @@ fusion-mlx is the link endpoint in a 3-tier chain: App -> Gateway -> MLX. By def
 For deployments running multiple fusion-mlx replicas behind a gateway (or a CLI doing health-driven failover), four bounded primitives let the server participate in graceful failover without a shared coordination store — each instance runs independently.
 
 - **Drain for graceful failover.** `POST /v1/drain` (admin-gated, `verify_api_key_or_x_api_key`) flips a runtime `draining` flag. While draining, `/healthz` and `/health/ready` return `503` so a gateway routes new requests away, but in-flight work is **not** aborted — models stay loaded so queued requests finish. `DELETE /v1/drain` clears the flag and restores serving. Both are idempotent. The routes do not unload models; use them to take an instance out of rotation cleanly before maintenance, then bring it back.
+- **Unified readiness.** `/healthz`, `/health`, `/health/ready`, and `/readyz` use the same pool-backed health snapshot. Missing pools, preloading, draining, dead engines, and failed pool discovery make readiness fail closed; degraded engines remain visible in `/health`. `/livez` reports process liveness only and never implies model readiness.
 - **Instance identity.** Every `/health`, `/healthz`, and drain response carries `instance_id` (and `version`) so a gateway can tell replicas apart and route around a draining one. Set `FUSION_INSTANCE_ID` to an operator-chosen name; unset it for the auto-derived `<hostname>:<pid>` fallback.
 - **Rich `/health`.** `/health` now returns `version`, `instance_id`, `draining` (bool), and a single `status` field that is `"healthy"`, `"preloading"`, or `"draining"` — one field for a gateway's routing rules to branch on, with `ready` false during preload or drain.
 - **Persistent session state.** Set `FUSION_SESSION_STATE_DIR` to a directory and the in-memory per-session token tracker snapshots to `sessions.json` (debounced ~5 s, atomic replace) and rehydrates on restart, so a failover does not lose cumulative per-session usage context. Off by default.
@@ -1659,7 +1660,7 @@ By default the API key is stored in `~/.fusion-mlx/settings.json` (mode `0o600`)
 
 ### Metrics
 
-The `/metrics` endpoint exposes Prometheus-format series (requires `verify_management_access` — see Access policy below). Request counters:
+The `/metrics` endpoint exposes Prometheus-format series (requires `verify_management_access` — see Access policy below). Rendering runs off the event loop with a timeout and one active renderer; concurrent or timed-out scrapes return 503 rather than stacking workers or stalling unrelated requests. Observability readers prefer maintained pool/cache snapshots, while administrative statistics retain full maintenance and coherent locking. Request counters:
 
 - **`fusion_mlx_requests_total`** — total processed requests.
 - **`fusion_mlx_requests_cancelled_total`** — client-disconnected requests, ticked from the live streaming `CancelledError` handler and the `/v1/responses` non-stream disconnect-wait (#645).

@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import statistics
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -62,18 +63,52 @@ def _make_minimal_app(*, with_fastpath: bool = True) -> FastAPI:
     return app
 
 
+class _HealthyEngine:
+    __module__ = "fusion_mlx.test_doubles"
+
+    def is_dead(self):
+        return False
+
+    def is_degraded(self):
+        return False
+
+
 def _patch_config(**kwargs):
+    from fusion_mlx.server import _server_state
+
     cfg = get_config()
     originals = {k: getattr(cfg, k) for k in kwargs}
+    originals["engine_pool"] = _server_state.get("engine_pool")
     for k, v in kwargs.items():
         setattr(cfg, k, v)
+    engine = kwargs.get("engine")
+    if kwargs.get("ready", False):
+        engine = _HealthyEngine() if engine is None else engine
+        if engine is not None:
+            engine.__class__.__module__ = "fusion_mlx.test_doubles"
+        entry = SimpleNamespace(engine=engine, alias_of="")
+        _server_state["engine_pool"] = SimpleNamespace(
+            _entries={} if engine is None else {"test-model": entry},
+            get_entries_snapshot=lambda: (
+                [] if engine is None else [("test-model", entry)]
+            ),
+        )
+    else:
+        _server_state.pop("engine_pool", None)
     return originals
 
 
 def _restore_config(originals):
+    from fusion_mlx.server import _server_state
+
     cfg = get_config()
+    pool = originals.pop("engine_pool")
     for k, v in originals.items():
         setattr(cfg, k, v)
+    if pool is None:
+        _server_state.pop("engine_pool", None)
+    else:
+        _server_state["engine_pool"] = pool
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +123,9 @@ class TestHealthzShape:
     """
 
     def test_healthz_matches_handler_shape(self):
-        originals = _patch_config(engine=None, model_name="test-model", ready=True)
+        originals = _patch_config(
+            engine=_HealthyEngine(), model_name="test-model", ready=True
+        )
         try:
             client = TestClient(_make_minimal_app(with_fastpath=True))
             r = client.get("/healthz")
@@ -101,7 +138,7 @@ class TestHealthzShape:
             assert body == {
                 "status": "healthy",
                 "ready": True,
-                "model_loaded": False,
+                "model_loaded": True,
                 "model_name": "test-model",
             }
             # Pinned content-type so dashboards parse it as JSON
@@ -110,8 +147,9 @@ class TestHealthzShape:
             _restore_config(originals)
 
     def test_healthz_with_engine_loaded(self):
-        sentinel = object()
-        originals = _patch_config(engine=sentinel, model_name="qwen3-4b", ready=True)
+        originals = _patch_config(
+            engine=_HealthyEngine(), model_name="qwen3-4b", ready=True
+        )
         try:
             client = TestClient(_make_minimal_app(with_fastpath=True))
             r = client.get("/healthz")
@@ -128,13 +166,13 @@ class TestHealthzShape:
         try:
             client = TestClient(_make_minimal_app(with_fastpath=True))
             r = client.get("/healthz")
-            assert r.status_code == 200
+            assert r.status_code == 503
             body = r.json()
             # #754: dynamic instance_id + version asserted separately.
             assert body.pop("instance_id", None)
             assert isinstance(body.pop("version", None), str)
             assert body == {
-                "status": "healthy",
+                "status": "preloading",
                 "ready": False,
                 "model_loaded": False,
                 "model_name": None,
@@ -463,7 +501,9 @@ class TestFastPathServesRequest:
         inner app: if the recorder ever sees a healthz scope, the
         fast-path did not intercept.
         """
-        originals = _patch_config(engine=None, model_name="recorder", ready=True)
+        originals = _patch_config(
+            engine=_HealthyEngine(), model_name="recorder", ready=True
+        )
         try:
             inner_calls: list[dict] = []
 
@@ -518,7 +558,7 @@ class TestFastPathServesRequest:
             assert body == {
                 "status": "healthy",
                 "ready": True,
-                "model_loaded": False,
+                "model_loaded": True,
                 "model_name": "recorder",
             }
         finally:

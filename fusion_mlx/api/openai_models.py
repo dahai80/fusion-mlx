@@ -418,6 +418,8 @@ class ChatCompletionRequest(BaseModel):
     # forwarded to the mlx-lm sampler (tracked separately); the field gate
     # still rejects nan/inf/bool defensively before the route runs.
     logit_bias: dict[str, float] | None = None
+    # #1983: mark shared project context for radix prefix reuse/pinning.
+    prefix_id: str | None = Field(default=None, max_length=256)
     # Issue #226: optional client-supplied session id for per-session usage stats.
     session_id: str | None = None
 
@@ -651,8 +653,11 @@ class Usage(BaseUsage):
     prompt_cache_hit: bool | None = None
     prompt_cache_hit_tokens: int | None = None
     prompt_cache_miss_tokens: int | None = None
+    # #1983: when a prefix_id is supplied these report that tagged prefix,
+    # not the automatically matched radix prefix.
     prefix_cache_hit: bool | None = None
     cached_prefix_tokens: int | None = None
+    prefix_id: str | None = None
     # Timing metrics (FusionMLX extension, seconds)
     model_load_duration: float | None = None
     time_to_first_token: float | None = None
