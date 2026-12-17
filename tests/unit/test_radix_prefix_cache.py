@@ -402,3 +402,50 @@ class TestBlockClaimOwnership:
         assert replacement.ref_count == 1
         assert paged.get_block_table("r2") is None
         assert table.block_ids == []
+
+
+class _RacyAllocated(dict):
+    # Simulates the eviction race: pops the victim block on its second
+    # .get() call. The fetch walk is the first reader, the claim loop the
+    # second — exactly the interleaving the #1989 review flagged.
+    def __init__(self, victim, source):
+        super().__init__(source)
+        self.victim = victim
+        self.victim_gets = 0
+
+    def get(self, key, default=None):
+        if key == self.victim:
+            self.victim_gets += 1
+            if self.victim_gets == 2:
+                super().pop(self.victim, None)
+        return super().get(key, default)
+
+
+class TestMidClaimEvictionTruncation:
+    def test_evicted_tail_block_truncates_match_instead_of_raising(self):
+        # #1989 review: eviction frees a matched block between the trie walk
+        # and the claim loop (paged hash lock is outside the radix cache
+        # lock). The fetch must keep the certified prefix, not raise
+        # ValueError into add_request.
+        cache, paged = _make_cache(block_size=4)
+        tokens = [10, 11, 12, 13, 14, 15, 16, 17]
+        cache.store_cache("r1", tokens, cache_data=[])
+        paged.allocated_blocks = _RacyAllocated(victim=1, source=paged.allocated_blocks)
+
+        bt, remaining = cache.fetch_cache("r2", tokens)
+        assert bt is not None
+        assert len(bt.block_ids) == 1
+        assert bt.num_tokens == 4
+        assert remaining == tokens[4:]
+        assert cache.get_stats()["hits"] == 1
+
+    def test_evicted_head_block_falls_back_to_miss(self):
+        cache, paged = _make_cache(block_size=4)
+        tokens = [10, 11, 12, 13]
+        cache.store_cache("r1", tokens, cache_data=[])
+        paged.allocated_blocks = _RacyAllocated(victim=0, source=paged.allocated_blocks)
+
+        bt, remaining = cache.fetch_cache("r2", tokens)
+        assert bt is None
+        assert remaining == tokens
+        assert cache.get_stats()["misses"] == 1

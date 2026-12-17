@@ -168,7 +168,9 @@ def test_async_store_pins_before_releasing_request_reference():
         pin_named_prefix=pin,
         clear_request_entry_no_free=lambda request_id: None,
     )
-    sched.paged_cache_manager = SimpleNamespace(release_for_eviction=release)
+    sched.paged_cache_manager = SimpleNamespace(
+        block_size=256, release_for_eviction=release
+    )
     sched._stream = None
     sched.requests = {"request-1": SimpleNamespace(prefix_id=None)}
     sched._phase_timer = lambda name: nullcontext()
@@ -185,7 +187,10 @@ def test_async_store_pins_before_releasing_request_reference():
         "spec-hash",
         256,
     )
-    assert calls == [("pin", [1], 256), ("release", [1, 2], None)]
+    # Reviewer finding (PR #1989): pin truncated the table to the shared
+    # head ([1]) and released the tail claim (block 2); the worker releases
+    # only the retained head instead of double-releasing the tail.
+    assert calls == [("pin", [1], 256), ("release", [1], None)]
     assert sched.requests["request-1"].prefix_id == "spec-hash"
 
 
@@ -210,6 +215,7 @@ def test_prepare_paged_miss_settles_named_prefix_miss():
     sched._try_specprefill_scoring = lambda request: None
     sched._try_tail_snapshot_warm_start = lambda request: False
     sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
     sched.block_aware_cache = SimpleNamespace(
         fetch_cache=lambda *args, **kwargs: (
             (SimpleNamespace(num_tokens=512), [])
@@ -515,6 +521,16 @@ def test_add_request_disk_resume_settles_named_miss_once(monkeypatch):
     request = _named_admission_request()
     sched = _admission_scheduler(request)
     add_request(sched, request)
+    # #1989 review: settlement for prep-bound requests moved to
+    # _prepare_prefix_cache_for_request (dedupe — prep re-settled otherwise).
+    sched._try_tail_snapshot_warm_start = lambda request: False
+    sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
+    sched.block_aware_cache.fetch_cache = lambda *args, **kwargs: (
+        None,
+        request.prompt_token_ids,
+    )
+    _prepare_prefix_cache_for_request(sched, request)
     assert sched.block_aware_cache.tagged_hits == 0
     assert sched.block_aware_cache.tagged_misses == 1
     assert request.cached_prefix_tokens == 0
@@ -530,6 +546,16 @@ def test_add_request_content_warm_start_settles_named_miss_once(monkeypatch):
     sched = _admission_scheduler(request)
     sched.block_aware_cache.content_warm_start = lambda tokens: ([object()], 128)
     add_request(sched, request)
+    # #1989 review: settlement for prep-bound requests moved to
+    # _prepare_prefix_cache_for_request (dedupe — prep re-settled otherwise).
+    sched._try_tail_snapshot_warm_start = lambda request: False
+    sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
+    sched.block_aware_cache.fetch_cache = lambda *args, **kwargs: (
+        None,
+        request.prompt_token_ids,
+    )
+    _prepare_prefix_cache_for_request(sched, request)
     assert sched.block_aware_cache.tagged_hits == 0
     assert sched.block_aware_cache.tagged_misses == 1
     assert request.cached_prefix_tokens == 0
@@ -762,9 +788,10 @@ def test_sync_store_pins_before_releasing_request_reference():
         clear_request_entry_no_free=lambda request_id: None,
     )
     sched.paged_cache_manager = SimpleNamespace(
+        block_size=256,
         release_for_eviction=lambda ids, generation=None: calls.append(
             ("release", list(ids), generation)
-        )
+        ),
     )
     sched._stream = None
     sched.requests = {"request-1": SimpleNamespace(prefix_id=None)}
@@ -782,6 +809,8 @@ def test_sync_store_pins_before_releasing_request_reference():
         "spec-hash",
         512,
     )
+    # Full boundary (512 tokens = both blocks retained): the pin's truncate
+    # releases nothing, so the worker releases the whole retained head.
     assert calls == [
         ("pin", "spec-hash", [1, 2], 512),
         ("release", [1, 2], None),
@@ -809,6 +838,7 @@ def test_prepare_skips_second_lookup_after_tagged_hit():
     sched._try_specprefill_scoring = lambda request: None
     sched._try_tail_snapshot_warm_start = lambda request: False
     sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
     sched._find_relevant_inflight_store = lambda request: None
     sched._bypass_hot_cache_under_pressure = lambda: False
     sched._cache_list_needs_boundary_snapshot = lambda cache: False
@@ -855,6 +885,7 @@ def test_prepare_without_block_cache_does_not_probe_none():
     sched._try_specprefill_scoring = lambda request: None
     sched._try_tail_snapshot_warm_start = lambda request: False
     sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
     sched.block_aware_cache = None
     _prepare_prefix_cache_for_request(sched, request)
     assert request.cached_prefix_tokens == 0
@@ -1846,9 +1877,10 @@ def test_sync_store_releases_original_request_references_after_pin_truncation():
         clear_request_entry_no_free=lambda request_id: None,
     )
     sched.paged_cache_manager = SimpleNamespace(
+        block_size=256,
         release_for_eviction=lambda ids, generation=None: calls.append(
             ("release", list(ids), generation)
-        )
+        ),
     )
     sched._stream = None
     sched.requests = {"request-1": SimpleNamespace(prefix_id=None)}
@@ -1866,7 +1898,53 @@ def test_sync_store_releases_original_request_references_after_pin_truncation():
         "spec-hash",
         256,
     )
-    assert calls == [("pin", [1]), ("release", [1, 2], 7)]
+    # Reviewer finding (PR #1989): after a successful pin, the pin's
+    # truncate_table_for_eviction already released the tail claim (block 2).
+    # The worker must release only the retained head ([1]) — releasing [1, 2]
+    # would double-decrement a tail block the executor may have already
+    # recycled for a new owner.
+    assert calls == [("pin", [1]), ("release", [1], 7)]
+
+
+def test_sync_store_releases_full_list_when_pin_fails():
+    sched = object.__new__(Scheduler)
+    calls = []
+
+    def pin(prefix, table, **kwargs):
+        return False
+
+    sched.block_aware_cache = SimpleNamespace(
+        store_cache=lambda *args, **kwargs: SimpleNamespace(
+            block_ids=[1, 2], generation=7
+        ),
+        pin_named_prefix=pin,
+        clear_request_entry_no_free=lambda request_id: None,
+    )
+    sched.paged_cache_manager = SimpleNamespace(
+        block_size=256,
+        release_for_eviction=lambda ids, generation=None: calls.append(
+            ("release", list(ids), generation)
+        ),
+    )
+    sched._stream = None
+    sched.requests = {"request-1": SimpleNamespace(prefix_id=None)}
+    sched._phase_timer = lambda name: nullcontext()
+    _async_store_cache_worker(
+        sched,
+        "request-1",
+        list(range(512)),
+        [],
+        None,
+        None,
+        None,
+        None,
+        None,
+        "spec-hash",
+        256,
+    )
+    # Pin failure = no truncate happened = the full pre-pin list must be
+    # released, otherwise the tail blocks leak their table references.
+    assert calls == [("release", [1, 2], 7)]
 
 
 def test_named_prep_disabled_config_settles_one_miss():
@@ -1920,6 +1998,7 @@ def _named_prep_fallback_scheduler(monkeypatch):
     sched._try_specprefill_scoring = lambda request: None
     sched._try_tail_snapshot_warm_start = lambda request: False
     sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
     sched._bypass_hot_cache_under_pressure = lambda: False
     sched._drop_terminal_partial_for_stateful = lambda table, tokens: table
     sched._cache_list_needs_boundary_snapshot = lambda cache: False
@@ -2087,3 +2166,52 @@ def test_async_store_rejects_stale_table_after_clear_recycles_block():
     assert cache.release_prefix("stale") is False
     assert new_block.ref_count == 1
     assert sched.requests["request-1"].prefix_id is None
+
+
+def test_inline_fetch_miss_then_deferred_prep_settles_miss_once(monkeypatch):
+    # #1989 review finding 5: add_request's inline fetch miss settled a
+    # tagged miss, then _schedule_waiting's prefix prep (guard: prompt_cache
+    # is None or cached_tokens == 0 or kv_resume_seeded) settled the same
+    # request again — inflating tagged_misses. add_request must leave
+    # settlement to prep whenever prep will run.
+    import fusion_mlx.service.kv_resume as kv_resume
+
+    monkeypatch.setattr(
+        kv_resume, "find_resumable_kv_for_prompt", lambda *args, **kwargs: None
+    )
+    request = _named_admission_request()
+    sched = _admission_scheduler(request)
+    sched.block_aware_cache.fetch_cache = lambda *args, **kwargs: (
+        None,
+        request.prompt_token_ids,
+    )
+    add_request(sched, request)
+
+    sched._try_tail_snapshot_warm_start = lambda request: False
+    sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
+    _prepare_prefix_cache_for_request(sched, request)
+    assert sched.block_aware_cache.tagged_misses == 1
+    assert sched.block_aware_cache.tagged_hits == 0
+
+
+def test_disk_resume_seed_settles_miss_once_across_prep(monkeypatch):
+    import fusion_mlx.service.kv_resume as kv_resume
+
+    monkeypatch.setattr(
+        kv_resume,
+        "find_resumable_kv_for_prompt",
+        lambda *args, **kwargs: SimpleNamespace(cache=[object()], token_offset=128),
+    )
+    request = _named_admission_request()
+    sched = _admission_scheduler(request)
+    add_request(sched, request)
+    sched.block_aware_cache.fetch_cache = lambda *args, **kwargs: (
+        None,
+        request.prompt_token_ids,
+    )
+    sched._try_tail_snapshot_warm_start = lambda request: False
+    sched._try_prefix_snapshot_warm_start = lambda request: False
+    sched._specprefill_draft_model = None
+    _prepare_prefix_cache_for_request(sched, request)
+    assert sched.block_aware_cache.tagged_misses == 1

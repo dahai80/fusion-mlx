@@ -1152,8 +1152,13 @@ class TestCowSafety1352:
 
         manager.register_block_hash(block, [1, 2, 3, 4])
 
-        assert table.block_hashes == [block.block_hash]
+        # #1989 review: the O(N·B) back-fill scan is gone — the slot hash
+        # stays None and the claim resolves lazily against the block's own
+        # registered hash at claim-validation time.
+        assert table.block_hashes == [None]
         assert table.block_epochs == [manager._block_allocation_epochs[block.block_id]]
+        assert manager.validate_table_block_claim(table, 0, block) is True
+        assert manager.validate_table_block(table, 0, block) is True
 
     def test_legacy_table_release_preserves_recycled_block_owner(self):
         manager = self._manager(initial_blocks=8, max_blocks=8)

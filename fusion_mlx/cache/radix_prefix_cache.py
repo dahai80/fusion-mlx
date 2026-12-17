@@ -357,13 +357,38 @@ class RadixPrefixCache:
             self._tokens_requested_total += len(tokens)
 
             if matched_block_ids:
-                block_table = self.paged_cache.create_block_table(request_id)
+                # #1989 review: eviction can free a matched block between the
+                # walk above and this claim loop (the paged hash lock is not
+                # covered by self._cache_lock). Keep only the certified
+                # prefix instead of raising into add_request.
+                certified_blocks = []
                 for bid in matched_block_ids:
                     block = self.paged_cache.allocated_blocks.get(bid)
                     if block is None:
-                        raise ValueError("Matched radix block is no longer allocated")
+                        logger.info(
+                            "radix cache req=%s lost %d of %d matched blocks "
+                            "to eviction; truncating match",
+                            request_id,
+                            len(matched_block_ids) - len(certified_blocks),
+                            len(matched_block_ids),
+                        )
+                        break
+                    certified_blocks.append(block)
+                if not certified_blocks:
+                    self._misses += 1
+                    logger.debug(
+                        "radix cache miss req=%s tokens=%d (all matched blocks evicted)",
+                        request_id,
+                        len(tokens),
+                    )
+                    self._lookup_latencies.append(time.perf_counter() - _t0)
+                    return None, tokens
+
+                matched_tokens = len(certified_blocks) * self.block_size
+                block_table = self.paged_cache.create_block_table(request_id)
+                for block in certified_blocks:
                     self.paged_cache.claim_block_for_table(block_table, block)
-                    block_table.block_ids.append(bid)
+                    block_table.block_ids.append(block.block_id)
                     block_table.num_tokens += block.token_count
 
                 self._request_tables[request_id] = BlockCacheEntry(

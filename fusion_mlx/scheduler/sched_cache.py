@@ -181,6 +181,7 @@ def _async_store_cache_worker(
             block_table = self.paged_cache_manager.get_block_table(request_id)
         original_block_ids = None
         original_generation = None
+        pinned_retained_blocks = None
         if prefix_id and block_table is not None:
             # The pin owns one additional reference for each shared block;
             # request cleanup still releases every original table reference.
@@ -200,15 +201,28 @@ def _async_store_cache_worker(
                     request = self.requests.get(request_id)
                     if request is not None:
                         request.prefix_id = prefix_id
+                    # The pin's truncate_table_for_eviction already released
+                    # the tail claims (blocks beyond the retained shared
+                    # head). Releasing the full pre-pin list here would
+                    # decrement those tail blocks a second time — and since
+                    # the store worker runs off the inference thread, the
+                    # executor can recycle a ref-0 tail block in between
+                    # and we would drop the NEW owner's reference (silent
+                    # ref underflow / KV corruption). Release only the
+                    # retained head, whose table claim the pin kept.
+                    pinned_retained_blocks = prefix_tokens // self.paged_cache_manager.block_size
                 else:
                     logger.warning("prefix pin failed for request %s", request_id)
         if block_table and self.paged_cache_manager is not None:
+            release_ids = (
+                original_block_ids
+                if original_block_ids is not None
+                else list(block_table.block_ids)
+            )
+            if pinned_retained_blocks is not None:
+                release_ids = release_ids[:pinned_retained_blocks]
             self.paged_cache_manager.release_for_eviction(
-                list(
-                    original_block_ids
-                    if original_block_ids is not None
-                    else block_table.block_ids
-                ),
+                list(release_ids),
                 generation=(
                     original_generation
                     if original_block_ids is not None

@@ -594,7 +594,14 @@ def add_request(self, request: Request) -> None:
         # No paged SSD cache configured - process all tokens
         request.remaining_tokens = request.prompt_token_ids
 
-    if not tagged_settled:
+    if not tagged_settled and not (
+        request.prompt_cache is None
+        or request.cached_tokens == 0
+        or getattr(request, "kv_resume_seeded", False)
+    ):
+        # #1989 review: skip settlement when _schedule_waiting's prefix prep
+        # will run for this request (same guard as sched_schedule.py) —
+        # settling here AND in prep double-counted tagged_misses.
         _settle_tagged_prefix(self, request, tagged_candidate)
 
     # SpecPrefill scoring is deferred to _schedule_waiting (executor thread).

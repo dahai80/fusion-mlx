@@ -1050,7 +1050,19 @@ class PagedCacheManager(CacheManager):
             return (
                 self._block_allocation_epochs.get(block.block_id, 0) == expected_epoch
             )
-        return expected_hash is not None and block.block_hash == expected_hash
+        if expected_hash is None:
+            # #1989 review: the O(N·B) back-fill scan in register_block_hash
+            # was removed; a claim recorded before the block's hash was
+            # registered resolves lazily here. The claim is valid when the
+            # block still carries a registered hash and still sits on its
+            # original (epoch-0) allocation. A re-allocated block bumps its
+            # epoch, which invalidates the claim exactly as the old
+            # back-fill's epoch guard did.
+            return (
+                block.block_hash is not None
+                and self._block_allocation_epochs.get(block.block_id, 0) == 0
+            )
+        return block.block_hash == expected_hash
 
     def _table_block_content_matches(
         self, table: BlockTable, index: int, block: CacheBlock | None
@@ -1079,44 +1091,51 @@ class PagedCacheManager(CacheManager):
                 return False
             return self._table_block_content_matches(table, index, block)
 
+    def _release_table_blocks_impl(
+        self, table: BlockTable, start_index: int, free: bool
+    ) -> int:
+        # Caller must hold _block_table_lock, _hash_map_lock, _free_queue_lock.
+        generation = getattr(table, "generation", self._generation)
+        if generation != self._generation:
+            logger.warning("stale table release rejected: generation=%d", generation)
+            return 0
+        released = 0
+        freed_blocks = []
+        for index in range(start_index, len(table.block_ids)):
+            block_id = table.block_ids[index]
+            block = self.allocated_blocks.get(block_id)
+            if not self._table_claim_matches(table, index, block):
+                logger.warning(
+                    "stale table claim release skipped: request=%s block=%d",
+                    table.request_id,
+                    block_id,
+                )
+                continue
+            if block.ref_count > 0:
+                if free:
+                    if self._free_block_locked(block):
+                        freed_blocks.append(block)
+                else:
+                    block.ref_count -= 1
+                    if block.ref_count == 1:
+                        self.stats.shared_blocks = max(0, self.stats.shared_blocks - 1)
+                released += 1
+        if free and freed_blocks:
+            self.free_block_queue.append_n(freed_blocks)
+        return released
+
     def release_table_blocks_for_eviction(
         self, table: BlockTable | None, start_index: int = 0, free: bool = False
     ) -> int:
         if table is None:
             return 0
         with self._block_table_lock, self._hash_map_lock, self._free_queue_lock:
-            generation = getattr(table, "generation", self._generation)
-            if generation != self._generation:
-                logger.warning(
-                    "stale table release rejected: generation=%d", generation
-                )
-                return 0
-            released = 0
-            freed_blocks = []
-            for index in range(start_index, len(table.block_ids)):
-                block_id = table.block_ids[index]
-                block = self.allocated_blocks.get(block_id)
-                if not self._table_claim_matches(table, index, block):
-                    logger.warning(
-                        "stale table claim release skipped: request=%s block=%d",
-                        table.request_id,
-                        block_id,
-                    )
-                    continue
-                if block.ref_count > 0:
-                    if free:
-                        if self._free_block_locked(block):
-                            freed_blocks.append(block)
-                    else:
-                        block.ref_count -= 1
-                        if block.ref_count == 1:
-                            self.stats.shared_blocks = max(
-                                0, self.stats.shared_blocks - 1
-                            )
-                    released += 1
-            if free and freed_blocks:
-                self.free_block_queue.append_n(freed_blocks)
-            return released
+            released = self._release_table_blocks_impl(table, start_index, free)
+        # #1989 review: flush the queued content-invalidations outside the
+        # paged locks (#1269 contract) so freed blocks detach from external
+        # indexes promptly instead of waiting for an unrelated flush.
+        self._flush_content_invalidated()
+        return released
 
     def release_table_for_eviction(self, table: BlockTable | None) -> int:
         return self.release_table_blocks_for_eviction(table)
@@ -1124,15 +1143,16 @@ class PagedCacheManager(CacheManager):
     def truncate_table_for_eviction(
         self, table: BlockTable, keep_blocks: int, num_tokens: int
     ) -> int:
-        with self._block_table_lock:
-            released = self.release_table_blocks_for_eviction(table, keep_blocks)
+        with self._block_table_lock, self._hash_map_lock, self._free_queue_lock:
+            released = self._release_table_blocks_impl(table, keep_blocks, free=True)
             table.block_ids = table.block_ids[:keep_blocks]
             if hasattr(table, "block_hashes"):
                 table.block_hashes = table.block_hashes[:keep_blocks]
             if hasattr(table, "block_epochs"):
                 table.block_epochs = table.block_epochs[:keep_blocks]
             table.num_tokens = num_tokens
-            return released
+        self._flush_content_invalidated()
+        return released
 
     # =========================================================================
     # Prefix Caching (vLLM chain-hash style)
@@ -1557,20 +1577,6 @@ class PagedCacheManager(CacheManager):
             )
             block.block_hash = block_hash
             self.cached_block_hash_to_block.insert(block_hash, block)
-            current_epoch = self._block_allocation_epochs.get(block.block_id, 0)
-            for table in self.request_tables.values():
-                for index, block_id in enumerate(table.block_ids):
-                    if block_id != block.block_id:
-                        continue
-                    epochs = getattr(table, "block_epochs", ())
-                    hashes = getattr(table, "block_hashes", ())
-                    if (
-                        index < len(hashes)
-                        and index < len(epochs)
-                        and hashes[index] is None
-                        and epochs[index] == current_epoch
-                    ):
-                        hashes[index] = block_hash
 
             if 0 < len(tokens) < self.block_size:
                 # #1532: index terminal partial blocks by chain parent for
@@ -1615,13 +1621,14 @@ class PagedCacheManager(CacheManager):
         with self._block_table_lock, self._hash_map_lock, self._free_queue_lock:
             table = self.request_tables.pop(request_id, None)
             if table:
-                self.release_table_blocks_for_eviction(table, free=True)
+                self._release_table_blocks_impl(table, 0, free=True)
                 table.block_ids = []
                 if hasattr(table, "block_hashes"):
                     table.block_hashes = []
                 if hasattr(table, "block_epochs"):
                     table.block_epochs = []
                 table.num_tokens = 0
+        self._flush_content_invalidated()
 
     def detach_request_table(self, request_id: str) -> BlockTable | None:
         # Pop a request's block table from tracking WITHOUT freeing the
