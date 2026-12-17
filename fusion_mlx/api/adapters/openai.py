@@ -326,6 +326,13 @@ class OpenAIAdapter(BaseAdapter):
                 cache_source=getattr(chunk, "cache_source", None),
                 stream=True,
             )
+            if getattr(chunk, "prefix_id", None):
+                # Tagged-prefix usage replaces automatic radix accounting and
+                # omits its hit/miss split to avoid mixing two cache domains.
+                _prompt_cache = {
+                    "prefix_cache_hit": chunk.prefix_cache_hit,
+                    "cached_prefix_tokens": chunk.cached_prefix_tokens,
+                }
             # #1915 RFC-012 stage 1a: cached vs uncached prompt reported
             # separately (cached_tokens <= prompt_tokens, uncached is the
             # remainder); reasoning tokens ride completion_tokens_details as

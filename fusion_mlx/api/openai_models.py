@@ -672,6 +672,7 @@ class Usage(BaseUsage):
     prompt_cache_hit: bool | None = None
     prompt_cache_hit_tokens: int | None = None
     prompt_cache_miss_tokens: int | None = None
+
     # #1983: when a prefix_id is supplied these report that tagged prefix,
     # not the automatically matched radix prefix.
     prefix_cache_hit: bool | None = None
