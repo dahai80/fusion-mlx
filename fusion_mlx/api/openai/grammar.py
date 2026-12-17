@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+from fastapi import HTTPException
+
 from ...engines.base import GenerationOutput
+from ...exceptions import GrammarCompileError
 from ..adapters.base import InternalResponse
 from ..grammar import GrammarBackend, resolve_grammar_backend
 from ..openai_models import ChatCompletionRequest
@@ -37,6 +40,23 @@ def _extract_strict_json_schema(req: ChatCompletionRequest):
         if inner and hasattr(inner, "schema"):
             return inner.schema
     return None
+
+
+def _raise_grammar_compile_failure(detail: str):
+    # #2004: an explicit grammar request whose schema cannot be compiled
+    # must fail with a structured 400, never degrade to unconstrained
+    # decoding (which returned 200 + empty content for error-state
+    # matchers).
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "error": {
+                "message": ("response_format grammar could not be compiled: " + detail),
+                "type": "invalid_request_error",
+                "code": "grammar_compile_failed",
+            }
+        },
+    )
 
 
 def _compile_grammar_for_request(engine, req: ChatCompletionRequest):
@@ -91,6 +111,8 @@ def _compile_grammar_for_request(engine, req: ChatCompletionRequest):
     if grammar_spec is None:
         return None
 
+    llguidance_error: str | None = None
+
     if "grammar" in grammar_spec and isinstance(grammar_spec["grammar"], str):
         from ..grammar_aliases import resolve_grammar_alias
 
@@ -107,9 +129,18 @@ def _compile_grammar_for_request(engine, req: ChatCompletionRequest):
             from ...utils.tokenizer import resolve_vocab_size
 
             vocab_size = resolve_vocab_size(engine._model)
-        matcher = create_llguidance_matcher(
-            engine._tokenizer, grammar_spec, vocab_size=vocab_size
-        )
+        matcher = None
+        llguidance_error: str | None = None
+        try:
+            matcher = create_llguidance_matcher(
+                engine._tokenizer,
+                grammar_spec,
+                vocab_size=vocab_size,
+                raise_on_error=True,
+            )
+        except GrammarCompileError as exc:
+            llguidance_error = str(exc)
+            logger.warning("llguidance compilation failed: %s", exc)
         if matcher is not None:
             logger.info("compiled grammar via llguidance for request")
             return matcher
@@ -119,6 +150,11 @@ def _compile_grammar_for_request(engine, req: ChatCompletionRequest):
         compiler = getattr(engine, "grammar_compiler", None)
         if compiler is None:
             logger.debug("no grammar_compiler on engine, skipping grammar compilation")
+            # #2004: a detected llguidance compile error is a definite
+            # failure — surface 400 instead of silently dropping the
+            # constraint. Absent backends keep the unconstrained behavior.
+            if llguidance_error is not None:
+                _raise_grammar_compile_failure(llguidance_error)
             return None
         try:
             if "json_schema" in grammar_spec:
@@ -143,8 +179,16 @@ def _compile_grammar_for_request(engine, req: ChatCompletionRequest):
                 )
             if "grammar" in grammar_spec:
                 return compiler.compile_grammar(grammar_spec["grammar"])
+        except HTTPException:
+            raise
         except Exception as exc:
             logger.warning("xgrammar compilation failed: %s", exc)
+            detail = f"xgrammar: {exc}"
+            if llguidance_error is not None:
+                detail = f"{llguidance_error}; {detail}"
+            _raise_grammar_compile_failure(detail)
+    if llguidance_error is not None:
+        _raise_grammar_compile_failure(llguidance_error)
     return None
 
 

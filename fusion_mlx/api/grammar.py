@@ -165,6 +165,7 @@ def create_llguidance_matcher(
     grammar_spec: dict | str,
     *,
     vocab_size: int | None = None,
+    raise_on_error: bool = False,
 ) -> object | None:
     """Create an ``llguidance.LLMatcher`` for the given tokenizer and grammar.
 
@@ -177,6 +178,10 @@ def create_llguidance_matcher(
             - dict with key ``"grammar"``: Lark/GBNF grammar string
             - str: treated as a Lark grammar
         vocab_size: Optional vocab size override.
+        raise_on_error: When True, raise GrammarCompileError instead of
+            returning None if llguidance reports a matcher error state
+            (#2004: an error-state matcher's initial bitmask allows only
+            EOS, which silently produced empty completions).
 
     Returns:
         An ``llguidance.LLMatcher`` instance, or ``None`` if llguidance is
@@ -206,11 +211,37 @@ def create_llguidance_matcher(
 
     try:
         matcher = lg.LLMatcher(ll_tokenizer, grammar_str)
-        logger.info("llguidance LLMatcher created (vocab_size=%s)", vocab_size)
-        return matcher
     except Exception as exc:
         logger.warning("failed to create llguidance LLMatcher: %s", exc)
         return None
+
+    # #2004: llguidance does not raise on unsupported schema keys — it
+    # creates the matcher in an error state whose initial bitmask allows
+    # only EOS, silently yielding empty completions. Detect that state
+    # here so callers can fall back or fail the request explicitly.
+    try:
+        if matcher.is_error():
+            error_text = ""
+            try:
+                error_text = matcher.get_error() or ""
+            except Exception:
+                pass
+            logger.warning("llguidance matcher error state: %s", error_text)
+            if raise_on_error:
+                from ..exceptions import GrammarCompileError
+
+                raise GrammarCompileError(
+                    f"llguidance could not compile the requested grammar: "
+                    f"{error_text}"
+                )
+            return None
+    except GrammarCompileError:
+        raise
+    except Exception as exc:
+        logger.warning("llguidance error-state check failed: %s", exc)
+
+    logger.info("llguidance LLMatcher created (vocab_size=%s)", vocab_size)
+    return matcher
 
 
 class _HfTokenizerForLlguidance:
