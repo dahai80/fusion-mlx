@@ -21,6 +21,9 @@ from ...exceptions import (
 )
 from ...middleware.auth import check_rate_limit, request_principal, verify_api_key
 from ...server_metrics import record_llm_metrics
+from ...service.trajectory_pressure import (
+    record_trajectory_turn as _record_trajectory_turn,
+)
 from ...sessions import record_chat_session
 from .._concurrency import (
     acquire_request_slot,
@@ -610,6 +613,15 @@ async def _run_chat(
             completion_tokens=getattr(gen, "completion_tokens", 0) or 0,
             cached_tokens=getattr(gen, "cached_tokens", 0) or 0,
             principal=principal,
+        )
+        # #1999 slice 1: per-session trajectory accounting for agent
+        # pressure visibility. Session key falls back to the request
+        # principal when the client did not send a session id.
+        _record_trajectory_turn(
+            session_key=getattr(request, "session_id", None) or principal,
+            prompt_tokens=getattr(gen, "prompt_tokens", 0) or 0,
+            completion_tokens=getattr(gen, "completion_tokens", 0) or 0,
+            tool_turn=bool(getattr(gen, "tool_calls", None)),
         )
         try:
             from ...telemetry import emit
