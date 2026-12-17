@@ -23,6 +23,7 @@ import mlx.core as mx
 # stream when no per-engine stream is provided.
 from .helpers import (
     _safe_sync_stream,
+    _tenant_cache_kwargs_for,
 )
 from .monkeypatches import _unregister_uid_row
 from .types import (
@@ -121,6 +122,7 @@ def _async_store_cache_worker(
     extra_key_token_start: int | None,
     extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None,
     prefix_id: str | None = None,
+    tenant_id: str | None = None,
 ) -> None:
     """Run store_cache + paged_cache cleanup off the inference thread.
 
@@ -175,6 +177,7 @@ def _async_store_cache_worker(
             extra_keys=extra_keys,
             extra_key_token_start=extra_key_token_start,
             extra_key_ranges=extra_key_ranges,
+            **_tenant_cache_kwargs_for(self.block_aware_cache, tenant_id),
         )
         if block_table is None and self.paged_cache_manager is not None:
             block_table = self.paged_cache_manager.get_block_table(request_id)

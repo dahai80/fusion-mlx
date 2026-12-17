@@ -131,6 +131,11 @@ class Request:
     cached_prefix_tokens: int = 0
     remaining_tokens: list[int] | None = None
 
+    # #2000: gateway-stamped tenant namespace (X-Fusion-Tenant). Set only
+    # when FUSION_TENANT_ISOLATION is enabled; namespaces the radix prefix
+    # cache so one tenant can never hit or evict another tenant's KV prefix.
+    tenant_id: str | None = None
+
     # #1890: bits of the TurboQuant KV conversion applied to this request's
     # cache (set by the scheduler at conversion time). Surfaced per-request
     # so clients can flag/exclude precision-affected generations.

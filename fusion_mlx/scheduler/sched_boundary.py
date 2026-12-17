@@ -22,6 +22,7 @@ import mlx.core as mx
 from ..request import Request
 from .helpers import (
     _KNOWN_SLICEABLE_CACHE_TYPES,
+    _tenant_cache_kwargs_for,
 )
 
 # Module-level alias so Scheduler.__init__ can fall back to mlx-lm's default
@@ -599,6 +600,9 @@ def _try_prefix_snapshot_warm_start(self, request: Request) -> bool:
         loaded,
         model_cache_config=None,
         boundary_snapshots={matched_tc: loaded},
+        **_tenant_cache_kwargs_for(
+            self.block_aware_cache, getattr(request, "tenant_id", None)
+        ),
     )
 
     # Require FULL materialization. A partial block_table (non-sliceable or
