@@ -115,6 +115,32 @@ def _post_think_content(gen: Any) -> str:
     return _text
 
 
+def _stamp_reasoning_split(resp: Any, internal: Any, engine: Any) -> None:
+    # #1915 RFC-012 stage 1a: split reasoning tokens out of completion
+    # (never double counted). #1939 reopen: the exact tokenizer count is a
+    # split of completion_tokens — bounded to 0..completion_tokens after
+    # every mutation, including this post-adapter overwrite.
+    _reasoning_text = getattr(internal, "reasoning_content", None) or ""
+    _reasoning_tokens = None
+    if _reasoning_text:
+        _tok = getattr(engine, "_tokenizer", None) or getattr(engine, "tokenizer", None)
+        if _tok is not None:
+            try:
+                _reasoning_tokens = len(_tok.encode(_reasoning_text))
+            except Exception:
+                logger.debug("reasoning token count failed", exc_info=True)
+    if _reasoning_tokens is not None:
+        _completion = resp.usage.completion_tokens or 0
+        _reasoning_tokens = min(max(_reasoning_tokens, 0), _completion)
+        if _reasoning_tokens <= 0:
+            return
+        from ...api.openai_models import CompletionTokensDetails
+
+        resp.usage.completion_tokens_details = CompletionTokensDetails(
+            reasoning_tokens=_reasoning_tokens
+        )
+
+
 def _is_degenerate_agent_turn(request: ChatCompletionRequest, gen: Any) -> bool:
     if not getattr(request, "tools", None):
         return False
@@ -633,23 +659,7 @@ async def _run_chat(
         # stamp generation-loop wall seconds. gpu_wall_seconds stays None
         # (explicit missing marker) until GPU-exclusive timing exists.
         if resp.usage is not None:
-            _reasoning_text = getattr(internal, "reasoning_content", None) or ""
-            _reasoning_tokens = None
-            if _reasoning_text:
-                _tok = getattr(engine, "_tokenizer", None) or getattr(
-                    engine, "tokenizer", None
-                )
-                if _tok is not None:
-                    try:
-                        _reasoning_tokens = len(_tok.encode(_reasoning_text))
-                    except Exception:
-                        logger.debug("reasoning token count failed", exc_info=True)
-            if _reasoning_tokens is not None:
-                from ...api.openai_models import CompletionTokensDetails
-
-                resp.usage.completion_tokens_details = CompletionTokensDetails(
-                    reasoning_tokens=_reasoning_tokens
-                )
+            _stamp_reasoning_split(resp, internal, engine)
             _gen_wall = time.perf_counter() - _start
             if _gen_wall > 0:
                 resp.usage.generation_duration = _gen_wall

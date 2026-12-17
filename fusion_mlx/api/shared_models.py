@@ -68,6 +68,19 @@ class BaseUsage(BaseModel):
 
     def model_post_init(self, __context) -> None:
         """Calculate total_tokens and sync Anthropic-style aliases."""
+        # #1939 reopen: token counts are nonnegative after every mutation —
+        # negative probes reached the wire and the audit JSONL unchecked.
+        _clamped = False
+        if self.prompt_tokens < 0:
+            object.__setattr__(self, "prompt_tokens", 0)
+            _clamped = True
+        if self.completion_tokens < 0:
+            object.__setattr__(self, "completion_tokens", 0)
+            _clamped = True
+        if _clamped:
+            object.__setattr__(
+                self, "total_tokens", self.prompt_tokens + self.completion_tokens
+            )
         if self.total_tokens == 0 and (
             self.prompt_tokens > 0 or self.completion_tokens > 0
         ):
