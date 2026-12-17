@@ -748,6 +748,13 @@ Health check with MLX memory stats.
 }
 ```
 
+### `GET /healthz`, `GET /health/ready`, `GET /readyz`
+
+Readiness probes backed by the current engine-pool state. They return 503 while
+models are preloading, the instance is draining, an engine is dead, or pool
+discovery fails. `/health` uses the same health snapshot and additionally
+reports degraded model IDs. `GET /livez` is process liveness only.
+
 ### `GET /v1/health`
 
 Read-only memory and OOM-risk status (management-gated). Distinct from the
@@ -784,8 +791,13 @@ CPU-only runners (no Metal). Requires management access (API key).
 
 ### `GET /metrics`
 
-Server metrics — request counts, token totals, per-model stats.
+Server metrics in Prometheus text format (management access required).
+Rendering runs off the event loop with a timeout and single flight. A
+concurrent or timed-out scrape returns 503 instead of adding another renderer.
+Pool and cache readers prefer maintained read-only snapshots; administrative
+statistics retain full maintenance and coherent locking.
 
+Example `/metrics.json` response (JSON aggregate sibling):
 **Response:**
 ```json
 {

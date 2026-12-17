@@ -203,8 +203,12 @@ def _render_pool_metrics() -> list[str]:
             import time as _time
 
             now = _time.monotonic()
-            entries = getattr(pool, "_entries", {}) or {}
-            for mid, ent in entries.items():
+            entries = (
+                pool.get_entries_snapshot()
+                if callable(getattr(pool, "get_entries_snapshot", None))
+                else getattr(pool, "_entries", {}).items()
+            )
+            for mid, ent in entries:
                 engine = getattr(ent, "engine", None)
                 if engine is None:
                     continue
@@ -401,7 +405,12 @@ def _iter_pool_schedulers():
     pool = _server_state.get("engine_pool")
     if pool is None:
         return
-    for _mid, entry in getattr(pool, "_entries", {}).items():
+    entries = (
+        pool.get_entries_snapshot()
+        if callable(getattr(pool, "get_entries_snapshot", None))
+        else getattr(pool, "_entries", {}).items()
+    )
+    for _mid, entry in entries:
         engine = getattr(entry, "engine", None)
         if engine is None:
             continue
@@ -506,7 +515,10 @@ def _render_routing_signals() -> list[str]:
         for _engine, sched in _iter_pool_schedulers():
             pcm = getattr(sched, "paged_cache_manager", None)
             if pcm is not None:
-                hot_free += len(pcm.get_all_free_blocks())
+                stats = pcm.get_stats_snapshot()
+                hot_free += int(
+                    getattr(pcm.free_block_queue, "num_free_blocks", stats.free_blocks)
+                )
             ssd = getattr(sched, "paged_ssd_cache_manager", None)
             if ssd is None:
                 ssd = getattr(
@@ -601,7 +613,12 @@ def _render_queue_metrics() -> list[str]:
         prompt_total = 0  # #1973: prefill-rate numerator source
         if pool is not None:
             max_batch = int(getattr(pool, "max_concurrency", 0) or 0)
-            for _mid, entry in getattr(pool, "_entries", {}).items():
+            entries = (
+                pool.get_entries_snapshot()
+                if callable(getattr(pool, "get_entries_snapshot", None))
+                else getattr(pool, "_entries", {}).items()
+            )
+            for _mid, entry in entries:
                 engine = getattr(entry, "engine", None)
                 if engine is None:
                     continue
@@ -830,13 +847,9 @@ def _render_model_residency_metrics() -> list[str]:
         if pool is None:
             return lines
         now = time.time()
-        # pool._lock is a TrackedAsyncLock (asyncio) and cannot be entered
-        # from this sync renderer; pool._discover_sync_lock is the threading
-        # lock that guards sync entry access. Either may be absent on stubs.
-        lock = getattr(pool, "_discover_sync_lock", None)
-        if lock is not None and hasattr(lock, "__enter__"):
-            with lock:
-                entries = sorted((getattr(pool, "_entries", {}) or {}).items())
+        # Use the bounded public snapshot, never pool loading/discovery locks.
+        if callable(getattr(pool, "get_entries_snapshot", None)):
+            entries = sorted(pool.get_entries_snapshot())
         else:
             entries = sorted((getattr(pool, "_entries", {}) or {}).items())
         for mid, ent in entries:
@@ -1115,7 +1128,12 @@ def _render_prefix_cache_metrics() -> list[str]:
         pool = _server_state.get("engine_pool")
         if pool is not None:
             seen = 0
-            for _mid, entry in getattr(pool, "_entries", {}).items():
+            entries = (
+                pool.get_entries_snapshot()
+                if callable(getattr(pool, "get_entries_snapshot", None))
+                else getattr(pool, "_entries", {}).items()
+            )
+            for _mid, entry in entries:
                 engine = getattr(entry, "engine", None)
                 if engine is None:
                     continue
@@ -1129,7 +1147,9 @@ def _render_prefix_cache_metrics() -> list[str]:
                     sched = getattr(engine, "scheduler", None)
                 if sched is None:
                     continue
-                get_cache_stats = getattr(sched, "get_ssd_cache_stats", None)
+                get_cache_stats = getattr(sched, "get_ssd_cache_stats_snapshot", None)
+                if not callable(get_cache_stats):
+                    get_cache_stats = getattr(sched, "get_ssd_cache_stats", None)
                 if not callable(get_cache_stats):
                     continue
                 cstats = get_cache_stats() or {}
@@ -1371,7 +1391,12 @@ def _render_paged_kv_metrics() -> list[str]:
         total_tokens_cached = 0
         cow_copies = 0
         if pool is not None:
-            for _mid, entry in getattr(pool, "_entries", {}).items():
+            entries = (
+                pool.get_entries_snapshot()
+                if callable(getattr(pool, "get_entries_snapshot", None))
+                else getattr(pool, "_entries", {}).items()
+            )
+            for _mid, entry in entries:
                 engine = getattr(entry, "engine", None)
                 if engine is None:
                     continue
@@ -1388,7 +1413,9 @@ def _render_paged_kv_metrics() -> list[str]:
                 pc = getattr(bac, "paged_cache", None)
                 if pc is None:
                     continue
-                get_stats = getattr(pc, "get_stats", None)
+                get_stats = getattr(pc, "get_stats_snapshot", None)
+                if not callable(get_stats):
+                    get_stats = getattr(pc, "get_stats", None)
                 if not callable(get_stats):
                     continue
                 ps = get_stats()
@@ -1660,7 +1687,12 @@ def _render_spec_decode_metrics() -> list[str]:
             from ..server import _server_state
 
             pool = _server_state.get("engine_pool")
-            for _mid, entry in (getattr(pool, "_entries", {}) or {}).items():
+            entries = (
+                pool.get_entries_snapshot()
+                if callable(getattr(pool, "get_entries_snapshot", None))
+                else getattr(pool, "_entries", {}).items()
+            )
+            for _mid, entry in entries:
                 core = getattr(getattr(entry, "engine", None), "engine", None)
                 scheduler = getattr(core, "scheduler", None)
                 for attr, strategy in (
@@ -2507,18 +2539,31 @@ def render_prometheus_metrics() -> str:
     return "\n".join(lines) + "\n"
 
 
+_metrics_render_lock = threading.Lock()
+_metrics_render_active = False
+
+
+def _render_metrics_single_flight() -> str:
+    global _metrics_render_active
+    try:
+        return render_prometheus_metrics()
+    finally:
+        _metrics_render_active = False
+
+
 @router.get("/metrics")
 async def prometheus_metrics(_auth: bool = Depends(verify_management_access)):
-    # #1179: render off the event loop with a hard timeout. The render
-    # walks engine/scheduler/cache state and historically ran inline on
-    # the loop thread; any blocking callee (lock, allocator, IO) froze
-    # the whole server — /metrics was the request found mid-render in
-    # every production freeze tail. A worker thread + bounded wait turns
-    # that into a 503 while the loop stays responsive.
+    global _metrics_render_active
+    with _metrics_render_lock:
+        if _metrics_render_active:
+            raise HTTPException(
+                status_code=503, detail="metrics render already in progress"
+            )
+        _metrics_render_active = True
     loop = asyncio.get_running_loop()
     try:
         body = await asyncio.wait_for(
-            loop.run_in_executor(None, render_prometheus_metrics),
+            loop.run_in_executor(None, _render_metrics_single_flight),
             timeout=_METRICS_RENDER_TIMEOUT_S,
         )
     except TimeoutError:

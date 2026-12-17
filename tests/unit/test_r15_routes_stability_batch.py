@@ -46,6 +46,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.unit.test_probe_fastpath import _patch_config, _restore_config
+
 # ---------------------------------------------------------------------------
 # Bug 1 (task #306): /healthz returns 503 during graceful drain
 # ---------------------------------------------------------------------------
@@ -61,28 +63,15 @@ class TestHealthzDrainState:
         app.include_router(probe_router)
         return app
 
-    def _patch_config(self, **kwargs):
-        from fusion_mlx.config import get_config
-
-        cfg = get_config()
-        originals = {}
-        for k, v in kwargs.items():
-            originals[k] = getattr(cfg, k)
-            setattr(cfg, k, v)
-        return originals
-
-    def _restore_config(self, originals):
-        from fusion_mlx.config import get_config
-
-        cfg = get_config()
-        for k, v in originals.items():
-            setattr(cfg, k, v)
+    _patch_config = staticmethod(_patch_config)
+    _restore_config = staticmethod(_restore_config)
 
     def test_healthz_returns_200_when_not_draining(self):
-        """Baseline: cfg.draining=False keeps /healthz on the healthy
-        path (sanity check; no behaviour change for the common case)."""
+        """Baseline: a loaded engine and no drain keeps /healthz healthy."""
+        from tests.unit.test_probe_fastpath import _HealthyEngine
+
         orig = self._patch_config(
-            engine=None,
+            engine=_HealthyEngine(),
             mcp_manager=None,
             model_name="test-model",
             ready=True,
@@ -148,22 +137,8 @@ class TestHealthzDrainStateFastPath:
     otherwise it diverges from the route handler under the perf-
     critical k8s-probe load (which is exactly when drain happens)."""
 
-    def _patch_config(self, **kwargs):
-        from fusion_mlx.config import get_config
-
-        cfg = get_config()
-        originals = {}
-        for k, v in kwargs.items():
-            originals[k] = getattr(cfg, k)
-            setattr(cfg, k, v)
-        return originals
-
-    def _restore_config(self, originals):
-        from fusion_mlx.config import get_config
-
-        cfg = get_config()
-        for k, v in originals.items():
-            setattr(cfg, k, v)
+    _patch_config = staticmethod(_patch_config)
+    _restore_config = staticmethod(_restore_config)
 
     def test_fastpath_payload_builder_flips_to_503_when_draining(self):
         from fusion_mlx.middleware.probe_fastpath import _build_healthz_payload
@@ -184,9 +159,10 @@ class TestHealthzDrainStateFastPath:
 
     def test_fastpath_payload_builder_returns_200_when_not_draining(self):
         from fusion_mlx.middleware.probe_fastpath import _build_healthz_payload
+        from tests.unit.test_probe_fastpath import _HealthyEngine
 
         orig = self._patch_config(
-            engine=None,
+            engine=_HealthyEngine(),
             mcp_manager=None,
             model_name="test-model",
             ready=True,

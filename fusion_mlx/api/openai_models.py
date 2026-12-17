@@ -648,6 +648,12 @@ class Usage(BaseUsage):
 
     prompt_tokens_details: PromptTokensDetails | None = None
     completion_tokens_details: CompletionTokensDetails | None = None
+    # #1981: explicit per-request prefix-cache accounting. Hit and miss
+    # tokens partition prompt_tokens; they are never added to total_tokens.
+    prompt_cache_hit: bool | None = None
+    prompt_cache_hit_tokens: int | None = None
+    prompt_cache_miss_tokens: int | None = None
+
     # #1983: when a prefix_id is supplied these report that tagged prefix,
     # not the automatically matched radix prefix.
     prefix_cache_hit: bool | None = None

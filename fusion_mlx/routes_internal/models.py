@@ -15,7 +15,7 @@ Lookup order (effective_parsers_for):
 import logging
 from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from fusion_mlx.audio.registry import resolve_audio_alias
 from fusion_mlx.config import get_config
@@ -87,13 +87,27 @@ def _resolve_modality(model_id: str) -> str:
         return "audio"
     profile = resolve_profile(model_id)
     if profile is not None and profile.modality:
+        if profile.modality == "text" and getattr(profile, "supports_mllm", False):
+            return "image"
         return profile.modality
+    registry = get_config().model_registry
+    if registry is not None:
+        entry = registry.get_entry(model_id)
+        if entry is not None and entry.matches(model_id) is True:
+            if getattr(entry, "is_mllm", False):
+                return "image"
+            engine = getattr(entry, "engine", None)
+            if engine is not None and getattr(engine, "is_mllm", False):
+                return "image"
     if _pool is not None:
         entry = _pool.get_entry(model_id)
         if entry is not None:
             mt = getattr(entry, "model_type", None)
             if mt and mt in _MODEL_TYPE_TO_MODALITY:
                 return _MODEL_TYPE_TO_MODALITY[mt]
+            engine = getattr(entry, "engine", None)
+            if engine is not None and getattr(engine, "is_mllm", False) is True:
+                return "image"
     return "text"
 
 
@@ -152,6 +166,64 @@ def _matches_default(model_id: str, default_model: str | None) -> bool:
     return key == want
 
 
+def _context_window_for(model_id: str, profile=None):
+    from ..service.helpers import _FALLBACK_MAX_CONTEXT_TOKENS, get_model_max_context
+
+    try:
+        entry = None
+        registry = get_config().model_registry
+        if registry is not None:
+            candidate = registry.get_entry(model_id)
+            if candidate is not None and candidate.matches(model_id) is True:
+                entry = candidate
+        if entry is None and _pool is not None:
+            entry = _pool.get_entry(model_id)
+        if entry is not None:
+            engine = getattr(entry, "engine", None)
+        elif _is_served_model(model_id):
+            engine = get_config().engine
+        else:
+            engine = None
+        if engine is None:
+            return None
+        value = get_model_max_context(engine)
+        if value is None or value >= _FALLBACK_MAX_CONTEXT_TOKENS:
+            return None
+        return int(value)
+    except Exception:
+        logger.warning(
+            "routes_internal.models: context window probe failed for %s",
+            model_id,
+            exc_info=True,
+        )
+        return None
+
+
+def _model_extensions(model_id: str, profile) -> dict:
+    return {
+        "recommended_sampling": (
+            dict(profile.recommended_sampling)
+            if profile is not None and profile.recommended_sampling
+            else None
+        ),
+        "is_hybrid": getattr(profile, "is_hybrid", None) if profile else None,
+        "context_window": _context_window_for(model_id, profile),
+    }
+
+
+def _is_known_model(model_id: str) -> bool:
+    cfg = get_config()
+    if cfg.model_registry is not None:
+        entry = cfg.model_registry.get_entry(model_id)
+        if entry is not None and entry.matches(model_id) is True:
+            return True
+    if _is_served_model(model_id) or model_id == cfg.embedding_model_locked:
+        return True
+    if _pool is not None and _pool.get_entry(model_id) is not None:
+        return True
+    return False
+
+
 def _entry_payload(
     model_id,
     tool,
@@ -175,6 +247,9 @@ def _entry_payload(
         "modality": modality,
         "loaded": loaded,
         "state": state,
+        "recommended_sampling": None,
+        "is_hybrid": None,
+        "context_window": None,
     }
     if capabilities is not None:
         payload["capabilities"] = capabilities
@@ -307,6 +382,9 @@ async def list_models(_auth: bool = Depends(verify_api_key)):
             logger.warning(
                 "routes_internal.models: pool enumeration failed", exc_info=True
             )
+    for entry in data:
+        profile = resolve_profile(entry["id"])
+        entry.update(_model_extensions(entry["id"], profile))
     logger.info("routes_internal.models: /v1/models listed %d entries", len(data))
     # #1518: deterministic replay provider — test-tier card so consumers
     # can pin structural E2E seats to it; chat-default matching never
@@ -338,6 +416,9 @@ async def retrieve_model(model_id: str, _auth: bool = Depends(verify_api_key)):
     # Mirrors the listing's per-entry shape so clients bootstrapping state
     # via the single-id endpoint see the same envelope (not a stale text
     # card for an audio alias).
+    if not _is_known_model(model_id):
+        logger.info("routes_internal.models: unknown model %r", model_id)
+        raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
     info = _build_model_info(model_id)
     profile = resolve_profile(model_id)
     tool, reasoning = effective_parsers_for(
@@ -352,6 +433,7 @@ async def retrieve_model(model_id: str, _auth: bool = Depends(verify_api_key)):
         info.modality,
         info.capabilities,
     )
+    payload.update(_model_extensions(model_id, profile))
     logger.info(
         "routes_internal.models: /v1/models/%s modality=%s caps=%s",
         model_id,

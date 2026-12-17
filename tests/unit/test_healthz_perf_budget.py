@@ -35,7 +35,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from fusion_mlx.config import get_config
+from tests.unit.test_probe_fastpath import _patch_config as _patch_probe_state
+from tests.unit.test_probe_fastpath import _restore_config as _restore_probe_state
 
 
 @pytest.fixture
@@ -49,6 +50,9 @@ def slow_stats_engine():
     the perf budget assertion below blows out.
     """
     engine = MagicMock()
+    engine.__class__.__module__ = "fusion_mlx.test_doubles"
+    engine.is_dead = MagicMock(return_value=False)
+    engine.is_degraded = MagicMock(return_value=False)
     engine.is_mllm = False
 
     def _slow_get_stats():
@@ -62,21 +66,6 @@ def slow_stats_engine():
 
     engine.get_stats = MagicMock(side_effect=_slow_get_stats)
     return engine
-
-
-def _patch_config(**kwargs):
-    cfg = get_config()
-    originals = {}
-    for k, v in kwargs.items():
-        originals[k] = getattr(cfg, k)
-        setattr(cfg, k, v)
-    return originals
-
-
-def _restore_config(originals):
-    cfg = get_config()
-    for k, v in originals.items():
-        setattr(cfg, k, v)
 
 
 def _make_app():
@@ -99,7 +88,7 @@ def test_healthz_does_not_call_engine_get_stats(slow_stats_engine):
     (e.g. by going back to delegating to ``/health``) will fail this
     test before it can ship.
     """
-    orig = _patch_config(
+    orig = _patch_probe_state(
         engine=slow_stats_engine,
         mcp_manager=None,
         model_name="test-model",
@@ -118,7 +107,7 @@ def test_healthz_does_not_call_engine_get_stats(slow_stats_engine):
             f"{slow_stats_engine.get_stats.call_count}"
         )
     finally:
-        _restore_config(orig)
+        _restore_probe_state(orig)
 
 
 def test_healthz_p99_stays_below_budget_under_simulated_contention(
@@ -140,7 +129,7 @@ def test_healthz_p99_stays_below_budget_under_simulated_contention(
     but most production probes set 100 ms tail budgets). The
     pre-fix path measured 213 ms p99 in dogfood-088 — 4× over.
     """
-    orig = _patch_config(
+    orig = _patch_probe_state(
         engine=slow_stats_engine,
         mcp_manager=None,
         model_name="test-model",
@@ -182,4 +171,4 @@ def test_healthz_p99_stays_below_budget_under_simulated_contention(
             f" — call_count={slow_stats_engine.get_stats.call_count}"
         )
     finally:
-        _restore_config(orig)
+        _restore_probe_state(orig)
