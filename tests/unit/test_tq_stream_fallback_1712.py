@@ -34,6 +34,9 @@ class _FakeSource:
 def stub_cls(monkeypatch):
     monkeypatch.setattr(tq, "TurboQuantKVCache", _StubCache)
     monkeypatch.setattr(tq, "K8V4TurboQuantKVCache", _StubCache)
+    # Plain-width caches construct through the per-bits carrier factory
+    # (persistence class-name contract); stub it to the same stub class.
+    monkeypatch.setattr(tq, "turboquant_cache_class", lambda bits: _StubCache)
     return _StubCache
 
 

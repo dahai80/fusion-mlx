@@ -593,7 +593,7 @@ def _turboquant_compress_cache(
     """Compress KVCache V tensors using TurboQuant (K stays FP16)."""
     from mlx_lm.models.cache import KVCache
 
-    from .turboquant_kv import TurboQuantKVCache, auto_select_bits
+    from .turboquant_kv import auto_select_bits, turboquant_cache_class
 
     compressed_count = 0
     result = []
@@ -604,7 +604,14 @@ def _turboquant_compress_cache(
         if isinstance(layer, KVCache) and layer.keys is not None:
             head_dim = layer.values.shape[-1] if layer.values is not None else 128
             actual_bits = bits if bits is not None else auto_select_bits(head_dim)
-            result.append(TurboQuantKVCache.from_cache(layer, bits=actual_bits))
+            # Route through the per-bits carrier factory: save_prompt_cache
+            # persists only the class name, so the bits must ride in it for
+            # load_prompt_cache to rebuild the codecs at the right width.
+            result.append(
+                turboquant_cache_class(actual_bits).from_cache(
+                    layer, bits=actual_bits
+                )
+            )
             compressed_count += 1
         else:
             result.append(layer)
