@@ -1831,6 +1831,30 @@ class PagedCacheManager(CacheManager):
             self.stats.free_blocks = self.free_block_queue.num_free_blocks
             return self.stats
 
+    def get_stats_snapshot(self) -> PagedCacheStats:
+        from dataclasses import replace
+
+        # Read-only observability view. Counters are last-maintained values;
+        # unlike get_stats(), this never takes cache locks or recomputes sharing.
+        return replace(self.stats)
+
+    def get_memory_usage_snapshot(self) -> dict[str, Any]:
+        stats = self.get_stats_snapshot()
+        return {
+            "block_size": self.block_size,
+            "max_blocks": self.max_blocks,
+            "allocated_blocks": stats.allocated_blocks,
+            "free_blocks": self.free_block_queue.num_free_blocks,
+            "shared_blocks": stats.shared_blocks,
+            "total_tokens_cached": stats.total_tokens_cached,
+            "utilization": stats.allocated_blocks / self.max_blocks,
+            "cache_hit_rate": (
+                stats.hits / (stats.hits + stats.misses)
+                if (stats.hits + stats.misses) > 0
+                else 0
+            ),
+        }
+
     def get_memory_usage(self) -> dict[str, Any]:
         """Get memory usage information."""
         with self._block_table_lock, self._free_queue_lock:

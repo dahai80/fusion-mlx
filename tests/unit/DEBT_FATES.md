@@ -42,6 +42,15 @@ for failure):
 
 ## RESCUED — un-quarantined this audit (#0907)
 
+### test_routes.py — RESCUED (2026-12-15: 64 pass / 0 xfail)
+- Fixtures now target current production contracts: `require_admin` guards on
+  MCP routes, `set_mcp_manager_getter()` wiring, boot-locked embedding model
+  rejection, and internal model payload extensions.
+- Passing tests execute real FastAPI route handlers with dependency overrides;
+  they do not install a no-op route shim.
+- Internal retrieve-route behavior remains in `test_routes_models.py`, including
+  its strict-xfail for the separate production GUI compatibility route.
+
 ### test_suffix_decoding.py — RESCUED (partial: 14 pass / 6 xfail)
 - 14 drafter unit tests (`TestDrafterBasics` / `HistoryTrimming` / `Stats` /
   `Validation` / `RealisticAgentWorkload`) import from
@@ -87,7 +96,7 @@ list = the still-uncommented lines in `debt_modules.txt`):
 - **fixture/registry-shape drift** (most common): `is_hybrid` / `count` /
   `context_window` registry KeyError; `_resolve_request_alias_or_default`
   signature drift; vllm_mlx.routes fixture cluster pins removed attrs.
-  Files: `test_routes.py`, `test_responses_route.py`, `test_responses_bundle.py`,
+  Files: `test_responses_route.py`, `test_responses_bundle.py`,
   `test_responses_input_default_type.py`, `test_engine_preflight.py`.
 - **removed prod symbol import** (ImportError at runtime): `DEFAULT_BURST_DECODE_MODE`
   removed from `fusion_mlx.settings` → `test_settings.py` errors.

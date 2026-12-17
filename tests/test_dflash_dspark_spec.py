@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+from fusion_mlx.scheduler.sched_response import _finalize_spec_outputs
 from fusion_mlx.scheduler.spec_decode import (
     DFLASH_SPEC_WARMUP_STEPS,
     DFlashSpecState,
@@ -21,8 +22,12 @@ class FakeRequest:
         self.num_prompt_tokens = 3
         self.max_tokens = max_tokens
         self.cached_tokens = 0
+        self.batch_uid = "req-001"
         self.output_text = ""
         self.last_activity_at = 0.0
+        self.arrival_time = 0.0
+        self.generation_started_at = None
+        self.first_token_at = None
         self._finished = False
 
     def append_output_token(self, tok):
@@ -43,6 +48,7 @@ class FakeTokenizer:
 class FakeBatchGenerator:
     def __init__(self):
         self._generation_batch = MagicMock()
+        self._generation_batch.uids = ["req-001"]
         self._generation_batch._next_tokens = None
         self._generation_batch.tokens = [[]]
 
@@ -60,6 +66,8 @@ class FakeScheduler:
 
     def _get_detokenizer(self, rid):
         return self._detokenizers.get(rid)
+
+    _finalize_spec_outputs = _finalize_spec_outputs
 
 
 def _make_output(token=42, request_id="req-001"):

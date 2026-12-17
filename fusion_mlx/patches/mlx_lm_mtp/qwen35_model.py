@@ -127,10 +127,18 @@ def _patch_text_model_args(q35: Any) -> None:
 
     def patched_from_dict(cls, params):
         instance = original_from_dict(cls, params)
-        # Default to 0 when missing so the rest of the code can branch on it.
-        instance.mtp_num_hidden_layers = int(
-            params.get("mtp_num_hidden_layers", 0) or 0
-        )
+        from . import is_mtp_active
+
+        if "mtp_num_hidden_layers" in params:
+            depth = int(params["mtp_num_hidden_layers"] or 0)
+        elif "num_nextn_predict_layers" in params:
+            depth = int(params["num_nextn_predict_layers"] or 0)
+        else:
+            # Some released Qwen3.5 checkpoints ship mtp.* tensors but no
+            # depth declaration. In explicit MTP conversion/serve mode the
+            # head must exist for sanitize to retain those tensors.
+            depth = 1 if is_mtp_active() else 0
+        instance.mtp_num_hidden_layers = depth
         return instance
 
     args_cls.from_dict = classmethod(patched_from_dict)

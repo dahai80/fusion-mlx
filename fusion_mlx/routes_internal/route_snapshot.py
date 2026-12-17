@@ -239,7 +239,7 @@ def collect_snapshot() -> dict[str, Any]:
         from .metrics import _iter_pool_schedulers
 
         for _engine, sched in _iter_pool_schedulers():
-            gs = getattr(sched, "get_stats", None)
+            gs = getattr(sched, "get_stats_snapshot", None)
             if callable(gs):
                 stats = gs() or {}
                 running += int(stats.get("num_running", 0))
@@ -256,7 +256,10 @@ def collect_snapshot() -> dict[str, Any]:
                 queued_tokens += len(getattr(req, "prompt_token_ids", None) or [])
             pcm = getattr(sched, "paged_cache_manager", None)
             if pcm is not None:
-                hot_free += len(pcm.get_all_free_blocks())
+                stats = pcm.get_stats_snapshot()
+                hot_free += int(
+                    getattr(pcm.free_block_queue, "num_free_blocks", stats.free_blocks)
+                )
             ssd = getattr(sched, "paged_ssd_cache_manager", None)
             if ssd is None:
                 ssd = getattr(
@@ -268,7 +271,7 @@ def collect_snapshot() -> dict[str, Any]:
                 tracked = getattr(ssd, "_tracked_ssd_size", None)
                 if callable(tracked):
                     cold_bytes += int(tracked() or 0)
-            get_cache_stats = getattr(sched, "get_ssd_cache_stats", None)
+            get_cache_stats = getattr(sched, "get_ssd_cache_stats_snapshot", None)
             if callable(get_cache_stats):
                 pc = (get_cache_stats() or {}).get("prefix_cache")
                 if isinstance(pc, dict):

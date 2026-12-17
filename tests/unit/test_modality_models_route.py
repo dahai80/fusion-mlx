@@ -172,6 +172,9 @@ class TestEntryPayload:
             "modality": "image",
             "loaded": True,
             "state": "loaded",
+            "recommended_sampling": None,
+            "is_hybrid": None,
+            "context_window": None,
         }
 
 

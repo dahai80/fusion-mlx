@@ -36,6 +36,8 @@ class GenerationOutput:
     finished: bool = True
     tool_calls: list[dict[str, Any]] | None = None
     cached_tokens: int = 0
+    cached_prefix_tokens: int = 0
+    prefix_id: str | None = None
     kv_state: dict[str, Any] | None = None
     prompt_tps: float = 0.0
     generation_tps: float = 0.0
