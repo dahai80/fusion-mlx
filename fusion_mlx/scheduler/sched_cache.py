@@ -210,7 +210,9 @@ def _async_store_cache_worker(
                     # and we would drop the NEW owner's reference (silent
                     # ref underflow / KV corruption). Release only the
                     # retained head, whose table claim the pin kept.
-                    pinned_retained_blocks = prefix_tokens // self.paged_cache_manager.block_size
+                    pinned_retained_blocks = (
+                        prefix_tokens // self.paged_cache_manager.block_size
+                    )
                 else:
                     logger.warning("prefix pin failed for request %s", request_id)
         if block_table and self.paged_cache_manager is not None:
