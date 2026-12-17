@@ -781,11 +781,15 @@ def test_route_guard_reject_reasons_tracked_separately():
 
 
 class _FakeDeadEngine:
+    __module__ = "fusion_mlx.test_doubles"
+
     def is_dead(self) -> bool:
         return True
 
 
 class _FakeAliveEngine:
+    __module__ = "fusion_mlx.test_doubles"
+
     def is_dead(self) -> bool:
         return False
 

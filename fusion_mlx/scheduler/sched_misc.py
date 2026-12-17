@@ -736,6 +736,34 @@ def get_ssd_cache_stats(self) -> dict[str, Any] | None:
     return stats if stats else None
 
 
+def get_ssd_cache_stats_snapshot(self) -> dict[str, Any] | None:
+    stats = {}
+    prof = getattr(self, "_step_profile", None)
+    if prof is not None:
+        stats["step_profile"] = dict(prof)
+    if self.paged_ssd_cache_manager is not None:
+        stats["ssd_cache"] = self.paged_ssd_cache_manager.get_stats()
+    if self.paged_cache_manager is not None:
+        stats["indexed_blocks"] = self.paged_cache_manager.cold_block_count
+        stats["block_size"] = self.config.paged_cache_block_size
+    if self.block_aware_cache is not None:
+        stats["prefix_cache"] = self.block_aware_cache.get_stats_snapshot()
+    tracker = self._cache_rate_tracker
+    get_rates = getattr(tracker, "get_rates", None)
+    if callable(get_rates):
+        stats["cache_rates"] = get_rates()
+    else:
+        counters = self._collect_cache_counters()
+        if counters:
+            stats["cache_rates"] = tracker.snapshot_and_get_rates(counters)
+    if self._tiered_cache_manager is not None:
+        try:
+            stats["tiered"] = self._tiered_cache_manager.get_tier_stats()
+        except Exception as e:
+            logger.debug("tiered stats snapshot unavailable: %s", e)
+    return stats if stats else None
+
+
 # Alias for backwards compatibility
 get_tiered_cache_stats = get_ssd_cache_stats
 

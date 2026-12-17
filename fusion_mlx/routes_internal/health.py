@@ -7,6 +7,8 @@
 # these to module level without first extracting _server_state into a
 # separate server_state.py module (see audit A-P2-2 fix recommendation).
 import logging
+import threading
+import weakref
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -34,6 +36,137 @@ async def root():
     return await web_root_or_json()
 
 
+def _pool_entries_snapshot(pool):
+    snapshot = getattr(pool, "get_entries_snapshot", None)
+    if callable(snapshot):
+        return snapshot()
+    return list(getattr(pool, "_entries", {}).items())
+
+
+class _LegacyProbe:
+    def __init__(self, engine):
+        key = id(engine)
+
+        def release(_ref):
+            with _LEGACY_PROBES_LOCK:
+                if _LEGACY_PROBES.get(key) is self:
+                    _LEGACY_PROBES.pop(key, None)
+
+        self.engine_ref = weakref.ref(engine, release)
+        self.result: tuple[bool, bool] | None = None
+        self.failed = False
+        self.started = False
+        self.lock = threading.Lock()
+
+
+_LEGACY_PROBES: dict[int, _LegacyProbe] = {}
+_LEGACY_PROBES_LOCK = threading.Lock()
+
+
+def _probe_legacy_flags(engine) -> tuple[bool, bool] | None:
+    key = id(engine)
+    with _LEGACY_PROBES_LOCK:
+        probe = _LEGACY_PROBES.get(key)
+        if probe is None or probe.engine_ref() is not engine:
+            probe = _LegacyProbe(engine)
+            _LEGACY_PROBES[key] = probe
+        # Retain small probe state across requests and worker publication;
+        # only the engine itself is weakly owned.
+        active_probe = probe
+    with active_probe.lock:
+        result = None if active_probe.failed else active_probe.result
+        if active_probe.started:
+            return result
+        active_probe.started = True
+        active_probe.failed = False
+
+    def run():
+        try:
+            result = _read_engine_flags(engine)
+            failed = False
+        except Exception as exc:
+            result = None
+            failed = True
+            logger.warning("legacy engine health probe failed: %s", str(exc))
+        with active_probe.lock:
+            active_probe.result = result
+            active_probe.failed = failed
+            active_probe.started = False
+
+    threading.Thread(target=run, name="fusion-health-probe", daemon=True).start()
+    return result
+
+
+def _read_engine_flags(engine):
+    return (
+        bool(getattr(engine, "is_dead", lambda: False)()),
+        bool(getattr(engine, "is_degraded", lambda: False)()),
+    )
+
+
+def _pool_health_snapshot(pool) -> tuple[list[str], list[str], list[str]]:
+    entries = _pool_entries_snapshot(pool)
+    dead_models: list[str] = []
+    degraded_models: list[str] = []
+    loaded_models: list[str] = []
+    for mid, entry in entries:
+        engine = getattr(entry, "engine", None)
+        if engine is None or getattr(entry, "alias_of", ""):
+            continue
+        loaded_models.append(mid)
+        if not type(engine).__module__.startswith("fusion_mlx."):
+            state = _probe_legacy_flags(engine)
+            if state is None:
+                raise RuntimeError(f"legacy engine probe unavailable for {mid}")
+        else:
+            state = _read_engine_flags(engine)
+        if state[0]:
+            dead_models.append(mid)
+        elif state[1]:
+            degraded_models.append(mid)
+    return loaded_models, dead_models, degraded_models
+
+
+def _healthz_payload() -> tuple[int, dict]:
+    from .._version import __version__
+    from ..config import get_config
+    from ..instance import get_instance_id
+    from ..server import _server_state
+
+    cfg = get_config()
+    pool = _server_state.get("engine_pool")
+    preloading = bool(_server_state.get("preloading", False))
+    draining = bool(getattr(cfg, "draining", False))
+    status = "healthy"
+    ready = pool is not None and not preloading and not draining
+    loaded_models: list[str] = []
+    if pool is not None:
+        try:
+            loaded_models, dead_models, _ = _pool_health_snapshot(pool)
+        except Exception as exc:
+            logger.warning("healthz pool probe failed: %s", str(exc))
+            dead_models = []
+            ready = False
+        else:
+            if dead_models:
+                ready = False
+    if not ready:
+        if draining:
+            status = "draining"
+        elif preloading or pool is None:
+            status = "preloading"
+        else:
+            status = "unavailable"
+    return (200 if ready else 503), {
+        "status": status,
+        "ready": ready,
+        "model_loaded": bool(loaded_models),
+        "model_name": getattr(cfg, "model_name", ""),
+        "instance_id": get_instance_id(),
+        "version": __version__,
+    }
+
+
 @probe_router.get("/health")
 async def health():
     from .._version import __version__
@@ -45,31 +178,24 @@ async def health():
     cfg = get_config()
     preloading = _server_state.get("preloading", False)
     draining = getattr(cfg, "draining", False)
-    model_loaded = pool is not None and pool.loaded_model_count > 0
+    model_loaded = False
     loaded_models = []
-    if pool:
-        loaded_models = pool.get_loaded_model_ids()
     ready = pool is not None and not preloading and not draining
     status = "draining" if draining else ("preloading" if preloading else "healthy")
-    # #1770: an engine whose last loop iteration failed (step error escaped
-    # the scheduler) must not report plain "healthy" — the #1770 incident
-    # had every generation producing garbage while /health stayed green.
-    # Report status "degraded" plus the affected model ids; ready stays
-    # true (the engine may recover on its next successful step).
     degraded_models: list[str] = []
+    dead_models: list[str] = []
+    probe_failed = False
     if pool:
         try:
-            for mid, entry in await pool.iter_entries():
-                engine = getattr(entry, "engine", None)
-                if (
-                    engine is not None
-                    and callable(getattr(engine, "is_degraded", None))
-                    and engine.is_degraded()
-                ):
-                    degraded_models.append(mid)
-        except Exception:
-            logger.debug("degraded-engine probe failed", exc_info=True)
-    if degraded_models and status == "healthy":
+            loaded_models, dead_models, degraded_models = _pool_health_snapshot(pool)
+            model_loaded = bool(loaded_models)
+        except Exception as exc:
+            logger.warning("health pool probe failed: %s", str(exc))
+            probe_failed = True
+    if probe_failed or dead_models:
+        ready = False
+        status = "unavailable"
+    elif degraded_models and status == "healthy":
         status = "degraded"
     # #1505: process start time lets eval harnesses tell an engine restart
     # (pid/started_at changed) from a transient network blip without
@@ -90,10 +216,12 @@ async def health():
 
 @probe_router.get("/health/ready")
 async def health_ready():
+    from ..config import get_config
     from ..server import _server_state
 
     pool = _server_state.get("engine_pool")
     preloading = _server_state.get("preloading", False)
+    draining = bool(getattr(get_config(), "draining", False))
     # Multi-model (``--model-dir``) mode lazy-loads engines on first request:
     # zero loaded models is a NORMAL steady state there, not "loading".
     # Requiring loaded_model_count > 0 made /health/ready 503 forever on a
@@ -102,21 +230,18 @@ async def health_ready():
     # the preloading flag (set until its model finishes loading).
     if pool is None:
         raise HTTPException(status_code=503, detail="model loading")
+    if draining:
+        raise HTTPException(status_code=503, detail="draining")
     if preloading:
         raise HTTPException(status_code=503, detail="preloading models")
     # OP-7 (#0907 audit): a loaded-but-dead engine (EF-1 circuit-breaker
     # trip) must make /readyz not-ready so a k8s readiness probe stops
     # routing traffic to an instance whose engine loop has stopped.
     try:
-        dead_models = [
-            mid
-            for mid, entry in (await pool.iter_entries())
-            if entry.engine is not None
-            and callable(getattr(entry.engine, "is_dead", None))
-            and entry.engine.is_dead()
-        ]
-    except Exception:
-        dead_models = []
+        _, dead_models, _ = _pool_health_snapshot(pool)
+    except Exception as exc:
+        logger.warning("readiness pool probe failed: %s", str(exc))
+        raise HTTPException(status_code=503, detail="engine health probe failed")
     if dead_models:
         logger.warning("OP-7 /readyz: dead engine(s): %s", ", ".join(dead_models))
         raise HTTPException(
@@ -128,53 +253,8 @@ async def health_ready():
 
 @probe_router.get("/healthz")
 async def healthz():
-    from .._version import __version__
-    from ..config import get_config
-    from ..instance import get_instance_id
-    from ..server import _server_state
-
-    pool = _server_state.get("engine_pool")
-    cfg = get_config()
-    draining = getattr(cfg, "draining", False)
-    preloading = _server_state.get("preloading", False)
-    model_name = getattr(cfg, "model_name", "")
-    instance_id = get_instance_id()
-    # #754: instance_id + version on every branch so the fast-path and this
-    # fall-through handler stay byte-shape-locked (parity enforced by
-    # test_probe_fastpath), and a gateway probing /healthz can distinguish
-    # which replica is draining.
-    if draining:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "status": "draining",
-                "ready": False,
-                "model_loaded": pool is not None and pool.loaded_model_count > 0,
-                "model_name": model_name,
-                "instance_id": instance_id,
-                "version": __version__,
-            },
-        )
-    if preloading:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "status": "preloading",
-                "ready": False,
-                "model_loaded": pool is not None and pool.loaded_model_count > 0,
-                "model_name": model_name,
-                "instance_id": instance_id,
-                "version": __version__,
-            },
-        )
-    return {
-        "status": "healthy",
-        "ready": pool is not None,
-        "model_loaded": pool is not None and pool.loaded_model_count > 0,
-        "model_name": model_name,
-        "instance_id": instance_id,
-        "version": __version__,
-    }
+    status_code, payload = _healthz_payload()
+    return JSONResponse(status_code=status_code, content=payload)
 
 
 @probe_router.get("/readyz")

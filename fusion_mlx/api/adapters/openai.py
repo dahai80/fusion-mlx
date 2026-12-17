@@ -10,6 +10,10 @@ import json
 import logging
 import uuid
 
+from ..cache_usage import (
+    log_prompt_cache_usage,
+    prompt_cache_usage_fields,
+)
 from ..openai_models import (
     AssistantMessage,
     ChatCompletionChoice,
@@ -188,6 +192,23 @@ class OpenAIAdapter(BaseAdapter):
         else:
             _completion_details = None
 
+        _prompt_cache = prompt_cache_usage_fields(
+            response.prompt_tokens, response.cached_tokens
+        )
+        if getattr(response, "prefix_id", None):
+            # Tagged-prefix usage replaces automatic radix accounting and
+            # omits its hit/miss split to avoid mixing two cache domains.
+            _prompt_cache = {
+                "prefix_cache_hit": getattr(response, "prefix_cache_hit", None),
+                "cached_prefix_tokens": getattr(response, "cached_prefix_tokens", None),
+            }
+        log_prompt_cache_usage(
+            request_id=response.request_id or "unknown",
+            model=request.model,
+            prompt_tokens=response.prompt_tokens,
+            cached_tokens=response.cached_tokens,
+            cache_source=getattr(response, "cache_source", "") or None,
+        )
         return ChatCompletionResponse(
             id=response.request_id or f"chatcmpl-{uuid.uuid4().hex[:12]}",
             model=request.model,
@@ -212,12 +233,19 @@ class OpenAIAdapter(BaseAdapter):
                     # #1939: serving-side sanity clamp — cached is a split of
                     # the prompt, never larger than it.
                     cached_tokens=min(
-                        response.cached_tokens or 0, response.prompt_tokens or 0
+                        (
+                            getattr(response, "cached_prefix_tokens", None)
+                            if getattr(response, "prefix_id", None)
+                            else (response.cached_tokens or 0)
+                        ),
+                        response.prompt_tokens or 0,
                     ),
                     # RFC-012 stage 1a (#1915): KV prefix provenance.
                     cache_source=getattr(response, "cache_source", "") or None,
                 ),
                 completion_tokens_details=_completion_details,
+                **_prompt_cache,
+                prefix_id=getattr(response, "prefix_id", None),
                 model_load_duration=response.model_load_duration,
                 time_to_first_token=response.time_to_first_token,
                 generation_tokens_per_second=response.generation_tokens_per_second,
@@ -295,6 +323,14 @@ class OpenAIAdapter(BaseAdapter):
         )
 
         if chunk.is_last and (chunk.prompt_tokens > 0 or chunk.completion_tokens > 0):
+            _prompt_cache = log_prompt_cache_usage(
+                request_id=request_id,
+                model=request.model,
+                prompt_tokens=chunk.prompt_tokens,
+                cached_tokens=chunk.cached_tokens,
+                cache_source=getattr(chunk, "cache_source", None),
+                stream=True,
+            )
             # #1915 RFC-012 stage 1a: cached vs uncached prompt reported
             # separately (cached_tokens <= prompt_tokens, uncached is the
             # remainder); reasoning tokens ride completion_tokens_details as
@@ -307,7 +343,13 @@ class OpenAIAdapter(BaseAdapter):
                     # #1939: serving-side sanity clamp — cached is a split of
                     # the prompt, never larger than it.
                     cached_tokens=min(
-                        chunk.cached_tokens or 0, chunk.prompt_tokens or 0
+                        (
+                            chunk.cached_prefix_tokens
+                            if chunk.prefix_id
+                            else (chunk.cached_tokens or 0)
+                        )
+                        or 0,
+                        chunk.prompt_tokens or 0,
                     ),
                     cache_source=getattr(chunk, "cache_source", None) or None,
                 ),
@@ -318,7 +360,9 @@ class OpenAIAdapter(BaseAdapter):
                     if chunk.reasoning_tokens
                     else None
                 ),
+                **_prompt_cache,
                 model_load_duration=chunk.model_load_duration,
+                prefix_id=chunk.prefix_id,
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
                 generation_duration=chunk.generation_duration,

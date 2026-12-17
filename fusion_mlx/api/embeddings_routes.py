@@ -133,6 +133,30 @@ async def get_embedding_engine(model_id: str) -> Any:
             },
         )
     if resolved_id is None:
+        from ..config import get_config
+
+        if get_config().embedding_model_locked:
+            locked_id = get_config().embedding_model_locked
+            logger.info(
+                "Embedding model %r rejected; boot-locked model is %r",
+                model_id,
+                locked_id,
+            )
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": {
+                        "message": (
+                            f"Model {model_id} is not available; this server is "
+                            f"locked to {locked_id}"
+                        ),
+                        "type": "invalid_request_error",
+                        "code": "model_not_found",
+                        "param": "model",
+                    }
+                },
+            )
+    if resolved_id is None:
         # Not the configured embedding model (or no embed model configured):
         # fall through to the same resolver the chat path uses so short
         # aliases + HF paths still reach the pool.

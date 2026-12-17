@@ -1853,8 +1853,12 @@ test_responses_route.py
 # (output_text.done event + 'object' key drift) no longer reproduces against
 # current prod. Un-quarantined.
 # test_responses_sse_event_order.py
-# KEEP_QUARANTINED 2026-08-22 (#598): 404/401/503 + registry KeyError (is_hybrid/count/context_window) — deep registry-shape drift. Feature-gap.
-test_routes.py
+# RESCUED test_routes.py (2026-12-15, #1994): 64 pass, 0 xfail. Fixtures now
+# exercise the current admin-authenticated MCP routes, embedding lock behavior,
+# internal model registry extensions, and real route handlers. Route retrieval
+# remains in test_routes_models.py with its documented production route split.
+# test_routes.py
+
 # test_routes_models.py RESCUED 2026-08-22 (2 pass + 1 xfail): model-list
 # endpoint contract test. 0 import errors, all live pass. Un-quarantine.
 # KEEP_QUARANTINED test_rst_mid_sse_zombie_kv.py (eval 2026-08-26): 4f/4p.

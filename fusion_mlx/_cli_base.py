@@ -803,6 +803,33 @@ def resolve_default_chat_model() -> str | None:
         return None
 
 
+def _local_model_dir_exists(name: str) -> bool:
+    # Mirror the local-store probe that ``serve_command``'s
+    # _resolve_single_model_path runs, so the CLI fail-fast does not
+    # exit on a bare name that only exists under the local model dirs
+    # (e.g. a hand-placed ``qwen3.5-4b-4bit-mtp``): the old check looked
+    # at ``os.path.exists`` relative to the cwd only and sent
+    # already-downloaded models into the "not a known alias" error
+    # before serve_command could resolve them.
+    import os
+
+    ids = [name] + ([name.replace("/", "--")] if "/" in name else [])
+    fusion_dir = os.path.expanduser("~/.fusion-mlx/models")
+    hf_cache = os.path.expanduser("~/.cache/huggingface/hub")
+    for local_id in ids:
+        for cand in (
+            os.path.join(fusion_dir, "mlx-community", local_id),
+            os.path.join(fusion_dir, local_id),
+        ):
+            if os.path.isdir(cand):
+                return True
+        for base in (hf_cache, fusion_dir):
+            marker = os.path.join(base, f"models--{local_id}")
+            if os.path.isdir(marker) and os.listdir(marker):
+                return True
+    return False
+
+
 def _print_unknown_model_help(name: str, *, full_path_example: str) -> None:
     """Print fuzzy suggestions + a curated popular-models hint.
 

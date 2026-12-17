@@ -233,6 +233,23 @@ class RadixPrefixCache:
     def __len__(self) -> int:
         return len(self._request_tables)
 
+    def pin_prefix(self, prefix_id: str, block_table: BlockTable) -> bool:
+        from .pinned_prefix import PinnedPrefixRegistry
+
+        if getattr(self, "_prefix_pins", None) is None:
+            self._prefix_pins = PinnedPrefixRegistry(self.paged_cache)
+        return self._prefix_pins.pin(prefix_id, list(block_table.block_ids)) is not None
+
+    def release_prefix(self, prefix_id: str) -> bool:
+        pins = getattr(self, "_prefix_pins", None)
+        return pins.release(prefix_id) if pins is not None else False
+
+    def get_pinned_prefix_stats(self) -> dict:
+        pins = getattr(self, "_prefix_pins", None)
+        return (
+            pins.stats() if pins is not None else {"count": 0, "blocks": 0, "tokens": 0}
+        )
+
     # ------------------------------------------------------------------ fetch
 
     def fetch_cache(

@@ -946,6 +946,16 @@ class EnginePool:
             logger.debug("remove_entry: '%s' not present", model_id)
         return entry
 
+    def get_entries_snapshot(self) -> list[tuple[str, EngineEntry]]:
+        # Sync discovery can mutate entries from a worker thread. Retry a
+        # failed copy, then fail closed rather than expose a partial view.
+        for _ in range(3):
+            try:
+                return list(self._entries.items())
+            except RuntimeError:
+                continue
+        raise RuntimeError("engine pool entry snapshot remained unstable")
+
     async def iter_entries(self) -> list[tuple[str, EngineEntry]]:
         # AS-6 (#0907 audit): admin modules iterated `pool._entries.items()`
         # without the lock, racing mutation. Return a point-in-time snapshot

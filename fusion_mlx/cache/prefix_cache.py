@@ -86,7 +86,25 @@ def _collect_store_arrays(data: Any, arrays: list) -> None:
 
 
 class BlockAwarePrefixCache(CacheManager):
-    """
+    def pin_prefix(self, prefix_id: str, block_table: BlockTable) -> bool:
+        # #1983: optional named retention for BlockAware/chain-hash caches.
+        from .pinned_prefix import PinnedPrefixRegistry
+
+        if getattr(self, "_prefix_pins", None) is None:
+            self._prefix_pins = PinnedPrefixRegistry(self.paged_cache_manager)
+        return self._prefix_pins.pin(prefix_id, list(block_table.block_ids)) is not None
+
+    def release_prefix(self, prefix_id: str) -> bool:
+        pins = getattr(self, "_prefix_pins", None)
+        return pins.release(prefix_id) if pins is not None else False
+
+    def get_pinned_prefix_stats(self) -> dict:
+        pins = getattr(self, "_prefix_pins", None)
+        return (
+            pins.stats() if pins is not None else {"count": 0, "blocks": 0, "tokens": 0}
+        )
+
+    """Prefix cache that uses PagedCacheManager for block-based storage.
     Prefix cache that uses PagedCacheManager for block-based storage.
 
     Features:
@@ -3271,16 +3289,20 @@ class BlockAwarePrefixCache(CacheManager):
             tokens_requested_total=self._tokens_requested_total,
         )
 
+    def get_stats_snapshot(self) -> dict[str, Any]:
+        return self._get_stats_dict(snapshot=True)
+
     def get_stats_dict(self) -> dict[str, Any]:
-        """
-        Get cache statistics as a dictionary.
-        Returns:
-            Dictionary with cache statistics.
-        """
-        # Metrics scrapes also drive the TTL sweep, so an idle server with
-        # stale pins still releases them (audit M13).
-        self._maybe_expire_pinned_blocks()
-        paged_stats = self.paged_cache.get_memory_usage()
+        return self._get_stats_dict(snapshot=False)
+
+    def _get_stats_dict(self, *, snapshot: bool) -> dict[str, Any]:
+        if snapshot:
+            get_memory = getattr(self.paged_cache, "get_memory_usage_snapshot", None)
+            paged_stats = get_memory() if callable(get_memory) else {}
+        else:
+            # Administrative stats retain TTL maintenance and coherent locks.
+            self._maybe_expire_pinned_blocks()
+            paged_stats = self.paged_cache.get_memory_usage()
         bucket_stats = {}
         for name, (h, m) in self._hit_buckets.items():
             total = h + m

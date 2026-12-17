@@ -94,6 +94,9 @@ class InternalResponse:
     model_load_duration: float | None = None
     time_to_first_token: float | None = None
     generation_tokens_per_second: float | None = None
+    prefix_cache_hit: bool | None = None
+    cached_prefix_tokens: int | None = None
+    prefix_id: str | None = None
 
 
 @dataclass
@@ -133,6 +136,9 @@ class StreamChunk:
     # KV prefix provenance label ("kv_resume_disk" / "kv_resume_external" /
     # "content_warm_start" / "paged_prefix"); None = cold start or unknown.
     cache_source: str | None = None
+    prefix_cache_hit: bool | None = None
+    cached_prefix_tokens: int | None = None
+    prefix_id: str | None = None
 
 
 class BaseAdapter(ABC):

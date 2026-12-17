@@ -54,6 +54,10 @@ def ha_client(monkeypatch):
     app.include_router(probe_router)
     app.include_router(admin_router)
     client = TestClient(app)
+    import fusion_mlx.server as server
+
+    monkeypatch.setitem(server._server_state, "engine_pool", object())
+    monkeypatch.setitem(server._server_state, "preloading", False)
     try:
         yield client, cfg
     finally:

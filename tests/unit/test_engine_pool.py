@@ -322,6 +322,30 @@ class TestEnginePoolErrors:
 class TestEnginePoolStatus:
     """Tests for EnginePool status reporting."""
 
+    def test_get_entries_snapshot_retries_transient_mutation(self):
+        pool = _make_pool()
+        expected = [("model-a", pool.get_entry)]
+        views = iter([RuntimeError(), RuntimeError(), expected])
+
+        def items():
+            value = next(views)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        pool._entries = MagicMock()
+        pool._entries.items.side_effect = items
+        assert pool.get_entries_snapshot() == expected
+        assert pool._entries.items.call_count == 3
+
+    def test_get_entries_snapshot_fails_closed_after_repeated_mutation(self):
+        pool = _make_pool()
+        pool._entries = MagicMock()
+        pool._entries.items.side_effect = RuntimeError("dictionary changed size")
+        with pytest.raises(RuntimeError, match="snapshot remained unstable"):
+            pool.get_entries_snapshot()
+        assert pool._entries.items.call_count == 3
+
     def test_get_status(self, small_mock_model_dir):
         """Test get_status returns correct information."""
         pool = _make_pool(ceiling=10 * 1024**3)
