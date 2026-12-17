@@ -2436,6 +2436,7 @@ class EngineCore:
         resume_cached_tokens: int = 0,
         priority: int = 0,
         prefix_id: str | None = None,
+        tenant_id: str | None = None,
     ) -> str:
         # P1-7: reject new requests once stop() has torn the engine down.
         # Without this guard add_request enqueues into the scheduler after the
@@ -2466,6 +2467,7 @@ class EngineCore:
             vlm_cache_key_ranges=vlm_cache_key_ranges,
             priority=int(priority),
             prefix_id=prefix_id,
+            tenant_id=tenant_id,
         )
         # Disconnect KV resume: seed externally-loaded KV (from a disk
         # checkpoint written on a prior disconnect) so add_request's
