@@ -399,6 +399,7 @@ async def _run_chat(
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
+            prefix_tokens=request.prefix_tokens,
         )
         gen = await engine.chat(**_gen_kwargs)
         # R12-4 (#514): strict json_schema post-generate validation +
@@ -438,6 +439,8 @@ async def _run_chat(
                     "stop": sampling.stop,
                     "chat_template_kwargs": ct_kwargs if ct_kwargs else None,
                     "compiled_grammar": compiled_grammar,
+                    "prefix_id": request.prefix_id,
+                    "prefix_tokens": request.prefix_tokens,
                 }
                 logger.info(
                     "Strict json_schema mode active on /v1/chat/completions "
@@ -551,7 +554,6 @@ async def _run_chat(
         internal = _gen_to_internal(gen, model_name, request_id)
         if request.prefix_id:
             _matched = getattr(gen, "cached_prefix_tokens", 0) or 0
-            internal.cached_tokens = max(0, _matched)
             internal.prefix_cache_hit = _matched > 0
             internal.cached_prefix_tokens = _matched
             internal.prefix_id = request.prefix_id

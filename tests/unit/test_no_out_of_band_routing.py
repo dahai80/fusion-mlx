@@ -112,6 +112,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
     {
         "FUSION_MLX_DISABLE_VERSION_CHECK",  # opt-out of version check
         "FUSION_MLX_PROFILE_VERBOSE",  # debug verbosity for profile logs
+        # #1983: named-prefix retention budgets. These cap retained pin
+        # counts/blocks/tokens; they never affect model or request routing.
+        "FUSION_MLX_NAMED_PREFIX_MAX_PINS",
+        "FUSION_MLX_NAMED_PREFIX_MAX_BLOCKS",
+        "FUSION_MLX_NAMED_PREFIX_MAX_TOKENS",
         # #1959: shm routing snapshot publisher knobs (on/off + cadence ms).
         # Telemetry-export toggles, not routing: which model loads or which
         # parser fires never changes. Read by

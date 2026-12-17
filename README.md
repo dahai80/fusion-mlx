@@ -2121,6 +2121,33 @@ FUSION_MLX_BOUNDARY_PREFIX_MAX_BYTES=53687091200 fusion-mlx serve --model <model
 > recovered N tokens in M blocks`. Config fields `boundary_prefix_persist` /
 > `boundary_prefix_max_bytes` live on `SchedulerConfig`.
 
+#### Named cross-role prefix pins (#1983)
+
+Pass `prefix_id` and `prefix_tokens` together on `/v1/chat/completions` to
+retain that request's shared prompt blocks under a caller-defined tag and reuse
+them in later requests with the same tag. `prefix_tokens` must be positive, no
+greater than the tokenized prompt, and aligned to the model's cache block size;
+a non-aligned request completes normally but its named pin is rejected rather
+than rounded across a role boundary. The ID must contain a non-whitespace
+character and at most 256 characters. Tagged reuse requires identical token
+content (and VLM cache keys where applicable); changing content under an
+existing ID does not replace its pin. Tagged reuse is reported separately from
+automatic cache hits as `usage.prefix_cache_hit`, `usage.cached_prefix_tokens`,
+and `usage.prefix_id`; it does not change `usage.total_tokens`. Release a pin
+with the admin-guarded `DELETE /admin/api/prefix-cache/pins` request body
+`{"prefix_id": "..."}`. Clearing the model cache also discards its named pins.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `FUSION_MLX_NAMED_PREFIX_MAX_PINS` | `128` | Maximum distinct retained prefix IDs per cache. `0` disables new named pins. |
+| `FUSION_MLX_NAMED_PREFIX_MAX_BLOCKS` | `4096` | Maximum paged blocks retained by all named pins. `0` disables new named pins. |
+| `FUSION_MLX_NAMED_PREFIX_MAX_TOKENS` | `1048576` | Maximum token count retained by all named pins. `0` disables new named pins. |
+
+Pin requests exceeding any budget fail without acquiring block references;
+repeating an existing ID is idempotent. Invalid or negative environment values
+warn and use the default. These budgets bound pinned references, not the
+ordinary automatic prefix cache.
+
 ### Model-load admission & KV headroom (#355)
 
 Before admitting a model, fusion-mlx projects memory as

@@ -727,6 +727,7 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                     request.vlm_extra_key_token_start_for_cache,
                                     request.vlm_extra_key_ranges_for_cache,
                                     getattr(request, "prefix_id", None),
+                                    getattr(request, "prefix_tokens", None),
                                 )
                             except BaseException:
                                 if gate is not None:
@@ -748,6 +749,8 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                 request.vlm_extra_keys_for_cache,
                                 request.vlm_extra_key_token_start_for_cache,
                                 request.vlm_extra_key_ranges_for_cache,
+                                getattr(request, "prefix_id", None),
+                                getattr(request, "prefix_tokens", None),
                             )
                         logger.debug(
                             f"Submitted async store_cache for {request_id} "
@@ -770,9 +773,15 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                         if block_table is None and hasattr(request, "block_table"):
                             block_table = request.block_table
                     if block_table and self.paged_cache_manager:
-                        self.paged_cache_manager.release_for_eviction(
-                            block_table.block_ids
+                        release_table = getattr(
+                            self.paged_cache_manager, "release_table_for_eviction", None
                         )
+                        if callable(release_table):
+                            release_table(block_table)
+                        else:
+                            self.paged_cache_manager.release_for_eviction(
+                                block_table.block_ids
+                            )
                     # #1007: release_for_eviction already decremented refs;
                     # clear_request_entry would double-free (delete_block_table
                     # -> free_block). Shared blocks could be recycled while a
@@ -1140,9 +1149,11 @@ def _reschedule_running_requests(
         # Reset cache state
         request.prompt_cache = None
         request.cached_tokens = 0
+        request.cached_prefix_tokens = 0
         request.remaining_tokens = request.prompt_token_ids
         request.block_table = None
         request.shared_prefix_blocks = 0
+        self._prefix_cache_prepared.discard(request_id)
 
         # Reset generation output (prevent duplicate tokens on re-prefill)
         request.output_token_ids = []
@@ -1192,6 +1203,8 @@ def _finalize_spec_outputs(self, request, outputs) -> list:
     for out in outputs:
         if out.time_to_first_token is None:
             out.time_to_first_token = _ttft_val
+        out.cached_prefix_tokens = getattr(request, "cached_prefix_tokens", 0)
+        out.prefix_id = getattr(request, "prefix_id", None)
     for out in outputs:
         if out.finished:
             _model_name = _model_label(

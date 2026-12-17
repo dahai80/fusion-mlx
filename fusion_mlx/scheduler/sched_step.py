@@ -92,7 +92,9 @@ def _stale_reschedule_zero_output(self, rid: str, req: Any, output: Any) -> None
     req.num_computed_tokens = 0
     req.prompt_cache = None
     req.cached_tokens = 0
+    req.cached_prefix_tokens = 0
     req.remaining_tokens = req.prompt_token_ids
+    self._prefix_cache_prepared.discard(rid)
     req.think_prefix_sent = False
     req.status = RequestStatus.WAITING
     req.batch_uid = None
@@ -1683,7 +1685,9 @@ def _handle_generation_overflow(self, output: SchedulerOutput) -> None:
             req.num_computed_tokens = 0
             req.prompt_cache = None
             req.cached_tokens = 0
+            req.cached_prefix_tokens = 0
             req.remaining_tokens = req.prompt_token_ids
+            self._prefix_cache_prepared.discard(rid)
             req.think_prefix_sent = False
             req.status = RequestStatus.WAITING
             req.batch_uid = None

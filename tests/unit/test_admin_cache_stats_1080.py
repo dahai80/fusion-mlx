@@ -207,6 +207,38 @@ class TestBuildCacheObservability:
         assert pc["hit_buckets"]["1k-8k"]["hits"] == 2
         assert len(pc["models"]) == 2
 
+    def test_aggregates_named_pin_and_tagged_hit_metrics(self):
+        stats = {
+            "hits": 3,
+            "misses": 1,
+            "pinned": {"count": 2, "blocks": 4, "tokens": 1024},
+            "tagged_hits": 2,
+            "tagged_misses": 1,
+            "tagged_tokens_saved": 512,
+        }
+        pool = _pool_with_loaded({"model-a": _make_loaded_entry(stats)})
+        with patch.object(admin_stats, "_get_engine_pool", return_value=pool):
+            result = admin_stats._build_cache_observability()["prefix_cache"]
+        assert result["pinned_blocks"] == 0
+        assert result["pinned"] == {"count": 2, "blocks": 4, "tokens": 1024}
+        assert result["tagged_hits"] == 2
+        assert result["tagged_misses"] == 1
+        assert result["tagged_tokens_saved"] == 512
+        assert result["tagged_hit_rate"] == pytest.approx(2 / 3)
+        assert result["models"][0]["pinned"] == stats["pinned"]
+
+    def test_legacy_pins_remain_separate_from_empty_named_registry(self):
+        stats = {
+            "pinned_blocks": 3,
+            "pinned": {"count": 0, "blocks": 0, "tokens": 0},
+        }
+        pool = _pool_with_loaded({"model-a": _make_loaded_entry(stats)})
+        with patch.object(admin_stats, "_get_engine_pool", return_value=pool):
+            result = admin_stats._build_cache_observability()["prefix_cache"]
+        assert result["pinned_blocks"] == 3
+        assert result["models"][0]["pinned_blocks"] == 3
+        assert result["pinned"] == {"count": 0, "blocks": 0, "tokens": 0}
+
     def test_model_filter_excludes_other_models(self):
         stats_a = {
             "hits": 10,

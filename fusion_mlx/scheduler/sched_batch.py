@@ -88,7 +88,9 @@ def _requeue_prefill_after_metal_kill(self, request: Request, exc: Exception) ->
     request.prompt_cache = None
     request.block_table = None
     request.cached_tokens = 0
+    request.cached_prefix_tokens = 0
     request.remaining_tokens = request.prompt_token_ids
+    self._prefix_cache_prepared.discard(rid)
     request.status = RequestStatus.WAITING
     time.sleep(wait)
     self.waiting.appendleft(request)

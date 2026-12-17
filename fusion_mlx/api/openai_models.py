@@ -419,9 +419,19 @@ class ChatCompletionRequest(BaseModel):
     # still rejects nan/inf/bool defensively before the route runs.
     logit_bias: dict[str, float] | None = None
     # #1983: mark shared project context for radix prefix reuse/pinning.
-    prefix_id: str | None = Field(default=None, max_length=256)
+    prefix_id: str | None = Field(default=None, min_length=1, max_length=256)
+    # Token count of the shared prompt prefix; must align to a complete cache block.
+    prefix_tokens: int | None = Field(default=None, gt=0)
     # Issue #226: optional client-supplied session id for per-session usage stats.
     session_id: str | None = None
+
+    @field_validator("prefix_id")
+    @classmethod
+    def _validate_prefix_id(cls, v):
+        if v is not None and not v.strip():
+            logger.warning("ChatCompletionRequest rejected blank prefix_id")
+            raise ValueError("prefix_id must contain non-whitespace characters")
+        return v
 
     @field_validator("top_logprobs")
     @classmethod
@@ -495,6 +505,15 @@ class ChatCompletionRequest(BaseModel):
             elif "max_completion_tokens" in values:
                 values.pop("max_completion_tokens")
         return values
+
+    @model_validator(mode="after")
+    def _validate_shared_prefix_boundary(self) -> "ChatCompletionRequest":
+        if (self.prefix_id is None) != (self.prefix_tokens is None):
+            logger.warning("named prefix requires prefix_id and prefix_tokens together")
+            raise ValueError(
+                "prefix_id and positive prefix_tokens are required together"
+            )
+        return self
 
     @model_validator(mode="after")
     def _map_thinking_to_enable_thinking(self) -> "ChatCompletionRequest":

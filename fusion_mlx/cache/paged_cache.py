@@ -494,10 +494,17 @@ class BlockTable:
     request_id: str
     block_ids: list[int] = field(default_factory=list)
     num_tokens: int = 0
+    generation: int = 0
+    block_hashes: list[bytes | None] = field(default_factory=list)
+    block_epochs: list[int] = field(default_factory=list)
 
-    def add_block(self, block_id: int, num_tokens: int) -> None:
+    def add_block(
+        self, block_id: int, num_tokens: int, block_hash: bytes | None = None
+    ) -> None:
         """Add a block to the table."""
         self.block_ids.append(block_id)
+        self.block_hashes.append(block_hash)
+        self.block_epochs.append(0)
         self.num_tokens += num_tokens
 
     def __len__(self) -> int:
@@ -509,6 +516,9 @@ class BlockTable:
             request_id=new_request_id,
             block_ids=self.block_ids.copy(),
             num_tokens=self.num_tokens,
+            generation=self.generation,
+            block_hashes=self.block_hashes.copy(),
+            block_epochs=self.block_epochs.copy(),
         )
 
 
@@ -589,6 +599,9 @@ class PagedCacheManager(CacheManager):
 
         # Request to block table mapping
         self.request_tables: dict[str, BlockTable] = {}
+        self._generation = 0
+        self._allocation_epoch = 1
+        self._block_allocation_epochs: dict[int, int] = {}
 
         # Allocated blocks (for fast lookup)
         self.allocated_blocks: dict[int, CacheBlock] = {}
@@ -770,6 +783,8 @@ class PagedCacheManager(CacheManager):
 
         block.ref_count = 1
         block.touch()
+        self._allocation_epoch += 1
+        self._block_allocation_epochs[block.block_id] = self._allocation_epoch
         self.allocated_blocks[block.block_id] = block
 
         self.stats.allocated_blocks += 1
@@ -811,6 +826,8 @@ class PagedCacheManager(CacheManager):
 
                 block.ref_count = 1
                 block.touch()
+                self._allocation_epoch += 1
+                self._block_allocation_epochs[block.block_id] = self._allocation_epoch
                 self.allocated_blocks[block.block_id] = block
 
             self.stats.allocated_blocks += num_blocks
@@ -973,7 +990,16 @@ class PagedCacheManager(CacheManager):
         """Decrement reference count (alias for free_block)."""
         return self.free_block(block_id)
 
-    def release_for_eviction(self, block_ids: list[int]) -> int:
+    def is_current_table(self, table: BlockTable | None) -> bool:
+        with self._block_table_lock:
+            return (
+                table is not None
+                and getattr(table, "generation", self._generation) == self._generation
+            )
+
+    def release_for_eviction(
+        self, block_ids: list[int], generation: int | None = None
+    ) -> int:
         """
         Release blocks for eviction without removing from allocated_blocks.
 
@@ -988,6 +1014,11 @@ class PagedCacheManager(CacheManager):
         """
         released = 0
         with self._block_table_lock:
+            if generation is not None and generation != self._generation:
+                logger.warning(
+                    "stale block release rejected: generation=%d", generation
+                )
+                return 0
             for block_id in block_ids:
                 block = self.allocated_blocks.get(block_id)
                 if block is None or block.is_null:
@@ -1001,6 +1032,107 @@ class PagedCacheManager(CacheManager):
                         self.stats.shared_blocks = max(0, self.stats.shared_blocks - 1)
 
         return released
+
+    def _table_claim_matches(
+        self, table: BlockTable, index: int, block: CacheBlock | None
+    ) -> bool:
+        if block is None or block.is_null:
+            return False
+        if index >= len(table.block_ids) or table.block_ids[index] != block.block_id:
+            return False
+        if self.allocated_blocks.get(block.block_id) is not block:
+            return False
+        hashes = getattr(table, "block_hashes", ())
+        epochs = getattr(table, "block_epochs", ())
+        expected_hash = hashes[index] if index < len(hashes) else None
+        expected_epoch = epochs[index] if index < len(epochs) else 0
+        if expected_epoch:
+            return (
+                self._block_allocation_epochs.get(block.block_id, 0) == expected_epoch
+            )
+        return expected_hash is not None and block.block_hash == expected_hash
+
+    def _table_block_content_matches(
+        self, table: BlockTable, index: int, block: CacheBlock | None
+    ) -> bool:
+        hashes = getattr(table, "block_hashes", ())
+        expected_hash = hashes[index] if index < len(hashes) else None
+        return (
+            self._table_claim_matches(table, index, block)
+            and block.block_hash is not None
+            and (expected_hash is None or block.block_hash == expected_hash)
+        )
+
+    def validate_table_block_claim(
+        self, table: BlockTable, index: int, block: CacheBlock | None
+    ) -> bool:
+        with self._block_table_lock:
+            if getattr(table, "generation", self._generation) != self._generation:
+                return False
+            return self._table_claim_matches(table, index, block)
+
+    def validate_table_block(
+        self, table: BlockTable, index: int, block: CacheBlock | None
+    ) -> bool:
+        with self._block_table_lock:
+            if getattr(table, "generation", self._generation) != self._generation:
+                return False
+            return self._table_block_content_matches(table, index, block)
+
+    def release_table_blocks_for_eviction(
+        self, table: BlockTable | None, start_index: int = 0, free: bool = False
+    ) -> int:
+        if table is None:
+            return 0
+        with self._block_table_lock, self._hash_map_lock, self._free_queue_lock:
+            generation = getattr(table, "generation", self._generation)
+            if generation != self._generation:
+                logger.warning(
+                    "stale table release rejected: generation=%d", generation
+                )
+                return 0
+            released = 0
+            freed_blocks = []
+            for index in range(start_index, len(table.block_ids)):
+                block_id = table.block_ids[index]
+                block = self.allocated_blocks.get(block_id)
+                if not self._table_claim_matches(table, index, block):
+                    logger.warning(
+                        "stale table claim release skipped: request=%s block=%d",
+                        table.request_id,
+                        block_id,
+                    )
+                    continue
+                if block.ref_count > 0:
+                    if free:
+                        if self._free_block_locked(block):
+                            freed_blocks.append(block)
+                    else:
+                        block.ref_count -= 1
+                        if block.ref_count == 1:
+                            self.stats.shared_blocks = max(
+                                0, self.stats.shared_blocks - 1
+                            )
+                    released += 1
+            if free and freed_blocks:
+                self.free_block_queue.append_n(freed_blocks)
+            return released
+
+    def release_table_for_eviction(self, table: BlockTable | None) -> int:
+        return self.release_table_blocks_for_eviction(table)
+
+    def truncate_table_for_eviction(
+        self, table: BlockTable, keep_blocks: int, num_tokens: int
+    ) -> int:
+        with self._block_table_lock:
+            released = self.release_table_blocks_for_eviction(table, keep_blocks)
+            table.block_ids = table.block_ids[:keep_blocks]
+            if hasattr(table, "block_hashes"):
+                table.block_hashes = table.block_hashes[:keep_blocks]
+            if hasattr(table, "block_epochs"):
+                table.block_epochs = table.block_epochs[:keep_blocks]
+            table.num_tokens = num_tokens
+            return released
 
     # =========================================================================
     # Prefix Caching (vLLM chain-hash style)
@@ -1416,7 +1548,7 @@ class PagedCacheManager(CacheManager):
         if not self.enable_caching:
             return
 
-        with self._hash_map_lock:
+        with self._block_table_lock, self._hash_map_lock:
             block_hash = compute_block_hash(
                 parent_hash,
                 tokens,
@@ -1425,6 +1557,21 @@ class PagedCacheManager(CacheManager):
             )
             block.block_hash = block_hash
             self.cached_block_hash_to_block.insert(block_hash, block)
+            current_epoch = self._block_allocation_epochs.get(block.block_id, 0)
+            for table in self.request_tables.values():
+                for index, block_id in enumerate(table.block_ids):
+                    if block_id != block.block_id:
+                        continue
+                    epochs = getattr(table, "block_epochs", ())
+                    hashes = getattr(table, "block_hashes", ())
+                    if (
+                        index < len(hashes)
+                        and index < len(epochs)
+                        and hashes[index] is None
+                        and epochs[index] == current_epoch
+                    ):
+                        hashes[index] = block_hash
+
             if 0 < len(tokens) < self.block_size:
                 # #1532: index terminal partial blocks by chain parent for
                 # get_computed_blocks' tail match. Capped lists keep the index
@@ -1445,7 +1592,7 @@ class PagedCacheManager(CacheManager):
     def create_block_table(self, request_id: str) -> BlockTable:
         """Create a new block table for a request."""
         with self._block_table_lock:
-            table = BlockTable(request_id=request_id)
+            table = BlockTable(request_id=request_id, generation=self._generation)
             self.request_tables[request_id] = table
             return table
 
@@ -1458,16 +1605,23 @@ class PagedCacheManager(CacheManager):
         """Get or create block table for a request."""
         with self._block_table_lock:
             if request_id not in self.request_tables:
-                self.request_tables[request_id] = BlockTable(request_id=request_id)
+                self.request_tables[request_id] = BlockTable(
+                    request_id=request_id, generation=self._generation
+                )
             return self.request_tables[request_id]
 
     def delete_block_table(self, request_id: str) -> None:
-        """Delete block table and free associated blocks."""
+        """Delete a table and release only claims still owned by that table."""
         with self._block_table_lock, self._hash_map_lock, self._free_queue_lock:
             table = self.request_tables.pop(request_id, None)
             if table:
-                for block_id in table.block_ids:
-                    self.free_block(block_id)
+                self.release_table_blocks_for_eviction(table, free=True)
+                table.block_ids = []
+                if hasattr(table, "block_hashes"):
+                    table.block_hashes = []
+                if hasattr(table, "block_epochs"):
+                    table.block_epochs = []
+                table.num_tokens = 0
 
     def detach_request_table(self, request_id: str) -> BlockTable | None:
         # Pop a request's block table from tracking WITHOUT freeing the
@@ -1481,6 +1635,23 @@ class PagedCacheManager(CacheManager):
         with self._block_table_lock:
             return self.request_tables.pop(request_id, None)
 
+    def claim_block_for_table(self, table: BlockTable, block: CacheBlock) -> None:
+        with self._block_table_lock:
+            if table.generation != self._generation:
+                raise ValueError("Cannot claim a block for a stale block table")
+            block.ref_count += 1
+            block.touch()
+            if block.ref_count == 2:
+                self.stats.shared_blocks += 1
+            self.record_block_claim(table, block)
+
+    def record_block_claim(self, table: BlockTable, block: CacheBlock) -> None:
+        with self._block_table_lock:
+            table.block_hashes.append(block.block_hash)
+            table.block_epochs.append(
+                self._block_allocation_epochs.get(block.block_id, 0)
+            )
+
     def add_block_to_table(
         self,
         table: BlockTable,
@@ -1490,6 +1661,7 @@ class PagedCacheManager(CacheManager):
         """Add a block to a block table."""
         with self._block_table_lock:
             table.block_ids.append(block.block_id)
+            self.record_block_claim(table, block)
             block.token_count = tokens_in_block
             table.num_tokens += tokens_in_block
             self.stats.total_tokens_cached += tokens_in_block
@@ -1531,6 +1703,13 @@ class PagedCacheManager(CacheManager):
         Fork a block table for a new request (COW).
         """
         with self._block_table_lock, self._hash_map_lock:
+            if source_table.generation != self._generation:
+                raise ValueError("Cannot fork a stale block table")
+            for index, block_id in enumerate(source_table.block_ids):
+                if not self._table_claim_matches(
+                    source_table, index, self.allocated_blocks.get(block_id)
+                ):
+                    raise ValueError("Cannot fork a stale block table claim")
             new_table = source_table.copy(new_request_id)
 
             for block_id in new_table.block_ids:
@@ -1606,6 +1785,10 @@ class PagedCacheManager(CacheManager):
                             )
                     new_block.ref_count = 1
                     new_block.touch()
+                    self._allocation_epoch += 1
+                    self._block_allocation_epochs[new_block.block_id] = (
+                        self._allocation_epoch
+                    )
                     self.allocated_blocks[new_block.block_id] = new_block
                     new_block.token_count = block.token_count
                     # #1352 H2: a COW copy holds no KV until it is written, so
@@ -1617,6 +1800,12 @@ class PagedCacheManager(CacheManager):
                     if block.ref_count == 1:
                         self.stats.shared_blocks -= 1
                     table.block_ids[i] = new_block.block_id
+                    if i < len(table.block_hashes):
+                        table.block_hashes[i] = None
+                    if i < len(table.block_epochs):
+                        table.block_epochs[i] = self._block_allocation_epochs[
+                            new_block.block_id
+                        ]
                     blocks.append(new_block)
                     was_copied = True
                     self.stats.cow_copies += 1
@@ -1911,6 +2100,7 @@ class PagedCacheManager(CacheManager):
             Number of entries cleared.
         """
         with self._block_table_lock, self._hash_map_lock, self._free_queue_lock:
+            self._generation += 1
             # Count entries before clearing
             cleared_count = len(self.allocated_blocks) - 1  # Exclude null block
 

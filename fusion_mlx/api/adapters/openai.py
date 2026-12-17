@@ -195,13 +195,13 @@ class OpenAIAdapter(BaseAdapter):
         _prompt_cache = prompt_cache_usage_fields(
             response.prompt_tokens, response.cached_tokens
         )
-        if getattr(response, "prefix_id", None):
-            # Tagged-prefix usage replaces automatic radix accounting and
-            # omits its hit/miss split to avoid mixing two cache domains.
-            _prompt_cache = {
-                "prefix_cache_hit": getattr(response, "prefix_cache_hit", None),
-                "cached_prefix_tokens": getattr(response, "cached_prefix_tokens", None),
-            }
+        if getattr(response, "prefix_id", None) is not None:
+            _prompt_cache["prefix_cache_hit"] = getattr(
+                response, "prefix_cache_hit", False
+            )
+            _prompt_cache["cached_prefix_tokens"] = getattr(
+                response, "cached_prefix_tokens", 0
+            )
         log_prompt_cache_usage(
             request_id=response.request_id or "unknown",
             model=request.model,
@@ -233,12 +233,7 @@ class OpenAIAdapter(BaseAdapter):
                     # #1939: serving-side sanity clamp — cached is a split of
                     # the prompt, never larger than it.
                     cached_tokens=min(
-                        (
-                            getattr(response, "cached_prefix_tokens", None)
-                            if getattr(response, "prefix_id", None)
-                            else (response.cached_tokens or 0)
-                        ),
-                        response.prompt_tokens or 0,
+                        response.cached_tokens or 0, response.prompt_tokens or 0
                     ),
                     # RFC-012 stage 1a (#1915): KV prefix provenance.
                     cache_source=getattr(response, "cache_source", "") or None,
@@ -335,6 +330,13 @@ class OpenAIAdapter(BaseAdapter):
             # separately (cached_tokens <= prompt_tokens, uncached is the
             # remainder); reasoning tokens ride completion_tokens_details as
             # a split of completion_tokens, never an addition.
+            if getattr(chunk, "prefix_id", None) is not None:
+                _prompt_cache["prefix_cache_hit"] = getattr(
+                    chunk, "prefix_cache_hit", False
+                )
+                _prompt_cache["cached_prefix_tokens"] = getattr(
+                    chunk, "cached_prefix_tokens", 0
+                )
             response.usage = Usage(
                 prompt_tokens=chunk.prompt_tokens,
                 completion_tokens=chunk.completion_tokens,
@@ -343,13 +345,7 @@ class OpenAIAdapter(BaseAdapter):
                     # #1939: serving-side sanity clamp — cached is a split of
                     # the prompt, never larger than it.
                     cached_tokens=min(
-                        (
-                            chunk.cached_prefix_tokens
-                            if chunk.prefix_id
-                            else (chunk.cached_tokens or 0)
-                        )
-                        or 0,
-                        chunk.prompt_tokens or 0,
+                        chunk.cached_tokens or 0, chunk.prompt_tokens or 0
                     ),
                     cache_source=getattr(chunk, "cache_source", None) or None,
                 ),

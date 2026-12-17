@@ -128,6 +128,7 @@ class Request:
     cached_tokens: int = 0
     # #1983: optional project/role prefix tag and its matched block length.
     prefix_id: str | None = None
+    prefix_tokens: int | None = None
     cached_prefix_tokens: int = 0
     remaining_tokens: list[int] | None = None
 

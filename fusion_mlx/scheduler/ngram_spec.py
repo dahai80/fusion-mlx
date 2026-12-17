@@ -858,6 +858,8 @@ def ngram_spec_step(
             completion_tokens=request.num_output_tokens,
             prompt_tokens=request.num_prompt_tokens,
             cached_tokens=request.cached_tokens,
+            cached_prefix_tokens=getattr(request, "cached_prefix_tokens", 0),
+            prefix_id=getattr(request, "prefix_id", None),
             finished=is_finished,
             finish_reason="stop" if is_eos else ("length" if is_length else None),
         )

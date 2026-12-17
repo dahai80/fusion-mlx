@@ -600,7 +600,7 @@ class TestPagedCacheManager:
         table = manager.create_block_table("req-001")
         blocks = manager.get_new_blocks(3)
         for block in blocks:
-            table.block_ids.append(block.block_id)
+            manager.add_block_to_table(table, block, manager.block_size)
 
         initial_free = manager.free_blocks
 
@@ -639,7 +639,7 @@ class TestPagedCacheManager:
         source_table = manager.create_block_table("req-source")
         blocks = manager.get_new_blocks(2)
         for block in blocks:
-            source_table.block_ids.append(block.block_id)
+            manager.add_block_to_table(source_table, block, manager.block_size)
 
         # Fork
         forked = manager.fork_block_table(source_table, "req-forked")
@@ -1120,3 +1120,89 @@ class TestCowSafety1352:
         # The source keeps the hash registration; the empty copy is not
         # reachable through a hash lookup.
         assert manager.cached_block_hash_to_block.get_block(source_hash) is source
+
+    def test_cow_records_private_block_allocation_epoch(self):
+        manager = self._manager(initial_blocks=8, max_blocks=8)
+        source = manager.allocate_block()
+        source.token_count = 4
+        manager.register_block_hash(source, [1, 2, 3, 4])
+        manager.increment_ref(source.block_id)
+        table = manager.create_block_table("req-cow-epoch")
+        manager.add_block_to_table(table, source, 4)
+        assert table.block_epochs[0] > 0
+
+        cow_blocks, was_copied = manager.get_blocks_for_generation(table)
+
+        assert was_copied is True
+        assert (
+            table.block_epochs[0]
+            == manager._block_allocation_epochs[cow_blocks[0].block_id]
+        )
+        assert table.block_epochs[0] > 0
+        assert table.block_hashes == [None]
+        assert manager.release_table_for_eviction(table) == 1
+        assert cow_blocks[0].ref_count == 0
+
+    def test_hash_registration_updates_existing_table_snapshot(self):
+        manager = self._manager(initial_blocks=8, max_blocks=8)
+        block = manager.allocate_block()
+        table = manager.create_block_table("req-late-hash")
+        manager.add_block_to_table(table, block, 4)
+        assert table.block_hashes == [None]
+
+        manager.register_block_hash(block, [1, 2, 3, 4])
+
+        assert table.block_hashes == [block.block_hash]
+        assert table.block_epochs == [manager._block_allocation_epochs[block.block_id]]
+
+    def test_legacy_table_release_preserves_recycled_block_owner(self):
+        manager = self._manager(initial_blocks=8, max_blocks=8)
+        original = manager.allocate_block()
+        table = BlockTable(request_id="legacy")
+        table.block_ids.append(original.block_id)
+        table.num_tokens = 4
+        manager.free_block_queue.popleft_n(6)
+        assert manager.free_block(original.block_id) is True
+
+        replacement = manager.allocate_block()
+        assert replacement.block_id == original.block_id
+        replacement.block_hash = b"replacement"
+        table.block_epochs.append(
+            manager._block_allocation_epochs[replacement.block_id]
+        )
+        table.block_hashes.append(b"original")
+        table.block_epochs[0] = 0
+
+        assert manager.release_table_for_eviction(table) == 0
+        assert replacement.ref_count == 1
+
+    def test_release_returns_matching_claims_when_later_block_is_stale(self):
+        manager = self._manager(initial_blocks=8, max_blocks=8)
+        blocks = manager.get_new_blocks(2)
+        table = manager.create_block_table("req-partial-release")
+        for block in blocks:
+            manager.add_block_to_table(table, block, 4)
+        manager.register_block_hash(blocks[1], [5, 6, 7, 8])
+        manager.free_block_queue.popleft_n(5)
+        manager.free_block(blocks[1].block_id)
+
+        replacement = manager.allocate_block()
+        replacement.block_hash = b"replacement"
+
+        assert replacement.block_id == blocks[1].block_id
+        assert manager.release_table_for_eviction(table) == 1
+        assert blocks[0].ref_count == 0
+        assert replacement.ref_count == 1
+
+    def test_fork_rejects_stale_source_without_claiming_replacement(self):
+        manager = self._manager(initial_blocks=8, max_blocks=8)
+        original = manager.allocate_block()
+        source_table = manager.create_block_table("req-stale-fork")
+        manager.add_block_to_table(source_table, original, 4)
+        manager.clear()
+        replacement = manager.allocate_block()
+        assert replacement.block_id == original.block_id
+
+        with pytest.raises(ValueError, match="stale block table"):
+            manager.fork_block_table(source_table, "req-rejected-fork")
+        assert replacement.ref_count == 1

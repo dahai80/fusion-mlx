@@ -121,6 +121,7 @@ def _async_store_cache_worker(
     extra_key_token_start: int | None,
     extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None,
     prefix_id: str | None = None,
+    prefix_tokens: int | None = None,
 ) -> None:
     """Run store_cache + paged_cache cleanup off the inference thread.
 
@@ -178,17 +179,42 @@ def _async_store_cache_worker(
         )
         if block_table is None and self.paged_cache_manager is not None:
             block_table = self.paged_cache_manager.get_block_table(request_id)
+        original_block_ids = None
+        original_generation = None
         if prefix_id and block_table is not None:
-            pin = getattr(self.block_aware_cache, "pin_prefix", None)
+            # The pin owns one additional reference for each shared block;
+            # request cleanup still releases every original table reference.
+            original_block_ids = list(block_table.block_ids)
+            original_generation = getattr(block_table, "generation", None)
+            pin = getattr(self.block_aware_cache, "pin_named_prefix", None)
             if callable(pin):
-                if pin(prefix_id, block_table):
+                if pin(
+                    prefix_id,
+                    block_table,
+                    prefix_tokens=prefix_tokens,
+                    tokens=token_sequence_to_store,
+                    extra_keys=extra_keys,
+                    extra_key_token_start=extra_key_token_start,
+                    extra_key_ranges=extra_key_ranges,
+                ):
                     request = self.requests.get(request_id)
                     if request is not None:
                         request.prefix_id = prefix_id
                 else:
                     logger.warning("prefix pin failed for request %s", request_id)
         if block_table and self.paged_cache_manager is not None:
-            self.paged_cache_manager.release_for_eviction(block_table.block_ids)
+            self.paged_cache_manager.release_for_eviction(
+                list(
+                    original_block_ids
+                    if original_block_ids is not None
+                    else block_table.block_ids
+                ),
+                generation=(
+                    original_generation
+                    if original_block_ids is not None
+                    else getattr(block_table, "generation", None)
+                ),
+            )
         if self.block_aware_cache is not None:
             # release_for_eviction already decremented refs to 0; the cached
             # blocks must stay in the hash index for future prefix reuse.
@@ -673,10 +699,12 @@ def _align_minimax_m3_partial_cache_to_prefill_step(
 
     dropped_block_ids = block_table.block_ids[target_block_count:]
     if self.paged_cache_manager is not None:
-        for block_id in dropped_block_ids:
-            self.paged_cache_manager.free_block(block_id)
-    block_table.block_ids = block_table.block_ids[:target_block_count]
-    block_table.num_tokens = aligned_tokens
+        self.paged_cache_manager.truncate_table_for_eviction(
+            block_table, target_block_count, aligned_tokens
+        )
+    else:
+        block_table.block_ids = block_table.block_ids[:target_block_count]
+        block_table.num_tokens = aligned_tokens
 
     logger.debug(
         "MiniMax M3 partial cache aligned for %s: trimmed %d tokens, "

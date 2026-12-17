@@ -559,7 +559,9 @@ def _schedule_waiting(
             cache_to_use = None
             request.prompt_cache = None
             request.cached_tokens = 0
+            request.cached_prefix_tokens = 0
             request.remaining_tokens = request.prompt_token_ids
+            self._prefix_cache_prepared.discard(request.request_id)
             tokens_to_process = request.prompt_token_ids
         elif cache_to_use is not None:
             restore_cache = getattr(self.model, "restore_cache", None)

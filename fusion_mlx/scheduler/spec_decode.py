@@ -650,6 +650,8 @@ def spec_decode_step(
             completion_tokens=request.num_output_tokens,
             prompt_tokens=request.num_prompt_tokens,
             cached_tokens=request.cached_tokens,
+            cached_prefix_tokens=getattr(request, "cached_prefix_tokens", 0),
+            prefix_id=getattr(request, "prefix_id", None),
             finished=is_finished,
             finish_reason="stop" if is_eos else ("length" if is_length else None),
         )
@@ -916,6 +918,8 @@ def dflash_spec_step(
             completion_tokens=request.num_output_tokens,
             prompt_tokens=request.num_prompt_tokens,
             cached_tokens=request.cached_tokens,
+            cached_prefix_tokens=getattr(request, "cached_prefix_tokens", 0),
+            prefix_id=getattr(request, "prefix_id", None),
             finished=is_finished,
             finish_reason="stop" if is_eos else ("length" if is_length else None),
         )
@@ -1185,6 +1189,8 @@ def _emit_spec_tokens(
                 completion_tokens=request.num_output_tokens - 1,
                 prompt_tokens=request.num_prompt_tokens,
                 cached_tokens=request.cached_tokens,
+                cached_prefix_tokens=getattr(request, "cached_prefix_tokens", 0),
+                prefix_id=getattr(request, "prefix_id", None),
                 finished=False,
                 finish_reason=None,
             )
@@ -1204,6 +1210,8 @@ def _emit_spec_tokens(
             completion_tokens=request.num_output_tokens,
             prompt_tokens=request.num_prompt_tokens,
             cached_tokens=request.cached_tokens,
+            cached_prefix_tokens=getattr(request, "cached_prefix_tokens", 0),
+            prefix_id=getattr(request, "prefix_id", None),
             finished=True,
             finish_reason=finish_reason,
         )
@@ -1220,6 +1228,8 @@ def _emit_spec_tokens(
                 completion_tokens=request.num_output_tokens,
                 prompt_tokens=request.num_prompt_tokens,
                 cached_tokens=request.cached_tokens,
+                cached_prefix_tokens=getattr(request, "cached_prefix_tokens", 0),
+                prefix_id=getattr(request, "prefix_id", None),
                 finished=False,
                 finish_reason=None,
             )
