@@ -130,9 +130,7 @@ class TestStateShape:
     def test_v4_state_is_packed_2tuple(self):
         # V4: the state is a 2-tuple of packed (norms, indices) MSE states
         # trimmed to the cache offset — no fp16 slots.
-        tq = turboquant_cache_class(4).from_cache(
-            _populated_real_kv(), bits=4
-        )
+        tq = turboquant_cache_class(4).from_cache(_populated_real_kv(), bits=4)
         state = tq.state
         assert isinstance(state, tuple) and len(state) == 2
         norms, indices = state[0]
@@ -344,8 +342,12 @@ class TestUpstreamGlobalsRegistration:
         # module — the import-time hook must make every TQ class name
         # discoverable there, including the per-bits carriers.
         assert mlx_cache.__dict__.get("K8V4TurboQuantKVCache") is K8V4TurboQuantKVCache
-        assert mlx_cache.__dict__.get("TurboQuantKVCacheB4") is turboquant_cache_class(4)
-        assert mlx_cache.__dict__.get("TurboQuantKVCacheB3") is turboquant_cache_class(3)
+        assert mlx_cache.__dict__.get("TurboQuantKVCacheB4") is turboquant_cache_class(
+            4
+        )
+        assert mlx_cache.__dict__.get("TurboQuantKVCacheB3") is turboquant_cache_class(
+            3
+        )
 
     def test_registration_does_not_clobber_existing(self):
         # setdefault semantics — if a future upstream adds its own class

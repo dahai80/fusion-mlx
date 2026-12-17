@@ -211,9 +211,7 @@ class _TQPersistenceMixin:
         # changes the codec rotation and cannot be recovered at load.
         # Every production construction path (scheduler conversion,
         # memory-cache compression) uses seed=0.
-        return make_turboquant_kv_cache(
-            config.bits, config.mode, seed=0, source=cache
-        )
+        return make_turboquant_kv_cache(config.bits, config.mode, seed=0, source=cache)
 
     @classmethod
     def from_state(cls, state):

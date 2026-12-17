@@ -3,11 +3,12 @@
 
 import json
 from dataclasses import dataclass
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fusion_mlx.api.adapters.base import InternalResponse, StreamChunk
 from fusion_mlx.api.adapters.openai import OpenAIAdapter
-from fusion_mlx.api.openai_models import ChatCompletionRequest
+from fusion_mlx.api.openai_models import ChatCompletionRequest, Usage
 from fusion_mlx.usage_audit import append_usage_record, audit_from_completion_summary
 
 
@@ -172,3 +173,107 @@ class TestAuditGpuTiming:
         )
         rec = json.loads(next(iter(tmp_path.glob("usage-*.jsonl"))).read_text().strip())
         assert rec["cached_tokens"] == 10
+
+
+class TestReopenedBounds:
+    # 2026-12-15 audit: reasoning/completion upper clamp and nonnegative
+    # bounds were still missing at the final serving boundary.
+
+    def test_stream_reasoning_clamped_to_completion(self):
+        adapter = OpenAIAdapter()
+        chunk = StreamChunk(
+            text="",
+            finish_reason="stop",
+            is_last=True,
+            prompt_tokens=100,
+            completion_tokens=4,
+            reasoning_tokens=1000,
+        )
+        raw = adapter.format_stream_chunk(chunk, _request())
+        payload = json.loads(raw.removeprefix("data: ").strip())
+        details = payload["usage"]["completion_tokens_details"]
+        assert details["reasoning_tokens"] == 4
+
+    def test_stream_negative_reasoning_clamped_to_zero(self):
+        adapter = OpenAIAdapter()
+        chunk = StreamChunk(
+            text="",
+            finish_reason="stop",
+            is_last=True,
+            prompt_tokens=100,
+            completion_tokens=4,
+            reasoning_tokens=-3,
+        )
+        raw = adapter.format_stream_chunk(chunk, _request())
+        payload = json.loads(raw.removeprefix("data: ").strip())
+        # RFC-012 convention: absent split is omitted, never reported as 0.
+        assert "completion_tokens_details" not in payload["usage"]
+
+    def test_stamp_reasoning_split_clamps_tokenizer_overwrite(self):
+        # The chat.py post-adapter overwrite with the exact tokenizer count
+        # must stay inside 0..completion_tokens.
+        from fusion_mlx.api.openai.chat import _stamp_reasoning_split
+
+        class _Tok:
+            def encode(self, text):
+                return [0] * 1000
+
+        adapter = OpenAIAdapter()
+        response = InternalResponse(
+            text="done",
+            finish_reason="stop",
+            prompt_tokens=10,
+            completion_tokens=4,
+        )
+        resp = adapter.format_response(response, _request())
+        internal = SimpleNamespace(reasoning_content="thinking text")
+        engine = SimpleNamespace(_tokenizer=_Tok())
+        _stamp_reasoning_split(resp, internal, engine)
+        assert resp.usage.completion_tokens_details.reasoning_tokens == 4
+
+    def test_stamp_reasoning_split_leaves_existing_details_without_text(self):
+        from fusion_mlx.api.openai.chat import _stamp_reasoning_split
+        from fusion_mlx.api.openai_models import CompletionTokensDetails
+
+        adapter = OpenAIAdapter()
+        response = InternalResponse(
+            text="done",
+            finish_reason="stop",
+            prompt_tokens=10,
+            completion_tokens=4,
+        )
+        resp = adapter.format_response(response, _request())
+        resp.usage.completion_tokens_details = CompletionTokensDetails(
+            reasoning_tokens=2
+        )
+        internal = SimpleNamespace(reasoning_content=None)
+        engine = SimpleNamespace(_tokenizer=None)
+        _stamp_reasoning_split(resp, internal, engine)
+        assert resp.usage.completion_tokens_details.reasoning_tokens == 2
+
+    def test_usage_negative_tokens_clamped(self):
+        u = Usage(prompt_tokens=-1, completion_tokens=4)
+        assert u.prompt_tokens == 0
+        assert u.completion_tokens == 4
+        assert u.total_tokens == 4
+
+    def test_usage_negative_completion_clamped(self):
+        u = Usage(prompt_tokens=10, completion_tokens=-2)
+        assert u.completion_tokens == 0
+        assert u.total_tokens == 10
+
+    def test_audit_negative_tokens_clamped(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("fusion_mlx.usage_audit._USAGE_DIR", tmp_path)
+        append_usage_record(
+            model="m",
+            prompt_tokens=-1,
+            completion_tokens=-5,
+            cached_tokens=-5,
+            duration_s=0.5,
+            finish_reason="stop",
+        )
+        rec = json.loads(next(iter(tmp_path.glob("usage-*.jsonl"))).read_text().strip())
+        assert rec["prompt_tokens"] == 0
+        assert rec["completion_tokens"] == 0
+        assert rec["cached_tokens"] == 0
+        assert rec["total_tokens"] == 0
