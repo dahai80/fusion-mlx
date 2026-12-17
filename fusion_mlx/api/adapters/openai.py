@@ -330,8 +330,10 @@ class OpenAIAdapter(BaseAdapter):
                 # Tagged-prefix usage replaces automatic radix accounting and
                 # omits its hit/miss split to avoid mixing two cache domains.
                 _prompt_cache = {
-                    "prefix_cache_hit": chunk.prefix_cache_hit,
-                    "cached_prefix_tokens": chunk.cached_prefix_tokens,
+                    "prefix_cache_hit": getattr(chunk, "prefix_cache_hit", None),
+                    "cached_prefix_tokens": getattr(
+                        chunk, "cached_prefix_tokens", None
+                    ),
                 }
             # #1915 RFC-012 stage 1a: cached vs uncached prompt reported
             # separately (cached_tokens <= prompt_tokens, uncached is the
