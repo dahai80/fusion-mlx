@@ -123,7 +123,10 @@ jobs:
         # Shards normally finish in 5-15 min; the runner occasionally
         # hangs indefinitely (observed 30 min - 10.5 h). Cap so a hang
         # fails the shard instead of wedging the queue.
-        timeout-minutes: 60
+        # 2026-12-18: the degraded macos-latest fallback pool runs the
+        # rest shard in ~60 min; 60 min cap killed a completed tally at
+        # the wire. 90 min keeps the hang backstop with pool headroom.
+        timeout-minutes: 90
         steps:
             - name: Skip (no code changes)
               id: skipgate
