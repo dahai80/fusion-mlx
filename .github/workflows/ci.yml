@@ -124,9 +124,10 @@ jobs:
         # hangs indefinitely (observed 30 min - 10.5 h). Cap so a hang
         # fails the shard instead of wedging the queue.
         # 2026-12-18: the degraded macos-latest fallback pool runs the
-        # rest shard in ~60 min; 60 min cap killed a completed tally at
-        # the wire. 90 min keeps the hang backstop with pool headroom.
-        timeout-minutes: 90
+        # rest shard in ~60 min (rest2 41 min, rest ~100 min); the 60 min
+        # cap killed a completed tally at the wire and 90 min was still
+        # short. 180 min keeps the hang backstop with pool headroom.
+        timeout-minutes: 180
         steps:
             - name: Skip (no code changes)
               id: skipgate
