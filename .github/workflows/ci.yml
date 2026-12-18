@@ -209,7 +209,10 @@ jobs:
         # #1809 follow-up: always-run job, step-level skip (see test job).
         runs-on: macos-latest
         # core-shard-only job; normally <15 min. See test job timeout note.
-        timeout-minutes: 30
+        # 2026-12-18: the macos-latest fallback pool runs this shard in
+        # 25-30+ min under contention, hitting the 30 min cap (three runs
+        # cancelled at exactly 30 min). Match the shard jobs' 60 min cap.
+        timeout-minutes: 60
         steps:
             - name: Skip (no code changes)
               if: needs.changes.outputs.code != 'true'
