@@ -860,8 +860,6 @@ async def _stream_chat_generator(
         # Final chunk with finish_reason
         _final_prompt = prompt_tokens
         _final_cached = cached_tokens
-        if request.prefix_id:
-            _final_cached = cached_prefix_tokens
         if _ctx_scale_factor is not None:
             _final_prompt = int(prompt_tokens * _ctx_scale_factor)
             _final_cached = int(cached_tokens * _ctx_scale_factor)
