@@ -119,11 +119,15 @@ jobs:
         # status check, which permanently blocked docs/style-only PRs.
         # The skip decision moved to step level: on non-code changes the
         # job completes green with a single marker step.
-        runs-on: macos-15
+        runs-on: macos-latest
         # Shards normally finish in 5-15 min; the runner occasionally
         # hangs indefinitely (observed 30 min - 10.5 h). Cap so a hang
         # fails the shard instead of wedging the queue.
-        timeout-minutes: 60
+        # 2026-12-18: the degraded macos-latest fallback pool runs the
+        # rest shard in ~60 min (rest2 41 min, rest ~100 min); the 60 min
+        # cap killed a completed tally at the wire and 90 min was still
+        # short. 180 min keeps the hang backstop with pool headroom.
+        timeout-minutes: 180
         steps:
             - name: Skip (no code changes)
               id: skipgate
@@ -207,9 +211,12 @@ jobs:
                 python-version: ["3.11", "3.13"]
         needs: changes
         # #1809 follow-up: always-run job, step-level skip (see test job).
-        runs-on: macos-15
+        runs-on: macos-latest
         # core-shard-only job; normally <15 min. See test job timeout note.
-        timeout-minutes: 30
+        # 2026-12-18: the macos-latest fallback pool runs this shard in
+        # 25-30+ min under contention, hitting the 30 min cap (three runs
+        # cancelled at exactly 30 min). Match the shard jobs' 60 min cap.
+        timeout-minutes: 60
         steps:
             - name: Skip (no code changes)
               if: needs.changes.outputs.code != 'true'
@@ -245,7 +252,7 @@ jobs:
         # own detection/recovery bounds; the job timeout is the backstop.
         needs: changes
         # #1809 follow-up: always-run job, step-level skip (see test job).
-        runs-on: macos-15
+        runs-on: macos-latest
         timeout-minutes: 15
         steps:
             - name: Skip (no code changes)
@@ -284,7 +291,7 @@ jobs:
         # CI has no running server → gates skip gracefully (advisory contract).
         needs: changes
         # #1809 follow-up: always-run job, step-level skip (see test job).
-        runs-on: macos-15
+        runs-on: macos-latest
         # ADVISORY gate; normally <20 min. See test job timeout note.
         timeout-minutes: 30
         steps:
