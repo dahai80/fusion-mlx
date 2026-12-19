@@ -2608,7 +2608,19 @@ class EnginePool:
             # BEFORE get_engine would lazily load a fresh engine (a fresh
             # attach would mint a different generation anyway).
             if expected.expected_engine_generation:
-                pinned_entry = self.get_entry(self._adapter_key(model_id, adapter_path))
+                pinned_entry = None
+                if self._inplace_swap and adapter_path:
+                    # Mirror get_engine's in-place routing: with the flag on
+                    # and a live base, a digest-pinned adapter request is
+                    # served from the BASE resident engine (no derived
+                    # entry exists). Found by the #2018 real-model smoke.
+                    base_entry = self.get_entry(model_id)
+                    if base_entry is not None and base_entry.engine is not None:
+                        pinned_entry = base_entry
+                if pinned_entry is None:
+                    pinned_entry = self.get_entry(
+                        self._adapter_key(model_id, adapter_path)
+                    )
                 if (
                     pinned_entry is None
                     or pinned_entry.engine is None
