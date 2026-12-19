@@ -1773,6 +1773,12 @@ class EnginePool:
             engine = base_entry.engine
             model = getattr(engine, "_model", None)
             if model is None:
+                # VLM-classified engines (engine_type=vlm) keep the mlx
+                # module on _vlm_model, not _model. The swap only needs the
+                # nn.Module, so fall back before failing (found by the
+                # #2018 real-model smoke: Qwen3.5-0.8B loads as VLM).
+                model = getattr(engine, "_vlm_model", None)
+            if model is None:
                 raise RuntimeError(
                     f"in-place swap: base engine {base_model_id} has no _model"
                 )
