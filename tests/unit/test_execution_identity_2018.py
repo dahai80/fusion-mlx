@@ -208,3 +208,389 @@ async def test_get_engine_with_identity_rejects_replaced_entry_and_releases(
     entry = pool.get_entry("race")
     assert entry.in_use == 0
     pool.capture_execution_identity = original_capture
+
+
+def _adapter_dir(tmp_path, payload: bytes):
+    (tmp_path / "adapter_config.json").write_text("{}")
+    (tmp_path / "adapters.safetensors").write_bytes(payload)
+    return str(tmp_path)
+
+
+class _FakeWeight:
+    def __init__(self):
+        self.nbytes = 4
+
+
+@pytest.fixture
+def adapter_pool(monkeypatch):
+    monkeypatch.setattr(
+        "fusion_mlx.adapter.pool.mx.load",
+        lambda path: {"w": _FakeWeight()},
+    )
+    monkeypatch.setattr("fusion_mlx.adapter.pool.mx.eval", lambda *values: None)
+    from fusion_mlx.adapter.pool import AdapterPool
+
+    return AdapterPool()
+
+
+@pytest.mark.asyncio
+async def test_cached_same_path_rewrite_rejects_old_digest(adapter_pool, tmp_path):
+    first = b"adapter-a"
+    adapter_dir = _adapter_dir(tmp_path, first)
+    old_digest = hashlib.sha256(first).hexdigest()
+    loaded = await adapter_pool.get_adapter("base", adapter_dir)
+    assert loaded.adapter_sha256 == old_digest
+    (tmp_path / "adapters.safetensors").write_bytes(b"adapter-b")
+    with pytest.raises(ExecutionIdentityMismatch) as exc:
+        await adapter_pool.get_adapter(
+            "base", adapter_dir, expected_adapter_sha256=old_digest
+        )
+    assert exc.value.field == "adapter_sha256"
+
+
+@pytest.mark.asyncio
+async def test_matching_digest_cache_hit_succeeds(adapter_pool, tmp_path):
+    payload = b"adapter-good"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    first = await adapter_pool.get_adapter("base", adapter_dir)
+    again = await adapter_pool.get_adapter(
+        "base", adapter_dir, expected_adapter_sha256=digest
+    )
+    assert again is first
+
+
+@pytest.mark.asyncio
+async def test_malformed_expected_digest_rejected(adapter_pool, tmp_path):
+    adapter_dir = _adapter_dir(tmp_path, b"adapter-x")
+    with pytest.raises(ExecutionIdentityMismatch):
+        await adapter_pool.get_adapter(
+            "base", adapter_dir, expected_adapter_sha256="NOTHEX"
+        )
+
+
+@pytest.mark.asyncio
+async def test_legacy_get_adapter_without_expectation_unchanged(
+    adapter_pool, tmp_path
+):
+    adapter_dir = _adapter_dir(tmp_path, b"adapter-legacy")
+    loaded = await adapter_pool.get_adapter("base", adapter_dir)
+    (tmp_path / "adapters.safetensors").write_bytes(b"rewritten")
+    cached = adapter_pool.get("base", adapter_dir)
+    assert cached is loaded
+
+
+def _register_base_and_derived(pool, tmp_path, adapter_dir, payload):
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    base_engine = _mock_engine()
+    derived_engine = _mock_engine()
+    pool.register_engine("base", base_engine, model_path=str(model_dir))
+    derived_key = pool._adapter_key("base", adapter_dir)
+    pool.register_engine(derived_key, derived_engine, model_path=str(model_dir))
+    derived_entry = pool.get_entry(derived_key)
+    derived_entry.base_model_id = "base"
+    derived_entry.adapter_path = adapter_dir
+    return base_engine, derived_engine, derived_key
+
+
+@pytest.mark.asyncio
+async def test_derived_expected_adapter_mismatch_rejects_before_generation(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"derived-weights"
+    adapter_dir = _adapter_dir(tmp_path / "ad" if False else tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    base_engine, derived_engine, derived_key = _register_base_and_derived(
+        pool, tmp_path, adapter_dir, payload
+    )
+    old_digest = hashlib.sha256(payload).hexdigest()
+    (tmp_path / "adapters.safetensors").write_bytes(b"tampered")
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    with pytest.raises(ExecutionIdentityMismatch) as exc:
+        await pool.get_engine_with_identity(
+            "base",
+            adapter_path=adapter_dir,
+            expected=ExpectedExecutionIdentity(
+                expected_adapter_sha256=old_digest
+            ),
+        )
+    assert exc.value.field == "adapter_sha256"
+    assert pool.get_entry(derived_key).in_use == 0
+
+
+@pytest.mark.asyncio
+async def test_derived_expected_identity_returns_actual_adapter_digest(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"derived-weights-ok"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    base_engine, derived_engine, derived_key = _register_base_and_derived(
+        pool, tmp_path, adapter_dir, payload
+    )
+    digest = hashlib.sha256(payload).hexdigest()
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    engine, identity = await pool.get_engine_with_identity(
+        "base",
+        adapter_path=adapter_dir,
+        expected=ExpectedExecutionIdentity(
+            expected_adapter_sha256=digest
+        ),
+    )
+    assert engine is derived_engine
+    assert identity.adapter_sha256 == digest
+    base_entry = pool.get_entry("base")
+    assert identity.base_engine_generation == base_entry.generation
+    await pool.release_engine("base", adapter_path=adapter_dir)
+
+
+class _FakeSwap:
+    instances = []
+
+    def __init__(self, model, adapter_path):
+        self.model = model
+        self.adapter_path = adapter_path
+        self.applied = 0
+        self.restored = 0
+        _FakeSwap.instances.append(self)
+
+    def apply(self):
+        self.applied += 1
+
+    def restore(self):
+        self.restored += 1
+
+
+@pytest.mark.asyncio
+async def test_inplace_mismatch_rejected_before_swap(pool, adapter_pool, tmp_path, monkeypatch):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"inplace-weights"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._inplace_swap = True
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    engine = _mock_engine()
+    engine._model = object()
+    pool.register_engine("base", engine, model_path=str(model_dir))
+    _FakeSwap.instances = []
+    monkeypatch.setattr(
+        "fusion_mlx.adapter.weight_swap.InPlaceLoRASwap", _FakeSwap
+    )
+    old_digest = hashlib.sha256(payload).hexdigest()
+    (tmp_path / "adapters.safetensors").write_bytes(b"tampered-inplace")
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    with pytest.raises(ExecutionIdentityMismatch):
+        await pool.get_engine_with_identity(
+            "base",
+            adapter_path=adapter_dir,
+            expected=ExpectedExecutionIdentity(
+                expected_adapter_sha256=old_digest
+            ),
+        )
+    assert all(s.applied == 0 for s in _FakeSwap.instances)
+    assert pool.get_entry("base").in_use == 0
+
+
+@pytest.mark.asyncio
+async def test_inplace_identity_captured_before_swap_unlock(pool, adapter_pool, tmp_path, monkeypatch):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"inplace-weights-ok"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._inplace_swap = True
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    engine = _mock_engine()
+    engine._model = object()
+    pool.register_engine("base", engine, model_path=str(model_dir))
+    _FakeSwap.instances = []
+    monkeypatch.setattr(
+        "fusion_mlx.adapter.weight_swap.InPlaceLoRASwap", _FakeSwap
+    )
+    digest = hashlib.sha256(payload).hexdigest()
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    got_engine, identity = await pool.get_engine_with_identity(
+        "base",
+        adapter_path=adapter_dir,
+        expected=ExpectedExecutionIdentity(
+            expected_adapter_sha256=digest
+        ),
+    )
+    assert got_engine is engine
+    assert identity.adapter_sha256 == digest
+    assert identity.engine_generation == pool.get_entry("base").generation
+    assert len(_FakeSwap.instances) == 1
+    assert _FakeSwap.instances[0].applied == 1
+    assert pool.get_entry("base").in_use == 1
+    await pool.release_engine("base", adapter_path=adapter_dir)
+
+
+@pytest.mark.asyncio
+async def test_verified_load_requires_resident_base(pool, tmp_path):
+    adapter_dir = _adapter_dir(tmp_path, b"payload")
+    from fusion_mlx.pool.execution_identity import ExecutionIdentityMismatch as M
+
+    with pytest.raises(M) as exc:
+        await pool.load_adapter_with_identity(
+            "ghost", adapter_dir, hashlib.sha256(b"payload").hexdigest()
+        )
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_verified_load_mismatch_fails_before_eviction(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    adapter_dir = _adapter_dir(tmp_path, b"resident-payload")
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    await adapter_pool.get_adapter("base", adapter_dir)
+    stale = hashlib.sha256(b"different").hexdigest()
+    with pytest.raises(ExecutionIdentityMismatch):
+        await pool.load_adapter_with_identity("base", adapter_dir, stale)
+    assert adapter_pool.get("base", adapter_dir) is not None
+
+
+@pytest.mark.asyncio
+async def test_verified_load_active_lease_refused(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    adapter_dir = _adapter_dir(tmp_path, b"leased-payload")
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    pool.get_entry("base").in_use = 1
+    digest = hashlib.sha256(b"leased-payload").hexdigest()
+    with pytest.raises(ExecutionIdentityMismatch) as exc:
+        await pool.load_adapter_with_identity(
+            "base", adapter_dir, digest, reload=True
+        )
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_verified_load_idle_reload_replaces_stale(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"fresh-payload"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    await adapter_pool.get_adapter("base", adapter_dir)
+    (tmp_path / "adapters.safetensors").write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    identity = await pool.load_adapter_with_identity(
+        "base", adapter_dir, digest, reload=True
+    )
+    assert identity.adapter_sha256 == digest
+    assert identity.model_id == "base"
+    assert identity.engine_generation == pool.get_entry("base").generation
+
+
+@pytest.mark.asyncio
+async def test_verified_load_no_reload_stale_refused(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    adapter_dir = _adapter_dir(tmp_path, b"stale-payload")
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    await adapter_pool.get_adapter("base", adapter_dir)
+    (tmp_path / "adapters.safetensors").write_bytes(b"rewritten-payload")
+    stale = hashlib.sha256(b"stale-payload").hexdigest()
+    with pytest.raises(ExecutionIdentityMismatch):
+        await pool.load_adapter_with_identity(
+            "base", adapter_dir, stale, reload=False
+        )
+
+
+def _load_route_app(monkeypatch, pool):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from fusion_mlx.admin.adapter_pool_route import router
+    from fusion_mlx.admin.auth import require_admin
+    import fusion_mlx.admin.adapter_pool_route as route_mod
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[require_admin] = lambda: True
+    monkeypatch.setattr(route_mod, "_get_engine_pool", lambda: pool)
+    return TestClient(app)
+
+
+@pytest.mark.asyncio
+async def test_admin_load_endpoint_returns_identity(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"endpoint-payload"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    digest = hashlib.sha256(payload).hexdigest()
+    client = _load_route_app(monkeypatch, pool)
+    response = client.post(
+        "/api/adapters/load",
+        json={
+            "base_model_id": "base",
+            "adapter_path": adapter_dir,
+            "expected_adapter_sha256": digest,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["execution_identity"]["adapter_sha256"] == digest
+
+
+@pytest.mark.asyncio
+async def test_admin_load_endpoint_mismatch_is_409(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    adapter_dir = _adapter_dir(tmp_path, b"endpoint-payload")
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    client = _load_route_app(monkeypatch, pool)
+    response = client.post(
+        "/api/adapters/load",
+        json={
+            "base_model_id": "base",
+            "adapter_path": adapter_dir,
+            "expected_adapter_sha256": "a" * 64,
+        },
+    )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["error"]["code"] == "execution_identity_mismatch"
