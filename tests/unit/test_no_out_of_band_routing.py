@@ -210,6 +210,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         "FUSION_MLX_REAL_MODEL_TESTS",
         # Share-upload credential (share/). Auth material, not routing.
         "FUSION_MLX_SHARE_KEY",
+        # #2001: internal service-to-service shared key (middleware/
+        # internal_key.py). Auth material for the internal-key middleware,
+        # not routing: it gates access to internal endpoints and never
+        # changes which model loads or which parser fires.
+        "FUSION_MLX_INTERNAL_KEY",
         "FUSION_MLX_PACE_TRAINING_RATE",
         "FUSION_MLX_PACE_TRAINING_BURST",
         # #1711: host memory reserve for the enforcer's pressure floor
