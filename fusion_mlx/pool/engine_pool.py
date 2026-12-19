@@ -2733,13 +2733,10 @@ class EnginePool:
         leased = base_entry.in_use > 0 or (
             derived_entry is not None and derived_entry.in_use > 0
         )
-        staged = self._adapter_delta_pool
-        resident = staged.get(base_model_id, adapter_path) if staged else None
-        if resident is not None and resident.adapter_sha256 == actual_digest:
-            identity = self.capture_execution_identity(
-                requested_model_id=base_model_id, adapter_path=adapter_path
-            )
-            return identity
+        # Lease refusal must precede the resident cache hit: a matching
+        # resident delta means nothing would be replaced, but the contract
+        # is fail-closed — ANY verified reload during an active lease is
+        # refused (found by the #2018 real-model smoke step 7).
         if leased:
             raise ExecutionIdentityMismatch(
                 field="engine_generation",
@@ -2748,6 +2745,13 @@ class EnginePool:
                     "an active lease; verified reload requires an idle base"
                 ),
             )
+        staged = self._adapter_delta_pool
+        resident = staged.get(base_model_id, adapter_path) if staged else None
+        if resident is not None and resident.adapter_sha256 == actual_digest:
+            identity = self.capture_execution_identity(
+                requested_model_id=base_model_id, adapter_path=adapter_path
+            )
+            return identity
         if not reload:
             raise ExecutionIdentityMismatch(
                 field="adapter_sha256",
