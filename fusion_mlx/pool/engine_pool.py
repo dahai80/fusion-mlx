@@ -21,6 +21,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -58,6 +59,13 @@ from ..scheduler._contention import pool_shared, set_pool_shared
 from ..utils.proc_memory import get_phys_footprint
 from .lock_order import TrackedAsyncLock, TrackedThreadLock
 from .model_discovery import DiscoveredModel, discover_models, format_size
+from .execution_identity import (
+    ExpectedExecutionIdentity,
+    ExecutionIdentity,
+    ExecutionIdentityMismatch,
+    canonical_model_identity,
+    new_engine_generation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +212,11 @@ class EngineEntry:
     runtime_settings_signature: tuple[tuple[str, str], ...] | None = None
     adapter_path: str | None = None  # LoRA adapter path for derived adapter entries
     base_model_id: str | None = None  # Base model_id for derived adapter entries
+    # #2018: opaque per-attach engine generation token. Assigned on every
+    # successful engine attach, cleared on every detach. Identity capture
+    # uses it to detect a replaced/unloaded engine between acquisition and
+    # capture.
+    generation: str = ""
 
 
 @dataclass
@@ -2421,6 +2434,154 @@ class EnginePool:
             if settle_pre is not None:
                 await self._settle_unloaded_engine(entry_key, settle_pre)
 
+    def capture_execution_identity(
+        self,
+        requested_model_id: str,
+        adapter_path: str | None = None,
+        engine: object | None = None,
+        expected: ExpectedExecutionIdentity | None = None,
+    ) -> ExecutionIdentity:
+        """Capture the execution identity of a live resident entry (#2018).
+
+        Fails closed with ExecutionIdentityMismatch (HTTP 409 semantics)
+        when the entry is not a live, non-alias resident engine, or when
+        any supplied expected value does not match.
+        """
+        if expected is not None:
+            expected.validate_syntax()
+        entry = self.get_entry(requested_model_id)
+        if entry is None:
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=f"model {requested_model_id!r} is not registered in the pool",
+            )
+        if entry.engine is None:
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=(
+                    f"model {requested_model_id!r} is registered but has no "
+                    "loaded engine; loaded-engine identity cannot be proven"
+                ),
+            )
+        if entry.generation == "":
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=f"model {requested_model_id!r} has no engine generation",
+            )
+        if entry.alias_of:
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=(
+                    f"model {requested_model_id!r} is an alias of "
+                    f"{entry.alias_of!r}; capture the canonical entry instead"
+                ),
+            )
+        if engine is not None and entry.engine is not engine:
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=(
+                    f"model {requested_model_id!r} engine was replaced between "
+                    "acquisition and identity capture"
+                ),
+            )
+        if expected is not None and expected.expected_engine_generation:
+            if entry.generation != expected.expected_engine_generation:
+                raise ExecutionIdentityMismatch(
+                    field="engine_generation",
+                    reason=(
+                        "resident engine generation does not match the "
+                        "expected generation (engine reloaded?)"
+                    ),
+                )
+        canonical_path, snapshot_revision = canonical_model_identity(entry.model_path)
+        if expected is not None and expected.expected_model_path:
+            if canonical_path != str(Path(expected.expected_model_path).expanduser().resolve()):
+                raise ExecutionIdentityMismatch(
+                    field="model_path",
+                    reason=(
+                        f"resident model path {canonical_path} does not match "
+                        f"expected {expected.expected_model_path}"
+                    ),
+                )
+        if expected is not None and expected.expected_snapshot_revision is not None:
+            if snapshot_revision != expected.expected_snapshot_revision:
+                raise ExecutionIdentityMismatch(
+                    field="snapshot_revision",
+                    reason=(
+                        f"resident snapshot revision {snapshot_revision!r} does "
+                        f"not match expected {expected.expected_snapshot_revision!r}"
+                    ),
+                )
+        base_generation: str | None = None
+        resolved_adapter_path: str | None = None
+        adapter_digest: str | None = None
+        if entry.base_model_id:
+            base_entry = self.get_entry(entry.base_model_id)
+            if base_entry is not None and base_entry.generation:
+                base_generation = base_entry.generation
+        if adapter_path:
+            resolved_adapter_path = str(Path(adapter_path).expanduser().resolve())
+        identity = ExecutionIdentity(
+            model_id=requested_model_id,
+            model_path=canonical_path,
+            snapshot_revision=snapshot_revision,
+            engine_generation=entry.generation,
+            base_engine_generation=base_generation,
+            adapter_path=resolved_adapter_path,
+            adapter_sha256=adapter_digest,
+        )
+        logger.info(
+            "execution-identity: captured model=%s generation=%s adapter=%s",
+            requested_model_id,
+            identity.engine_generation,
+            resolved_adapter_path or "-",
+        )
+        return identity
+
+    async def get_engine_with_identity(
+        self,
+        model_id: str,
+        force_lm: bool = False,
+        runtime_settings: object | None = None,
+        adapter_path: str | None = None,
+        expected: ExpectedExecutionIdentity | None = None,
+    ) -> tuple[BaseEngine, ExecutionIdentity]:
+        """Acquire a leased engine and its execution identity (#2018).
+
+        Delegates to get_engine(_lease=True), captures identity while the
+        lease is held, and releases exactly once if capture fails.
+        """
+        if expected is not None:
+            expected.validate_syntax()
+        engine = await self.get_engine(
+            model_id,
+            force_lm=force_lm,
+            _lease=True,
+            runtime_settings=runtime_settings,
+            adapter_path=adapter_path,
+        )
+        try:
+            entry = self.get_entry(model_id)
+            identity = self.capture_execution_identity(
+                requested_model_id=model_id,
+                adapter_path=adapter_path,
+                engine=engine,
+                expected=expected,
+            )
+            if entry is not None and entry.engine is engine:
+                if entry.generation != identity.engine_generation:
+                    raise ExecutionIdentityMismatch(
+                        field="engine_generation",
+                        reason=(
+                            "engine generation changed between acquisition "
+                            "and identity capture"
+                        ),
+                    )
+        except Exception:
+            await self.release_engine(model_id, adapter_path=adapter_path)
+            raise
+        return engine, identity
+
     async def unload_if_idle_unpinned(self, model_id: str) -> bool:
         """Unload a loaded engine only when it is idle and not pinned."""
         # Detach + settle both OUTSIDE the lock. _detach_engine awaits
@@ -2548,6 +2709,12 @@ class EnginePool:
             entry.alias_of = alias_of
         if engine is not None:
             entry.engine = engine
+            entry.generation = new_engine_generation()
+            logger.info(
+                "execution-identity: attached engine for %s generation=%s",
+                model_id,
+                entry.generation,
+            )
             entry.last_access = time.time()
             entry.loaded_at = entry.last_access
             self._current_model_memory += entry.estimated_size
@@ -2597,6 +2764,7 @@ class EnginePool:
             # relied solely on Python GC which is nondeterministic)
             self._stop_engine_now(entry, model_id)
             entry.engine = None
+            entry.generation = ""
             entry.last_access = 0.0
             entry.loaded_at = 0.0
             # Mirror register_engine (+) / unload_engine_async (-): keep the pool's
@@ -2921,6 +3089,7 @@ class EnginePool:
             )
         engine_being_detached = entry.engine
         entry.engine = None
+        entry.generation = ""
         # Alias entries (registered under an alternate spelling of the same
         # model, e.g. repo-id vs flattened cache-key) share this engine
         # object. Leaving the stopped engine attached to them made get_engine
@@ -2932,6 +3101,7 @@ class EnginePool:
                 continue
             if other.engine is engine_being_detached:
                 other.engine = None
+                other.generation = ""
                 other.last_access = 0.0
                 other.loaded_at = 0.0
                 cleared_alias_refs.append(mid)
@@ -4223,6 +4393,12 @@ class EnginePool:
                 )
 
             entry.engine = engine
+            entry.generation = new_engine_generation()
+            logger.info(
+                "execution-identity: attached engine for %s generation=%s",
+                model_id,
+                entry.generation,
+            )
             entry.last_access = time.time()
             entry.loaded_at = entry.last_access
             _mark_pool_shared_if_multi(self._entries)
