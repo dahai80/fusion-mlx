@@ -26,23 +26,82 @@ from __future__ import annotations
 
 import bisect
 import copy
+import inspect
 import json
 import logging
 import math
 import os
 import struct
 import threading
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Rapid-MLX rename debt: ops dashboards and tests reference the
+# historical "vllm_mlx.memory_cache" logger name. Register the SAME
+# Logger object under the legacy name so level changes (and caplog
+# filtering) on either name affect one logger.
+logging.Logger.manager.loggerDict["vllm_mlx.memory_cache"] = logger
+
 # Constants
 _BYTES_PER_MB = 1024 * 1024
 _DEFAULT_MEMORY_PERCENT = 0.20  # 20% of available RAM
 _MIN_MEMORY_BYTES = 100 * _BYTES_PER_MB  # Minimum 100MB
 _MAX_ENTRIES_FALLBACK = 50  # Fallback if memory detection fails
+# Conservative bootstrap throughput for the first entry's forward-looking
+# abort estimate: a too-large entry-0 must trip the deadline predicate
+# BEFORE its (uninterruptible) save_prompt_cache call starts, not after.
+_BOOTSTRAP_SAVE_BYTES_PER_SEC = 150 * _BYTES_PER_MB
+
+
+def _adapt_should_abort(should_abort):
+    """Normalize a caller-supplied deadline predicate to a common shape.
+
+    Accepts ``None`` or a callable in any of these shapes and returns a
+    callable taking a single positional ``predicted_sec`` (or ``None``):
+
+    * zero-arg — called with no args;
+    * one positional / ``*args`` — called positionally;
+    * keyword-only or ``**kwargs`` — called by keyword.
+    """
+    if should_abort is None:
+        return None
+    try:
+        sig = inspect.signature(should_abort)
+    except (TypeError, ValueError):
+        return should_abort
+    params = list(sig.parameters.values())
+    has_positional = any(
+        p.kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        or p.kind is inspect.Parameter.VAR_POSITIONAL
+        for p in params
+    )
+    if has_positional:
+
+        def _positional(predicted_sec: float = 0.0) -> bool:
+            return bool(should_abort(predicted_sec))
+
+        return _positional
+    has_keyword = any(
+        p.kind is inspect.Parameter.KEYWORD_ONLY
+        or p.kind is inspect.Parameter.VAR_KEYWORD
+        for p in params
+    )
+    if has_keyword:
+
+        def _keyword(predicted_sec: float = 0.0) -> bool:
+            return bool(should_abort(predicted_sec=predicted_sec))
+
+        return _keyword
+
+    def _zero_arg(_predicted_sec: float = 0.0) -> bool:
+        return bool(should_abort())
+
+    return _zero_arg
 
 
 def _safetensors_is_complete(path: str) -> bool:
@@ -120,20 +179,20 @@ def _safetensors_cache_classes(path: str) -> list[str]:
     """Read mlx-lm cache class names from a safetensors prompt-cache file.
 
     ``mlx_lm.models.cache.save_prompt_cache`` writes per-layer class names
-    under metadata keys of the form ``"2.{layer_idx}"``. This reads them
+    under metadata keys of the form ``"1.{layer_idx}"``. This reads them
     back without instantiating the cache — needed to gate disk-cache
     loading on cache-type compatibility (see Bug B in #198).
 
     Returns ``[]`` if the file is unreadable, has no metadata, or has no
-    ``2.*`` keys. The caller treats ``[]`` as "permissive — assume
+    ``1.*`` keys. The caller treats ``[]`` as "permissive — assume
     ``KVCache``" for backward compat with files saved before the
     in-index ``cache_types`` field existed; that's safe today because
-    every mlx-lm version we depend on writes the ``2.*`` metadata, so
+    every mlx-lm version we depend on writes the ``1.*`` metadata, so
     an actually-quantized file always yields a non-empty list. If a
     future mlx-lm changes the metadata key layout this will silently
     misclassify quantized files as KVCache and re-expose Bug A — emit
     a one-time WARNING when the metadata block exists but yields no
-    ``2.*`` keys, so format drift is at least visible in logs.
+    ``1.*`` keys, so format drift is at least visible in logs.
     """
     parsed = _read_safetensors_header(path)
     if parsed is None:
@@ -143,22 +202,31 @@ def _safetensors_cache_classes(path: str) -> list[str]:
     if not isinstance(meta, dict):
         return []
     layer_classes: dict[int, str] = {}
-    for k, v in meta.items():
-        if not isinstance(k, str) or not k.startswith("2."):
-            continue
-        try:
-            idx = int(k.split(".", 1)[1])
-        except (IndexError, ValueError):
-            continue
-        if isinstance(v, str) and v:
-            layer_classes[idx] = v
+    # mlx_lm writes the per-layer cache CLASS name under "1.{layer_idx}"
+    # (verified against mlx-lm's save_prompt_cache: a quantized entry has
+    # "1.0": "QuantizedKVCache" while "2.*" keys describe the state
+    # structure, not the class). The original "2.*" scan matched nothing
+    # and silently fell back to the permissive empty-list path, so legacy
+    # quantized entries were accepted under a plain config (#198 BUG B).
+    for prefix in ("1.", "2."):
+        if layer_classes:
+            break
+        for k, v in meta.items():
+            if not isinstance(k, str) or not k.startswith(prefix):
+                continue
+            try:
+                idx = int(k.split(".", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            if isinstance(v, str) and v:
+                layer_classes[idx] = v
     if not layer_classes and meta:
         # Header has metadata but no recognizable per-layer class keys —
         # likely a future mlx-lm format change. Surface it so the cause
         # is diagnosable without parsing the safetensors by hand.
         logger.warning(
             f"[cache_persist] {path}: safetensors __metadata__ present "
-            f"but no '2.*' cache-class keys found "
+            f"but no '1.*' cache-class keys found "
             f"(meta_keys={sorted(meta)[:8]}...) — assuming plain KVCache; "
             f"if this file was actually quantized, the entry may crash "
             f"the scheduler at fetch (#198 BUG A)"
@@ -298,9 +366,16 @@ def estimate_kv_cache_memory(cache: list[Any]) -> int:
                 total_bytes += _array_memory(arr)
             continue
         elif hasattr(layer_cache, "state") and not isinstance(layer_cache, dict):
-            # Cache with state property returning (keys, values)
+            # Cache with state property returning (keys, values). Restored
+            # mlx_lm caches (load_prompt_cache) return a 3-tuple
+            # (keys, values, offset) — index instead of unpacking so the
+            # offset element doesn't raise ValueError and zero the estimate.
             try:
-                keys, values = layer_cache.state
+                state = layer_cache.state
+                if isinstance(state, (tuple, list)) and len(state) >= 2:
+                    keys, values = state[0], state[1]
+                else:
+                    keys, values = state
                 total_bytes += _array_memory(keys)
                 total_bytes += _array_memory(values)
             except (TypeError, ValueError):
@@ -390,6 +465,10 @@ class CacheStats:
     current_memory_bytes: int = 0
     max_memory_bytes: int = 0
     entry_count: int = 0
+    # Cumulative disk-persistence counters (Prometheus contract: never
+    # decrease in-process — clear()/reset_stats() carry them over).
+    load_skipped: int = 0
+    save_drift_drops: int = 0
 
     @property
     def hit_rate(self) -> float:
@@ -413,6 +492,8 @@ class CacheStats:
             "max_memory_mb": round(self.max_memory_bytes / _BYTES_PER_MB, 2),
             "memory_utilization": round(self.memory_utilization, 4),
             "entry_count": self.entry_count,
+            "load_skipped": self.load_skipped,
+            "save_drift_drops": self.save_drift_drops,
         }
 
 
@@ -433,6 +514,116 @@ class _CacheEntry:
             cache=cache,
             memory_bytes=memory,
         )
+
+
+def _fsync_dir(path: str) -> None:
+    """fsync a directory so a subsequent rename commits its contents.
+
+    Covers directory metadata only; pair with :func:`_fsync_file` for
+    file bodies. Raises OSError on platforms/mounts that cannot fsync
+    directories — callers treat that as non-fatal.
+    """
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_file(path: str) -> None:
+    """fsync a file body to disk (R8-M7: directory fsync alone does not
+    flush file data). Raises OSError on non-fsyncable filesystems."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+# R10-D v3 tokens.bin framing: [magic 8][token_count u32][uuid_len u32]
+# [uuid ascii][int32 payload]. The per-save uuid ties every sidecar to
+# its index.json, so a file left over from an earlier interrupted save
+# can never be paired with a newer index (multi-cycle drift).
+_TOKENS_MAGIC = b"RMTKBIN1"
+_TOKENS_HEADER_FIXED_LEN = 8 + 4 + 4
+
+
+def _write_tokens_bin(path: str, tokens, save_uuid: str) -> None:
+    import array as _array
+
+    arr = _array.array("i", tokens)
+    with open(path, "wb") as f:
+        f.write(_TOKENS_MAGIC)
+        f.write(struct.pack("<II", len(tokens), len(save_uuid)))
+        f.write(save_uuid.encode("ascii"))
+        arr.tofile(f)
+
+
+def _peek_tokens_bin_header(path: str) -> tuple[int | None, str, str]:
+    """Read a v3 tokens.bin header without loading the payload.
+
+    Returns ``(token_count, save_uuid, reason)``. ``reason`` is empty
+    when the framing is intact; otherwise it names the defect
+    (``bad-magic`` / ``short-uuid`` / ``length-mismatch`` / payload size
+    drift incl. trailing garbage). ``token_count`` may be ``None`` when
+    the header itself is unreadable.
+    """
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(_TOKENS_HEADER_FIXED_LEN)
+            if len(head) < _TOKENS_HEADER_FIXED_LEN or not head.startswith(
+                _TOKENS_MAGIC
+            ):
+                return None, "", "bad-magic"
+            token_count, uuid_len = struct.unpack("<II", head[len(_TOKENS_MAGIC) :])
+            uuid_bytes = f.read(uuid_len)
+            if len(uuid_bytes) != uuid_len:
+                return token_count, "", "short-uuid"
+            save_uuid = uuid_bytes.decode("ascii", errors="replace")
+        expected_size = _TOKENS_HEADER_FIXED_LEN + uuid_len + max(token_count, 0) * 4
+        if token_count < 0 or size != expected_size:
+            return token_count, save_uuid, "length-mismatch"
+        return token_count, save_uuid, ""
+    except OSError:
+        return None, "", "unreadable"
+
+
+def _load_tokens_bin_payload(path: str) -> tuple[int, str, list] | None:
+    """Read a v3 tokens.bin and return ``(token_count, save_uuid, tokens)``.
+
+    Loader-side reader — deliberately separate from the save-side
+    :func:`_peek_tokens_bin_header` so the two can be exercised
+    independently. Returns ``None`` when the framing is corrupt: bad
+    magic, truncated header/uuid/payload, or an extent mismatch
+    (including trailing garbage past the declared payload).
+    """
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(_TOKENS_HEADER_FIXED_LEN)
+            if len(head) < _TOKENS_HEADER_FIXED_LEN or not head.startswith(
+                _TOKENS_MAGIC
+            ):
+                return None
+            token_count, uuid_len = struct.unpack("<II", head[len(_TOKENS_MAGIC) :])
+            if token_count < 0:
+                return None
+            uuid_bytes = f.read(uuid_len)
+            if len(uuid_bytes) != uuid_len:
+                return None
+            payload = f.read(token_count * 4)
+            if len(payload) != token_count * 4:
+                return None
+        if size != _TOKENS_HEADER_FIXED_LEN + uuid_len + token_count * 4:
+            return None
+        import array as _array
+
+        arr = _array.array("i")
+        arr.frombytes(payload)
+        return token_count, uuid_bytes.decode("ascii", errors="replace"), list(arr)
+    except OSError:
+        return None
 
 
 def _trim_cache_offset(cache: list[Any], trim_by: int) -> list[Any]:
@@ -1127,7 +1318,11 @@ class MemoryAwarePrefixCache:
             self._entries.clear()
             self._sorted_keys.clear()
             self._current_memory = 0
-            self._stats = CacheStats(max_memory_bytes=self._max_memory)
+            self._stats = CacheStats(
+                max_memory_bytes=self._max_memory,
+                load_skipped=self._stats.load_skipped,
+                save_drift_drops=self._stats.save_drift_drops,
+            )
         logger.debug("Cache cleared")
 
     def get_stats(self) -> dict[str, Any]:
@@ -1140,6 +1335,8 @@ class MemoryAwarePrefixCache:
             max_memory_bytes=self._max_memory,
             current_memory_bytes=self._current_memory,
             entry_count=len(self._entries),
+            load_skipped=self._stats.load_skipped,
+            save_drift_drops=self._stats.save_drift_drops,
         )
 
     @property
@@ -1164,7 +1361,7 @@ class MemoryAwarePrefixCache:
     # Disk persistence — survives server restarts
     # -----------------------------------------------------------------
 
-    def save_to_disk(self, cache_dir: str) -> bool:
+    def save_to_disk(self, cache_dir: str, should_abort=None) -> bool:
         """Save all cache entries to disk using mlx_lm's safetensors format.
 
         The snapshot is committed via a directory-rename to make it
@@ -1173,6 +1370,12 @@ class MemoryAwarePrefixCache:
         ``rm .old``) atomically replaces the previous snapshot. A crash
         anywhere during the writes leaves the previous snapshot intact;
         :meth:`load_from_disk` recovers from a crash mid-swap.
+
+        ``should_abort`` is an optional deadline predicate called with a
+        forward-looking ``predicted_sec`` (the estimated duration of the
+        NEXT entry write, from a 150 MB/s bootstrap floor) before that
+        entry is written. When it trips, the loop stops and the entries
+        already written are still committed via the atomic rename.
 
         Directory layout (committed)::
 
@@ -1208,10 +1411,19 @@ class MemoryAwarePrefixCache:
         old_dir = cache_dir + ".old"
 
         # Pre-clean stale staging dirs from a previous interrupted save.
+        # If a stale dir survives the rmtree (silently swallowed by
+        # ignore_errors — R12: disk pressure / AV locks), abort rather
+        # than build a new snapshot ON TOP of mixed-cycle files.
         for stale in (new_dir, old_dir):
             if os.path.exists(stale):
                 logger.info(f"[cache_persist] removing stale staging dir: {stale}")
                 shutil.rmtree(stale, ignore_errors=True)
+                if os.path.exists(stale):
+                    logger.warning(
+                        f"[cache_persist] stale staging dir {stale} could not "
+                        f"be removed — aborting save to avoid mixed-cycle files"
+                    )
+                    return False
 
         os.makedirs(new_dir, exist_ok=True)
 
@@ -1226,15 +1438,33 @@ class MemoryAwarePrefixCache:
             )
 
         index = {
-            "version": 2,
+            "version": 3,
             "num_entries": len(self._entries),
             "total_memory_bytes": self._current_memory,
+            # Per-save identity stamped into index.json AND every entry's
+            # tokens.bin header (R10-D): lets the loader reject sidecars
+            # orphaned from an earlier interrupted save.
+            "save_uuid": uuid.uuid4().hex,
             "entries": [],
         }
+        save_uuid = index["save_uuid"]
 
         saved = 0
+        adapted_should_abort = _adapt_should_abort(should_abort)
         for i, (tokens_key, entry) in enumerate(self._entries.items()):
             entry_path, tokens_path = _entry_paths(i)
+            # Forward-looking abort check: estimate the NEXT entry's write
+            # duration from the bootstrap floor and give the predicate a
+            # chance to trip BEFORE the (uninterruptible) safetensors write
+            # starts — a straddled write is what orphans cache_dir.new.
+            if adapted_should_abort is not None:
+                predicted_sec = entry.memory_bytes / _BOOTSTRAP_SAVE_BYTES_PER_SEC
+                if adapted_should_abort(predicted_sec):
+                    logger.info(
+                        f"[cache_persist] should_abort fired before entry {i} — "
+                        f"stopping (predicted_sec={predicted_sec:.3f})"
+                    )
+                    break
             try:
                 # Dequantize QuantizedKVCache layers before saving.
                 # save_prompt_cache requires .state and .meta_state which
@@ -1252,12 +1482,23 @@ class MemoryAwarePrefixCache:
                     persist_cache,
                     metadata={"num_tokens": str(len(tokens_key))},
                 )
-                # Save tokens separately (can be 100K+ ints → binary is smaller).
-                import array as _array
+                # Save tokens separately (can be 100K+ ints → binary is
+                # smaller), framed with the R10-D v3 header (magic +
+                # length prefix + per-save uuid).
+                _write_tokens_bin(tokens_path, tokens_key, save_uuid)
 
-                arr = _array.array("i", tokens_key)  # 32-bit signed ints
-                with open(tokens_path, "wb") as f:
-                    arr.tofile(f)
+                # Flush entry file bodies so the commit rename can't land
+                # on a kernel-crash window with empty pages. Non-fatal:
+                # some mounts (NFS/FUSE) refuse fsync; that is no worse
+                # than the pre-fsync behaviour.
+                for _sync_path in (entry_path, tokens_path):
+                    try:
+                        _fsync_file(_sync_path)
+                    except OSError as fe:
+                        logger.warning(
+                            f"[cache_persist] fsync failed for {_sync_path} "
+                            f"(non-fatal): {fe}"
+                        )
 
                 # Record the per-layer cache class names so loaders can
                 # gate on cache-type compatibility (#198 BUG B). Read from
@@ -1292,6 +1533,11 @@ class MemoryAwarePrefixCache:
             logger.warning("[cache_persist] no entries saved successfully, aborting")
             return False
 
+        # An early should_abort break leaves fewer appended entries than
+        # the initial len(self._entries) header claimed — recompute so the
+        # committed index never over-reports.
+        index["num_entries"] = len(index["entries"])
+
         # Filter index to entries whose files actually survived to disk.
         # Defends against the staging dir being clobbered mid-save by an
         # external process (e.g. macOS Spotlight, purgeable-cache cleanup
@@ -1320,6 +1566,44 @@ class MemoryAwarePrefixCache:
             )
             index["entries"] = verified
             index["num_entries"] = len(verified)
+
+        # R12 post-write self-verify: re-read every tokens.bin header and
+        # confirm it matches the in-flight index (save_uuid + length).
+        # Any mismatch drops the entry and sweeps its files from .new so
+        # they cannot ride the rename into cache_dir. If EVERY entry
+        # drifts, abort before the rename so cache_dir keeps the previous
+        # good snapshot. The committed snapshot is therefore
+        # self-consistent by construction regardless of WHICH mechanism
+        # produced the drift (signal races, mmap windows, fs clobber).
+        drift_dropped = 0
+        survivors = []
+        for e in index["entries"]:
+            sf_path, tk_path = _entry_paths(e["index"])
+            token_count, on_disk_uuid, reason = _peek_tokens_bin_header(tk_path)
+            if reason or token_count != e["num_tokens"] or on_disk_uuid != save_uuid:
+                drift_dropped += 1
+                for orphan in (sf_path, tk_path):
+                    try:
+                        os.remove(orphan)
+                    except OSError:
+                        pass
+                logger.warning(
+                    f"[cache_persist] post-write verify dropped entry "
+                    f"{e['index']} (reason={reason or 'uuid/length drift'})"
+                )
+                continue
+            survivors.append(e)
+        if drift_dropped:
+            self._stats.save_drift_drops += drift_dropped
+            index["entries"] = survivors
+            index["num_entries"] = len(survivors)
+        if not survivors:
+            shutil.rmtree(new_dir, ignore_errors=True)
+            logger.warning(
+                "[cache_persist] post-write verify dropped every entry — "
+                "aborting save, previous snapshot preserved"
+            )
+            return False
 
         # Defensively recreate new_dir before the index.json write — the
         # filter above proves at least one entry's files exist, so the
@@ -1364,11 +1648,52 @@ class MemoryAwarePrefixCache:
             )
             return False
 
-        # Atomic-ish directory swap. If we crash between the two renames,
-        # load_from_disk's recovery path (see below) handles it.
-        if os.path.exists(cache_dir):
-            os.rename(cache_dir, old_dir)
-        os.rename(new_dir, cache_dir)
+        # Flush the staging dir's metadata before the rename so the swap
+        # commits the right contents on a kernel-level crash. Non-fatal
+        # (R8-M7): a non-fsyncable fs is no worse than not fsyncing.
+        try:
+            _fsync_dir(new_dir)
+        except OSError as fe:
+            logger.warning(
+                f"[cache_persist] staging dir fsync failed (non-fatal): {fe}"
+            )
+
+        # Atomic-ish directory swap. Transient OSErrors here (AV locks,
+        # ENOSPC mid-shutdown, EBUSY) used to raise past the save and
+        # leave cache_dir absent + .new orphaned (R8-M7). Attempt an
+        # in-process recovery before reporting failure:
+        #   * rename-1 (cache_dir → .old) fails → cache_dir intact; drop
+        #     the orphan .new and return False.
+        #   * rename-2 (.new → cache_dir) fails → retry once; if the
+        #     retry also fails, LEAVE .new and .old in place —
+        #     load_from_disk's recovery path promotes them next boot.
+        try:
+            if os.path.exists(cache_dir):
+                os.rename(cache_dir, old_dir)
+            try:
+                os.rename(new_dir, cache_dir)
+            except OSError:
+                logger.warning(
+                    f"[cache_persist] commit rename {new_dir} → {cache_dir} "
+                    f"failed — retrying once before giving up"
+                )
+                os.rename(new_dir, cache_dir)
+        except OSError as e:
+            if os.path.exists(cache_dir):
+                # rename-1 failed (or the fs state self-healed): the
+                # previous good snapshot is untouched. Drop the staging
+                # dir so the next save starts clean.
+                shutil.rmtree(new_dir, ignore_errors=True)
+                logger.warning(
+                    f"[cache_persist] commit rename failed ({e}); kept "
+                    f"previous snapshot at {cache_dir}, removed staging dir"
+                )
+            else:
+                logger.warning(
+                    f"[cache_persist] commit rename failed ({e}); left "
+                    f"{new_dir} for load-time recovery"
+                )
+            return False
         if os.path.exists(old_dir):
             shutil.rmtree(old_dir, ignore_errors=True)
 
@@ -1487,6 +1812,28 @@ class MemoryAwarePrefixCache:
         if version < 2:
             logger.warning(f"[cache_persist] unsupported version {version}, skipping")
             return 0
+        if version > 3:
+            # Schema evolution gate (R10-D): never silently mis-decode a
+            # format written by a NEWER build. Clean refusal — not a
+            # per-entry corruption signal.
+            logger.warning(
+                f"[cache_persist] index version {version} is newer than "
+                f"supported (3) — refusing to load; upgrade fusion-mlx to "
+                f"read this snapshot"
+            )
+            return 0
+        expected_save_uuid: str | None = None
+        if version >= 3:
+            expected_save_uuid = index.get("save_uuid")
+            if not expected_save_uuid or not isinstance(expected_save_uuid, str):
+                # Codex r2 HIGH-1: a v3 index without a usable save_uuid
+                # would re-enable the raw-array fallback path and
+                # re-expose the orphan-pair mis-decode. Refuse the load.
+                logger.warning(
+                    "[cache_persist] v3 index missing/null save_uuid — "
+                    "refusing to load"
+                )
+                return 0
 
         loaded = 0
         corrupt_skipped = 0
@@ -1522,19 +1869,48 @@ class MemoryAwarePrefixCache:
                 incompatible_skipped += 1
                 continue
 
-            # Cross-check tokens.bin size against index.json's claim.
-            # Mismatch means the entry was partially rewritten by an
-            # interrupted previous save (BUG A). Drop it.
-            expected_bytes = expected_num_tokens * 4  # 32-bit signed ints
-            actual_bytes = os.path.getsize(tokens_path)
-            if actual_bytes != expected_bytes:
-                logger.warning(
-                    f"[cache_persist] entry {i} tokens.bin size mismatch "
-                    f"(expected {expected_bytes} bytes for {expected_num_tokens} "
-                    f"tokens, got {actual_bytes}) — corruption, skipping"
-                )
-                corrupt_skipped += 1
-                continue
+            # v3 framing gate (R10-D): the sidecar must carry the current
+            # save's uuid, agree with the index's token count, and have an
+            # unambiguous extent (payload ends exactly at EOF). A v2
+            # snapshot keeps the legacy exact-size check.
+            file_tokens: list | None = None
+            if version >= 3:
+                parsed = _load_tokens_bin_payload(tokens_path)
+                if parsed is None:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin framing "
+                        f"invalid — corruption, skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
+                token_count, on_disk_uuid, file_tokens = parsed
+                if token_count != expected_num_tokens:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin length prefix "
+                        f"({token_count}) disagrees with index "
+                        f"({expected_num_tokens}) — drift, skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
+                if on_disk_uuid != expected_save_uuid:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin save_uuid "
+                        f"mismatch (orphan from an earlier save) — skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
+            else:
+                expected_bytes = expected_num_tokens * 4  # 32-bit signed ints
+                actual_bytes = os.path.getsize(tokens_path)
+                if actual_bytes != expected_bytes:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin size mismatch "
+                        f"(expected {expected_bytes} bytes for "
+                        f"{expected_num_tokens} tokens, got {actual_bytes}) — "
+                        f"corruption, skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
 
             # mx.load mmaps safetensors lazily and will silently return
             # zeros for positions past EOF. Verify the body is fully on
@@ -1549,13 +1925,17 @@ class MemoryAwarePrefixCache:
                 continue
 
             try:
-                # Load tokens from binary
-                import array as _array
+                # Load tokens from binary (v3: already parsed with the
+                # framing header validated above).
+                if file_tokens is None:
+                    import array as _array
 
-                arr = _array.array("i")
-                with open(tokens_path, "rb") as f:
-                    arr.fromfile(f, expected_num_tokens)
-                tokens = list(arr)
+                    arr = _array.array("i")
+                    with open(tokens_path, "rb") as f:
+                        arr.fromfile(f, expected_num_tokens)
+                    tokens = list(arr)
+                else:
+                    tokens = file_tokens
 
                 # Skip duplicates (e.g. an entry that warmup already
                 # populated). Done BEFORE load_prompt_cache so a duplicate
@@ -1623,6 +2003,8 @@ class MemoryAwarePrefixCache:
 
         self._stats.entry_count = len(self._entries)
         self._stats.current_memory_bytes = self._current_memory
+        # Cumulative corruption-skip counter (Prometheus contract).
+        self._stats.load_skipped += corrupt_skipped
 
         dt = _time.monotonic() - t0
         summary = (

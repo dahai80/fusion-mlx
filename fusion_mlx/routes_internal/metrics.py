@@ -1266,6 +1266,30 @@ def _render_prefix_cache_metrics() -> list[str]:
                         labels,
                     )
                 )
+                # R10-D/R12-T1 persistence integrity counters — rendered
+                # only when the stats payload carries them so unrelated
+                # cache backends don't emit zero rows.
+                if "save_drift_drops" in pc:
+                    lines.extend(
+                        _fmt_metric(
+                            "rapid_mlx_prefix_cache_save_drift_drops_total",
+                            "counter",
+                            "Entries dropped by the save-side post-write "
+                            "self-verify pass.",
+                            int(pc.get("save_drift_drops", 0)),
+                            labels,
+                        )
+                    )
+                if "load_skipped" in pc:
+                    lines.extend(
+                        _fmt_metric(
+                            "rapid_mlx_prefix_cache_load_skipped_total",
+                            "counter",
+                            "Disk-cache entries skipped as corrupt on load.",
+                            int(pc.get("load_skipped", 0)),
+                            labels,
+                        )
+                    )
                 pinned = pc.get("pinned")
                 if isinstance(pinned, dict):
                     for field, label in (

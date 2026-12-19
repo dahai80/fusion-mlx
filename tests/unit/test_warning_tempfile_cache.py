@@ -119,12 +119,13 @@ class TestGetCacheDir:
         cfg.scheduler.model_name = "qwen-test"
         monkeypatch.setattr(cache_mod, "get_config", lambda *a, **k: cfg)
         result = cache_mod.get_cache_dir()
-        assert ".cache/fusion-mlx/prefix_cache" in result
+        assert ".cache/rapid-mlx/prefix_cache" in result
         assert "qwen-test" in result
 
     def test_empty_model_name_uses_default(self, monkeypatch):
         cfg = MagicMock()
         cfg.scheduler.model_name = ""
+        cfg.model_name = ""
         monkeypatch.setattr(cache_mod, "get_config", lambda *a, **k: cfg)
         result = cache_mod.get_cache_dir()
         assert "default" in result
@@ -312,46 +313,43 @@ class TestLoadPrefixCacheFromDisk:
 class TestSavePrefixCacheToDisk:
     def test_no_engine_returns(self, monkeypatch):
         cfg = MagicMock()
+        cfg.engine = None
         monkeypatch.setattr(cache_mod, "get_config", lambda *a, **k: cfg)
-        with patch.object(cache_mod, "_get_engine", new=AsyncMock(return_value=None)):
-            asyncio.run(cache_mod.save_prefix_cache_to_disk())  # no crash
+        cache_mod.save_prefix_cache_to_disk()  # no crash
 
     def test_with_budget_calls_save(self, monkeypatch, tmp_path):
         cfg = MagicMock()
+        cfg.engine = MagicMock()
         monkeypatch.setattr(cache_mod, "get_config", lambda *a, **k: cfg)
-        engine = MagicMock()
-        with patch.object(cache_mod, "_get_engine", new=AsyncMock(return_value=engine)):
-            with patch.object(cache_mod, "get_cache_dir", return_value=str(tmp_path)):
-                with patch.object(
-                    cache_mod, "_call_save_cache_to_disk", return_value=True
-                ):
-                    with patch.object(cache_mod, "_save_radix_index_after_cache"):
-                        asyncio.run(
-                            cache_mod.save_prefix_cache_to_disk(budget_sec=10.0)
-                        )
+        with patch.object(cache_mod, "get_cache_dir", return_value=str(tmp_path)):
+            with patch.object(
+                cache_mod, "_call_save_cache_to_disk", return_value=True
+            ) as save_spy:
+                with patch.object(cache_mod, "_save_radix_index_after_cache"):
+                    cache_mod.save_prefix_cache_to_disk(budget_sec=10.0)
+                    save_spy.assert_called_once()
 
     def test_no_budget_no_should_abort(self, monkeypatch, tmp_path):
         cfg = MagicMock()
+        cfg.engine = MagicMock()
         monkeypatch.setattr(cache_mod, "get_config", lambda *a, **k: cfg)
-        engine = MagicMock()
-        with patch.object(cache_mod, "_get_engine", new=AsyncMock(return_value=engine)):
-            with patch.object(cache_mod, "get_cache_dir", return_value=str(tmp_path)):
-                with patch.object(
-                    cache_mod, "_call_save_cache_to_disk", return_value=True
-                ):
-                    with patch.object(cache_mod, "_save_radix_index_after_cache"):
-                        asyncio.run(cache_mod.save_prefix_cache_to_disk(budget_sec=0.0))
+        with patch.object(cache_mod, "get_cache_dir", return_value=str(tmp_path)):
+            with patch.object(
+                cache_mod, "_call_save_cache_to_disk", return_value=True
+            ) as save_spy:
+                with patch.object(cache_mod, "_save_radix_index_after_cache"):
+                    cache_mod.save_prefix_cache_to_disk(budget_sec=0.0)
+                    save_spy.assert_called_once()
 
     def test_save_exception_caught(self, monkeypatch, tmp_path):
         cfg = MagicMock()
+        cfg.engine = MagicMock()
         monkeypatch.setattr(cache_mod, "get_config", lambda *a, **k: cfg)
-        engine = MagicMock()
-        with patch.object(cache_mod, "_get_engine", new=AsyncMock(return_value=engine)):
-            with patch.object(cache_mod, "get_cache_dir", return_value=str(tmp_path)):
-                with patch.object(
-                    cache_mod,
-                    "_call_save_cache_to_disk",
-                    side_effect=RuntimeError("boom"),
-                ):
-                    with patch("fusion_mlx.runtime.cache.logger.warning"):
-                        asyncio.run(cache_mod.save_prefix_cache_to_disk())  # no raise
+        with patch.object(cache_mod, "get_cache_dir", return_value=str(tmp_path)):
+            with patch.object(
+                cache_mod,
+                "_call_save_cache_to_disk",
+                side_effect=RuntimeError("boom"),
+            ):
+                with patch("fusion_mlx.runtime.cache.logger.warning"):
+                    cache_mod.save_prefix_cache_to_disk()  # no raise
