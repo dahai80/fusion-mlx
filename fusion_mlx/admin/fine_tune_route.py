@@ -224,6 +224,33 @@ def _validate_distributed_body(body: dict) -> tuple[str, "object", list[dict], i
         config.validate()
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid config: {e}")
+    # #2018: identity-pinned warm start is a parent-service contract — the
+    # live resident base is validated through THIS node's engine pool before
+    # eviction. Spawned workers share no pool, so accepting expectations here
+    # would imply worker-local evidence that can never be verified. Fail
+    # closed before job creation.
+    if any(
+        (
+            config.expected_model_path,
+            config.expected_snapshot_revision,
+            config.expected_engine_generation,
+            config.expected_init_adapter_sha256,
+        )
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": {
+                    "message": (
+                        "identity-pinned fine-tune (expected_* config fields) "
+                        "is not supported for distributed jobs; run a "
+                        "single-node job instead"
+                    ),
+                    "type": "execution_identity_unsupported",
+                    "code": "execution_identity_unsupported",
+                }
+            },
+        )
     try:
         ring_base_port = int(body.get("ring_base_port", 45100))
     except (TypeError, ValueError):

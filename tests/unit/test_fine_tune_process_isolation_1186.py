@@ -335,6 +335,14 @@ class TestProcessModeEndToEnd:
                 "entrypoint": f"{stub_entrypoint}:run_ok",
             }
             result = await asyncio.to_thread(run_training_process, spec, None, 0.0)
+            # #2018: the real training child writes adapters.safetensors at
+            # adapter_path before the job can complete; mirror that here so
+            # the completion evidence gate sees a verifiable artifact.
+            from pathlib import Path as _Path
+
+            out_dir = _Path(j.adapter_path)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "adapters.safetensors").write_bytes(b"stub-child")
             self._mark_job_completed(j)
             return result
 
