@@ -9,12 +9,11 @@ maps to HTTP 409.
 """
 
 import hashlib
+import logging
 import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-
-import logging
 
 logger = logging.getLogger(__name__)
 
