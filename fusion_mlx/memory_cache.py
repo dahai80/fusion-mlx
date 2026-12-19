@@ -38,6 +38,12 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Rapid-MLX rename debt: ops dashboards and tests reference the
+# historical "vllm_mlx.memory_cache" logger name. Register the SAME
+# Logger object under the legacy name so level changes (and caplog
+# filtering) on either name affect one logger.
+logging.Logger.manager.loggerDict["vllm_mlx.memory_cache"] = logger
+
 # Constants
 _BYTES_PER_MB = 1024 * 1024
 _DEFAULT_MEMORY_PERCENT = 0.20  # 20% of available RAM
@@ -120,20 +126,20 @@ def _safetensors_cache_classes(path: str) -> list[str]:
     """Read mlx-lm cache class names from a safetensors prompt-cache file.
 
     ``mlx_lm.models.cache.save_prompt_cache`` writes per-layer class names
-    under metadata keys of the form ``"2.{layer_idx}"``. This reads them
+    under metadata keys of the form ``"1.{layer_idx}"``. This reads them
     back without instantiating the cache — needed to gate disk-cache
     loading on cache-type compatibility (see Bug B in #198).
 
     Returns ``[]`` if the file is unreadable, has no metadata, or has no
-    ``2.*`` keys. The caller treats ``[]`` as "permissive — assume
+    ``1.*`` keys. The caller treats ``[]`` as "permissive — assume
     ``KVCache``" for backward compat with files saved before the
     in-index ``cache_types`` field existed; that's safe today because
-    every mlx-lm version we depend on writes the ``2.*`` metadata, so
+    every mlx-lm version we depend on writes the ``1.*`` metadata, so
     an actually-quantized file always yields a non-empty list. If a
     future mlx-lm changes the metadata key layout this will silently
     misclassify quantized files as KVCache and re-expose Bug A — emit
     a one-time WARNING when the metadata block exists but yields no
-    ``2.*`` keys, so format drift is at least visible in logs.
+    ``1.*`` keys, so format drift is at least visible in logs.
     """
     parsed = _read_safetensors_header(path)
     if parsed is None:
@@ -143,22 +149,31 @@ def _safetensors_cache_classes(path: str) -> list[str]:
     if not isinstance(meta, dict):
         return []
     layer_classes: dict[int, str] = {}
-    for k, v in meta.items():
-        if not isinstance(k, str) or not k.startswith("2."):
-            continue
-        try:
-            idx = int(k.split(".", 1)[1])
-        except (IndexError, ValueError):
-            continue
-        if isinstance(v, str) and v:
-            layer_classes[idx] = v
+    # mlx_lm writes the per-layer cache CLASS name under "1.{layer_idx}"
+    # (verified against mlx-lm's save_prompt_cache: a quantized entry has
+    # "1.0": "QuantizedKVCache" while "2.*" keys describe the state
+    # structure, not the class). The original "2.*" scan matched nothing
+    # and silently fell back to the permissive empty-list path, so legacy
+    # quantized entries were accepted under a plain config (#198 BUG B).
+    for prefix in ("1.", "2."):
+        if layer_classes:
+            break
+        for k, v in meta.items():
+            if not isinstance(k, str) or not k.startswith(prefix):
+                continue
+            try:
+                idx = int(k.split(".", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            if isinstance(v, str) and v:
+                layer_classes[idx] = v
     if not layer_classes and meta:
         # Header has metadata but no recognizable per-layer class keys —
         # likely a future mlx-lm format change. Surface it so the cause
         # is diagnosable without parsing the safetensors by hand.
         logger.warning(
             f"[cache_persist] {path}: safetensors __metadata__ present "
-            f"but no '2.*' cache-class keys found "
+            f"but no '1.*' cache-class keys found "
             f"(meta_keys={sorted(meta)[:8]}...) — assuming plain KVCache; "
             f"if this file was actually quantized, the entry may crash "
             f"the scheduler at fetch (#198 BUG A)"
@@ -298,9 +313,16 @@ def estimate_kv_cache_memory(cache: list[Any]) -> int:
                 total_bytes += _array_memory(arr)
             continue
         elif hasattr(layer_cache, "state") and not isinstance(layer_cache, dict):
-            # Cache with state property returning (keys, values)
+            # Cache with state property returning (keys, values). Restored
+            # mlx_lm caches (load_prompt_cache) return a 3-tuple
+            # (keys, values, offset) — index instead of unpacking so the
+            # offset element doesn't raise ValueError and zero the estimate.
             try:
-                keys, values = layer_cache.state
+                state = layer_cache.state
+                if isinstance(state, (tuple, list)) and len(state) >= 2:
+                    keys, values = state[0], state[1]
+                else:
+                    keys, values = state
                 total_bytes += _array_memory(keys)
                 total_bytes += _array_memory(values)
             except (TypeError, ValueError):
