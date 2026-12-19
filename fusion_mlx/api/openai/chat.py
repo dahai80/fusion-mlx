@@ -20,6 +20,7 @@ from ...exceptions import (
     ModelTooLargeError,
 )
 from ...middleware.auth import check_rate_limit, request_principal, verify_api_key
+from ...middleware.tenant import tenant_from_request, tenant_isolation_enabled
 from ...server_metrics import record_llm_metrics
 from ...sessions import record_chat_session
 from .._concurrency import (
@@ -40,6 +41,16 @@ from ..context_scaling import (
     scale_usage,
 )
 from ..openai_models import ChatCompletionRequest, ChatCompletionResponse
+
+
+def _tenant_for_request(http_request: Any) -> str | None:
+    # #2000: gateway-stamped tenant namespace, honored only when tenant
+    # isolation is enabled (FUSION_TENANT_ISOLATION=true).
+    if not tenant_isolation_enabled():
+        return None
+    return tenant_from_request(http_request)
+
+
 from ._common import (
     _adapter,
     _build_sampling_params,
@@ -157,6 +168,7 @@ async def _fan_out_chat_choices(
     principal: str | None,
     headers: dict | None,
     n: int,
+    tenant_id: str | None = None,
 ) -> ChatCompletionResponse:
     """OpenAI n>1: run n independent samplings, merge into one response.
 
@@ -180,7 +192,12 @@ async def _fan_out_chat_choices(
     child = request.model_copy(update={"n": 1})
     results = await asyncio.gather(
         *(
-            _run_chat(copy.deepcopy(child), principal=principal, headers=headers)
+            _run_chat(
+                copy.deepcopy(child),
+                principal=principal,
+                headers=headers,
+                tenant_id=tenant_id,
+            )
             for _ in range(n)
         )
     )
@@ -240,6 +257,7 @@ async def _run_chat(
     _skip_cap_check: bool = False,
     principal: str | None = None,
     headers: dict | None = None,
+    tenant_id: str | None = None,
 ) -> ChatCompletionResponse:
     """Execute a non-streaming chat completion."""
     from ...server import resolve_model_with_profile
@@ -425,6 +443,10 @@ async def _run_chat(
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
+            # #2000: tenant namespace for the radix prefix cache. Only set
+            # when FUSION_TENANT_ISOLATION is enabled; None keeps the legacy
+            # globally-shared cache behavior.
+            tenant_id=tenant_id if tenant_isolation_enabled() else None,
         )
         gen = await engine.chat(**_gen_kwargs)
         # R12-4 (#514): strict json_schema post-generate validation +
@@ -880,6 +902,7 @@ async def chat_completions(
             principal=principal,
             headers=dict(http_request.headers),
             n=_n_choices,
+            tenant_id=_tenant_for_request(http_request),
         )
 
     # Response cache — check before engine dispatch (non-streaming only)
@@ -955,13 +978,19 @@ async def chat_completions(
 
         if request.stream:
             return await _stream_chat(
-                request, principal=principal, headers=dict(http_request.headers)
+                request,
+                principal=principal,
+                headers=dict(http_request.headers),
+                tenant_id=_tenant_for_request(http_request),
             )
         else:
             await acquire_request_slot()
             try:
                 result = await _run_chat(
-                    request, principal=principal, headers=dict(http_request.headers)
+                    request,
+                    principal=principal,
+                    headers=dict(http_request.headers),
+                    tenant_id=_tenant_for_request(http_request),
                 )
             finally:
                 release_request_slot()

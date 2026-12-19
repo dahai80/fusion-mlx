@@ -21,6 +21,7 @@ from ...exceptions import (
     ModelNotFoundError,
     ModelTooLargeError,
 )
+from ...middleware.tenant import tenant_isolation_enabled
 from ...server_metrics import record_llm_disconnect_cancel, record_llm_metrics
 from ...sessions import record_chat_session
 from .._concurrency import concurrency_guarded
@@ -323,6 +324,7 @@ async def _stream_chat_generator(
     resume_cached_tokens: int = 0,
     request_id: str | None = None,
     preflight: tuple[list, int] | None = None,
+    tenant_id: str | None = None,
 ) -> AsyncIterator[str]:
     """Generate SSE events for a streaming chat completion.
 
@@ -510,6 +512,9 @@ async def _stream_chat_generator(
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
+            # #2000: tenant namespace for the radix prefix cache; None keeps
+            # the legacy globally-shared cache behavior.
+            tenant_id=tenant_id if tenant_isolation_enabled() else None,
         )
         # Prefill-phase keepalive: engine yields nothing before first token,
         # so long prefills left the stream silent past client idle timeouts.
@@ -996,6 +1001,7 @@ async def _stream_chat(
     headers: dict | None = None,
     resume_prompt_cache: list | None = None,
     resume_cached_tokens: int = 0,
+    tenant_id: str | None = None,
 ) -> StreamingResponse:
     """Execute a streaming chat completion.
 
@@ -1108,6 +1114,7 @@ async def _stream_chat(
                 resume_prompt_cache=resume_prompt_cache,
                 resume_cached_tokens=resume_cached_tokens,
                 preflight=preflight,
+                tenant_id=tenant_id,
             )
         ),
         media_type="text/event-stream",
