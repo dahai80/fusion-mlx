@@ -2,7 +2,7 @@
 doc_id: fusion-mlx/guide-fine-tune-stale-job-recovery
 product: fusion-mlx
 class: core
-entry: training
+entry: service
 doc_type: guide
 title:
   zh: "重启后微调任务的状态恢复语义"
