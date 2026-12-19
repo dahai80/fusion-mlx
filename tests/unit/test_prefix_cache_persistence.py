@@ -965,6 +965,58 @@ def test_scheduler_validator_accepts_tuple_keys_without_crashing():
     assert is_valid in (True, False)
 
 
+def test_scheduler_validator_rejects_cache_list_with_missing_kv_offset():
+    from mlx_lm.models.cache import CacheList, KVCache
+
+    from fusion_mlx.scheduler import Scheduler
+
+    kv = KVCache()
+    kv.keys = mx.zeros((1, 4, 16, 8))
+    kv.values = mx.zeros((1, 4, 16, 8))
+    kv.offset = None
+    cache = CacheList(kv)
+    assert Scheduler._validate_cache(None, [cache]) is False
+
+
+def test_scheduler_validator_rejects_boolean_kv_offset():
+    from mlx_lm.models.cache import CacheList, KVCache
+
+    from fusion_mlx.scheduler import Scheduler
+
+    kv = KVCache()
+    kv.keys = mx.zeros((1, 4, 16, 8))
+    kv.values = mx.zeros((1, 4, 16, 8))
+    kv.offset = True
+    cache = CacheList(kv)
+    assert Scheduler._validate_cache(None, [cache]) is False
+
+
+def test_scheduler_validator_rejects_any_composite_with_missing_sub_offset():
+    from mlx_lm.models.cache import KVCache
+
+    from fusion_mlx.scheduler import Scheduler
+
+    kv = KVCache()
+    kv.keys = mx.zeros((1, 4, 16, 8))
+    kv.values = mx.zeros((1, 4, 16, 8))
+    kv.offset = None
+
+    class BatchKVCacheLike:
+        caches = [kv]
+
+    assert Scheduler._validate_cache(None, [BatchKVCacheLike()]) is False
+
+
+def test_deserialize_non_tensor_element_tolerates_non_dict_metadata():
+    from fusion_mlx.cache.boundary_snapshot_store import (
+        _deserialize_non_tensor_element,
+    )
+
+    assert _deserialize_non_tensor_element({"scalar_0": "5"}, "scalar_0") is None
+    assert _deserialize_non_tensor_element({"scalar_0": "null"}, "scalar_0") is None
+    assert _deserialize_non_tensor_element({"scalar_0": '"s"'}, "scalar_0") is None
+
+
 # --------------------------------------------------------------------------
 # Staging dir vanishes mid-save (observed on macOS during long shutdown saves
 # with multi-GB caches — Spotlight, purgeable-cache cleanup, or stat-cache

@@ -453,6 +453,132 @@ class TestPrefixCacheNTupleSubState:
         assert isinstance(state, tuple)
         assert len(state) == 3
 
+    def test_boundary_snapshot_scalar_sequence_and_legacy_round_trip(self):
+        from fusion_mlx.cache.boundary_snapshot_store import (
+            _deserialize_non_tensor_element,
+            _serialize_non_tensor_element,
+        )
+
+        values = (None, True, 16, 1.5, "qwen4", [1, "tail"], (2, False))
+        info = {}
+        for index, value in enumerate(values):
+            _serialize_non_tensor_element(info, f"scalar_{index}", value)
+        restored = tuple(
+            _deserialize_non_tensor_element(info, f"scalar_{index}")
+            for index in range(len(values))
+        )
+        assert restored == values
+        assert isinstance(restored[-1], tuple)
+        assert _deserialize_non_tensor_element({"missing_0": "1"}, "missing_0") is None
+
+    def test_boundary_snapshot_cache_list_preserves_kv_offset(self, monkeypatch):
+        from fusion_mlx.cache import boundary_snapshot_store as bss
+        from fusion_mlx.cache.type_handlers import CacheListHandler
+
+        store = bss.BoundarySnapshotSSDStore.__new__(bss.BoundarySnapshotSSDStore)
+
+        class _MockArrayWithDtype(_MockArray):
+            def __init__(self, shape, dtype_str="float32"):
+                super().__init__(shape)
+                self.dtype_str = dtype_str
+
+        keys = _MockArrayWithDtype((1, 4, 16, 8))
+        values = _MockArrayWithDtype((1, 4, 16, 8))
+        extracted = [
+            {
+                "state": [(keys, values, 16), (keys, values, 16)],
+                "meta_state": (["KVCache", "KVCache"], [(), ()]),
+                "class_name": "CacheList",
+                "cache_type": "CacheList",
+            }
+        ]
+
+        import mlx.core as mx
+
+        monkeypatch.setattr(mx, "eval", lambda *a: None)
+        monkeypatch.setattr(mx, "synchronize", lambda: None)
+
+        def _fake_extract_tensor_bytes(arr):
+            nbytes = 4
+            for dim in arr.shape:
+                nbytes *= dim
+            return (b"\x00" * nbytes, "F32", list(arr.shape))
+
+        monkeypatch.setattr(bss, "_extract_tensor_bytes", _fake_extract_tensor_bytes)
+        tensors_raw, metadata = store._serialize_extracted(
+            extracted, request_id="test_req", token_count=16
+        )
+        monkeypatch.setattr(
+            bss,
+            "_restore_tensor_from_bytes",
+            lambda data, dtype_str, shape: mx.zeros(tuple(shape)),
+        )
+        restored_state = store._deserialize(tensors_raw, metadata)[0]["state"]
+        cache = CacheListHandler().reconstruct_cache(
+            {"sub_states": restored_state},
+            (["KVCache", "KVCache"], [(), ()]),
+        )
+        assert [sub.offset for sub in cache.caches] == [16, 16]
+        next_keys = mx.zeros((1, 4, 1, 8))
+        cache.caches[0].update_and_fetch(next_keys, next_keys)
+
+    def test_prefix_disk_cache_list_preserves_kv_offset(self, tmp_path):
+        import mlx.core as mx
+
+        from fusion_mlx.cache.boundary_snapshot_store import BoundarySnapshotSSDStore
+        from fusion_mlx.cache.type_handlers import CacheListHandler
+
+        def _extract(cache):
+            return [
+                {
+                    "state": cache,
+                    "meta_state": (["KVCache", "KVCache"], [(), ()]),
+                    "class_name": "CacheList",
+                    "cache_type": "CacheList",
+                }
+            ], None
+
+        store = BoundarySnapshotSSDStore(base_dir=tmp_path, prefix_persist=True)
+        prefix_hash = bytes(range(32))
+        cache = [(mx.zeros((1, 4, 16, 8)), mx.zeros((1, 4, 16, 8)), 16)] * 2
+        try:
+            assert store.save_prefix(prefix_hash, 16, cache, _extract, "qwen4-test")
+            assert store.has_prefix(prefix_hash, 16)
+        finally:
+            store.shutdown()
+        restored = store.load_prefix(prefix_hash, 16)
+        assert restored is not None
+        cache = CacheListHandler().reconstruct_cache(
+            {"sub_states": restored[0]["state"]},
+            (["KVCache", "KVCache"], [(), ()]),
+        )
+        assert [sub.offset for sub in cache.caches] == [16, 16]
+        next_keys = mx.zeros((1, 4, 1, 8))
+        keys, _ = cache.caches[0].update_and_fetch(next_keys, next_keys)
+        assert keys.shape == (1, 4, 17, 8)
+
+    def test_tail_rebuild_cache_list_from_full_states(self):
+        import mlx.core as mx
+
+        from fusion_mlx.scheduler import sched_boundary
+
+        extracted = [
+            {
+                "state": [(mx.zeros((1, 4, 16, 8)), mx.zeros((1, 4, 16, 8)), 16)] * 2,
+                "meta_state": (["KVCache", "KVCache"], [(), ()]),
+                "class_name": "CacheList",
+                "cache_type": "CacheList",
+            }
+        ]
+        caches = sched_boundary._build_cache_from_full_states(None, extracted, 16)
+        assert caches is not None
+        assert len(caches) == 1
+        assert type(caches[0]).__name__ == "CacheList"
+        assert [sub.offset for sub in caches[0].caches] == [16, 16]
+        next_keys = mx.zeros((1, 4, 1, 8))
+        keys, _ = caches[0].caches[0].update_and_fetch(next_keys, next_keys)
+        assert keys.shape == (1, 4, 17, 8)
+
     def test_boundary_snapshot_v2_layer_keys_polyfill(self, monkeypatch):
         """V2 boundary snapshots stored with legacy ``layer_{i}_0/1`` keys
         are still readable by the V3 reader, returned as a 2-tuple."""
