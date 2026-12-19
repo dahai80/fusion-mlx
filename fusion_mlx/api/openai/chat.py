@@ -577,7 +577,6 @@ async def _run_chat(
         internal = _gen_to_internal(gen, model_name, request_id)
         if request.prefix_id:
             _matched = getattr(gen, "cached_prefix_tokens", 0) or 0
-            internal.cached_tokens = max(0, _matched)
             internal.prefix_cache_hit = _matched > 0
             internal.cached_prefix_tokens = _matched
             internal.prefix_id = request.prefix_id

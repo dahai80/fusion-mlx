@@ -136,7 +136,7 @@ def test_tagged_response_usage():
         text="ok",
         request_id="r1",
         prompt_tokens=100,
-        cached_tokens=100,
+        cached_tokens=80,
         prefix_id="spec-hash",
         prefix_cache_hit=True,
         cached_prefix_tokens=96,
@@ -145,6 +145,8 @@ def test_tagged_response_usage():
     assert usage.prefix_id == "spec-hash"
     assert usage.prefix_cache_hit is True
     assert usage.cached_prefix_tokens == 96
+    assert usage.prompt_cache_hit_tokens == 80
+    assert usage.prompt_cache_miss_tokens == 20
     assert usage.prompt_tokens_details.cached_tokens == 96
     assert usage.total_tokens == 100
 
@@ -153,7 +155,7 @@ def test_tagged_stream_usage():
     chunk = StreamChunk(
         is_last=True,
         prompt_tokens=100,
-        cached_tokens=96,
+        cached_tokens=80,
         prefix_id="spec-hash",
         prefix_cache_hit=True,
         cached_prefix_tokens=96,
@@ -163,6 +165,9 @@ def test_tagged_stream_usage():
     assert usage["prefix_id"] == "spec-hash"
     assert usage["prefix_cache_hit"] is True
     assert usage["cached_prefix_tokens"] == 96
+    assert usage["prompt_cache_hit_tokens"] == 80
+    assert usage["prompt_cache_miss_tokens"] == 20
+    assert usage["prompt_tokens_details"]["cached_tokens"] == 80
     assert "prefix_cache_miss_tokens" not in usage
 
 
