@@ -38,6 +38,11 @@ from .image.sr.rrdb import RRDBNet
 from .model_registry import get_registry, list_available_models
 from .pipeline.video_router import VideoRouter, get_video_router
 from .pool.engine_pool import EnginePool
+from .pool.execution_identity import (
+    ExpectedExecutionIdentity,
+    ExecutionIdentity,
+    ExecutionIdentityMismatch,
+)
 from .profile import ServerProfile, profile_from_config, resolve_profile
 from .scheduler.video_unified_scheduler import (
     DegradationPlan,
@@ -66,6 +71,9 @@ __all__ = [
     "profile_from_config",
     "resolve_profile",
     "EnginePool",
+    "ExpectedExecutionIdentity",
+    "ExecutionIdentity",
+    "ExecutionIdentityMismatch",
     "BatchedEngine",
     "TTSEngine",
     "STTEngine",
