@@ -556,9 +556,7 @@ async def test_verified_load_matching_resident_still_refused_on_lease(
     (model_dir / "config.json").write_text("{}")
     pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
     digest = hashlib.sha256(payload).hexdigest()
-    await adapter_pool.get_adapter(
-        "base", adapter_dir, expected_adapter_sha256=digest
-    )
+    await adapter_pool.get_adapter("base", adapter_dir, expected_adapter_sha256=digest)
     pool.get_entry("base").in_use = 1
     with pytest.raises(ExecutionIdentityMismatch) as exc:
         await pool.load_adapter_with_identity("base", adapter_dir, digest, reload=True)

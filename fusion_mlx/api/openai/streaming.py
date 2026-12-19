@@ -1057,9 +1057,7 @@ async def _stream_chat(
             )
         except ExecutionIdentityMismatch as exc:
             await _release_engine(model_name, adapter_path=adapter_path)
-            raise HTTPException(
-                status_code=409, detail=exc.http_detail()
-            ) from exc
+            raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
     else:
         # Resolve engine first — exceptions propagate to route handler
         engine = await _resolve_engine(model_name, adapter_path=adapter_path)

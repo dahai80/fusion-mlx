@@ -224,9 +224,7 @@ class TestSighupNonMainThreadLoop:
                     "add_signal_handler() can only be called from the main thread"
                 )
 
-        monkeypatch.setattr(
-            asyncio, "get_running_loop", lambda: _BoomLoop()
-        )
+        monkeypatch.setattr(asyncio, "get_running_loop", lambda: _BoomLoop())
         installed = {}
         monkeypatch.setattr(
             signal, "signal", lambda num, h: installed.setdefault("num", num)

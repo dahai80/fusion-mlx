@@ -117,9 +117,7 @@ def adapter_sha256(adapter_dir: str | Path) -> str:
             for chunk in iter(lambda: handle.read(_SHA256_CHUNK_BYTES), b""):
                 digest.update(chunk)
     except OSError as exc:
-        logger.warning(
-            "adapter_sha256: cannot read %s: %s", weights, exc
-        )
+        logger.warning("adapter_sha256: cannot read %s: %s", weights, exc)
         raise ExecutionIdentityMismatch(
             field="adapter_sha256",
             reason=f"cannot read adapter weights at {weights}: {exc}",
