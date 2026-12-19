@@ -589,6 +589,43 @@ def _peek_tokens_bin_header(path: str) -> tuple[int | None, str, str]:
         return None, "", "unreadable"
 
 
+def _load_tokens_bin_payload(path: str) -> tuple[int, str, list] | None:
+    """Read a v3 tokens.bin and return ``(token_count, save_uuid, tokens)``.
+
+    Loader-side reader — deliberately separate from the save-side
+    :func:`_peek_tokens_bin_header` so the two can be exercised
+    independently. Returns ``None`` when the framing is corrupt: bad
+    magic, truncated header/uuid/payload, or an extent mismatch
+    (including trailing garbage past the declared payload).
+    """
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(_TOKENS_HEADER_FIXED_LEN)
+            if len(head) < _TOKENS_HEADER_FIXED_LEN or not head.startswith(
+                _TOKENS_MAGIC
+            ):
+                return None
+            token_count, uuid_len = struct.unpack("<II", head[len(_TOKENS_MAGIC) :])
+            if token_count < 0:
+                return None
+            uuid_bytes = f.read(uuid_len)
+            if len(uuid_bytes) != uuid_len:
+                return None
+            payload = f.read(token_count * 4)
+            if len(payload) != token_count * 4:
+                return None
+        if size != _TOKENS_HEADER_FIXED_LEN + uuid_len + token_count * 4:
+            return None
+        import array as _array
+
+        arr = _array.array("i")
+        arr.frombytes(payload)
+        return token_count, uuid_bytes.decode("ascii", errors="replace"), list(arr)
+    except OSError:
+        return None
+
+
 def _trim_cache_offset(cache: list[Any], trim_by: int) -> list[Any]:
     """Create shallow copies of KVCache/QuantizedKVCache layers with offset reduced.
 
@@ -1530,6 +1567,44 @@ class MemoryAwarePrefixCache:
             index["entries"] = verified
             index["num_entries"] = len(verified)
 
+        # R12 post-write self-verify: re-read every tokens.bin header and
+        # confirm it matches the in-flight index (save_uuid + length).
+        # Any mismatch drops the entry and sweeps its files from .new so
+        # they cannot ride the rename into cache_dir. If EVERY entry
+        # drifts, abort before the rename so cache_dir keeps the previous
+        # good snapshot. The committed snapshot is therefore
+        # self-consistent by construction regardless of WHICH mechanism
+        # produced the drift (signal races, mmap windows, fs clobber).
+        drift_dropped = 0
+        survivors = []
+        for e in index["entries"]:
+            sf_path, tk_path = _entry_paths(e["index"])
+            token_count, on_disk_uuid, reason = _peek_tokens_bin_header(tk_path)
+            if reason or token_count != e["num_tokens"] or on_disk_uuid != save_uuid:
+                drift_dropped += 1
+                for orphan in (sf_path, tk_path):
+                    try:
+                        os.remove(orphan)
+                    except OSError:
+                        pass
+                logger.warning(
+                    f"[cache_persist] post-write verify dropped entry "
+                    f"{e['index']} (reason={reason or 'uuid/length drift'})"
+                )
+                continue
+            survivors.append(e)
+        if drift_dropped:
+            self._stats.save_drift_drops += drift_dropped
+            index["entries"] = survivors
+            index["num_entries"] = len(survivors)
+        if not survivors:
+            shutil.rmtree(new_dir, ignore_errors=True)
+            logger.warning(
+                "[cache_persist] post-write verify dropped every entry — "
+                "aborting save, previous snapshot preserved"
+            )
+            return False
+
         # Defensively recreate new_dir before the index.json write — the
         # filter above proves at least one entry's files exist, so the
         # dir must too, but a stat-cache delay or NFS-style coherence
@@ -1798,18 +1873,17 @@ class MemoryAwarePrefixCache:
             # save's uuid, agree with the index's token count, and have an
             # unambiguous extent (payload ends exactly at EOF). A v2
             # snapshot keeps the legacy exact-size check.
-            payload_offset = 0
+            file_tokens: list | None = None
             if version >= 3:
-                token_count, on_disk_uuid, reason = _peek_tokens_bin_header(
-                    tokens_path
-                )
-                if reason:
+                parsed = _load_tokens_bin_payload(tokens_path)
+                if parsed is None:
                     logger.warning(
                         f"[cache_persist] entry {i} tokens.bin framing "
-                        f"invalid ({reason}) — corruption, skipping"
+                        f"invalid — corruption, skipping"
                     )
                     corrupt_skipped += 1
                     continue
+                token_count, on_disk_uuid, file_tokens = parsed
                 if token_count != expected_num_tokens:
                     logger.warning(
                         f"[cache_persist] entry {i} tokens.bin length prefix "
@@ -1825,7 +1899,6 @@ class MemoryAwarePrefixCache:
                     )
                     corrupt_skipped += 1
                     continue
-                payload_offset = _TOKENS_HEADER_FIXED_LEN + len(expected_save_uuid)
             else:
                 expected_bytes = expected_num_tokens * 4  # 32-bit signed ints
                 actual_bytes = os.path.getsize(tokens_path)
@@ -1852,15 +1925,17 @@ class MemoryAwarePrefixCache:
                 continue
 
             try:
-                # Load tokens from binary (v3: skip the framing header).
-                import array as _array
+                # Load tokens from binary (v3: already parsed with the
+                # framing header validated above).
+                if file_tokens is None:
+                    import array as _array
 
-                arr = _array.array("i")
-                with open(tokens_path, "rb") as f:
-                    if payload_offset:
-                        f.seek(payload_offset)
-                    arr.fromfile(f, expected_num_tokens)
-                tokens = list(arr)
+                    arr = _array.array("i")
+                    with open(tokens_path, "rb") as f:
+                        arr.fromfile(f, expected_num_tokens)
+                    tokens = list(arr)
+                else:
+                    tokens = file_tokens
 
                 # Skip duplicates (e.g. an entry that warmup already
                 # populated). Done BEFORE load_prompt_cache so a duplicate
