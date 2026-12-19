@@ -308,6 +308,52 @@ _app_init_lock = threading.Lock()
 
 app = None
 
+# Direct engine handle for the shutdown prefix-cache flush. Set by model
+# load paths that hold a single primary engine; when unset, the shutdown
+# helper falls back to the runtime save path (config/engine-pool lookup).
+_engine = None
+
+
+async def _shutdown_save_prefix_cache() -> None:
+    """Flush the prefix cache to disk during lifespan shutdown.
+
+    The engine flush can take seconds (multi-GB snapshot writes), so the
+    engine call runs on a worker thread via ``asyncio.to_thread`` — a
+    direct call would block the event loop and stall connection drains.
+    """
+    engine = globals().get("_engine")
+    if engine is None or not callable(getattr(engine, "save_cache_to_disk", None)):
+        # No direct handle — resolve through config / engine pool. This
+        # part is async (pool lookups); the flush itself still runs on a
+        # worker thread below.
+        from .config import get_config
+        from .runtime.cache import _get_engine
+
+        engine = await _get_engine(get_config())
+        if engine is None or not callable(
+            getattr(engine, "save_cache_to_disk", None)
+        ):
+            return
+    from .runtime.cache import (
+        _call_save_cache_to_disk,
+        _make_should_abort,
+        _shutdown_budget_sec,
+        get_cache_dir,
+    )
+
+    def _flush():
+        d = get_cache_dir()
+        budget = _shutdown_budget_sec()
+        should_abort = _make_should_abort(budget) if budget > 0 else None
+        return _call_save_cache_to_disk(engine, d, should_abort)
+
+    try:
+        await asyncio.to_thread(_flush)
+    except Exception as e:
+        logger.warning(
+            "shutdown prefix cache save failed (non-fatal): %s", e, exc_info=True
+        )
+
 # Module-level server state — cli_serve.py reads/writes these directly
 _api_key: str | None = None
 # #1381 strict auth: set from --strict-auth / FUSION_MLX_STRICT_AUTH /
@@ -3275,9 +3321,7 @@ class Server:
         # during save → consistent snapshot. The prefix cache is process-level
         # (survives engine unload), so saving post-shutdown is safe.
         try:
-            from .runtime.cache import save_prefix_cache_to_disk
-
-            await save_prefix_cache_to_disk()
+            await _shutdown_save_prefix_cache()
         except Exception as e:
             logger.debug("prefix cache save failed (non-fatal): %s", e)
         try:
