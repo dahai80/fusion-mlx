@@ -390,6 +390,11 @@ class OpenAIAdapter(BaseAdapter):
         ):
             response.kv_cache_quantized_bits = float(chunk.kv_cache_quantized_bits)
 
+        # #2018: stamp execution identity on the final chunk so streaming
+        # clients see the same provenance the non-streaming body carries.
+        if chunk.is_last and getattr(chunk, "execution_identity", None) is not None:
+            response.execution_identity = chunk.execution_identity
+
         # #1939: exclude_none drops the explicit gpu_wall_seconds=None
         # missing marker; re-insert it on the final usage payload so wire
         # field-absence is never confused with an uninstrumented marker.

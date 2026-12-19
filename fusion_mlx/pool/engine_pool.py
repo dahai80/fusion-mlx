@@ -22,8 +22,8 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from pathlib import Path
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -58,16 +58,16 @@ from ..exceptions import (
 from ..scheduler import SchedulerConfig
 from ..scheduler._contention import pool_shared, set_pool_shared
 from ..utils.proc_memory import get_phys_footprint
-from .lock_order import TrackedAsyncLock, TrackedThreadLock
-from .model_discovery import DiscoveredModel, discover_models, format_size
 from .execution_identity import (
-    ExpectedExecutionIdentity,
     ExecutionIdentity,
     ExecutionIdentityMismatch,
+    ExpectedExecutionIdentity,
     adapter_sha256,
     canonical_model_identity,
     new_engine_generation,
 )
+from .lock_order import TrackedAsyncLock, TrackedThreadLock
+from .model_discovery import DiscoveredModel, discover_models, format_size
 
 logger = logging.getLogger(__name__)
 

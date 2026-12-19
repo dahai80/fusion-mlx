@@ -128,6 +128,9 @@ def _chat_dict_to_completion_dict(chat_dict: dict, model: str) -> dict:
         out["usage"] = chat_dict["usage"]
     if chat_dict.get("speculative"):
         out["speculative"] = chat_dict["speculative"]
+    # #2018: execution identity survives the chat→completion remap.
+    if chat_dict.get("execution_identity"):
+        out["execution_identity"] = chat_dict["execution_identity"]
     return out
 
 
@@ -218,6 +221,9 @@ async def _rewrite_chat_stream_to_completion(body_iter: Any, model: str):
             }
             if obj.get("usage"):
                 comp["usage"] = obj["usage"]
+            # #2018: terminal-chunk execution identity survives the remap.
+            if obj.get("execution_identity"):
+                comp["execution_identity"] = obj["execution_identity"]
             yield f"data: {json.dumps(comp, ensure_ascii=False)}\n\n"
 
 
@@ -283,6 +289,12 @@ async def completions(
         chat_req = ChatCompletionRequest(
             model=request.model,
             adapters=request.adapters,
+            # #2018: forward execution-identity expectations so pinned
+            # completions resolve through the identity-returning wrapper.
+            expected_model_path=request.expected_model_path,
+            expected_snapshot_revision=request.expected_snapshot_revision,
+            expected_engine_generation=request.expected_engine_generation,
+            expected_adapter_sha256=request.expected_adapter_sha256,
             messages=[{"role": "user", "content": request.prompt}],
             max_tokens=request.max_tokens,
             temperature=request.temperature,
