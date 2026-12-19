@@ -80,7 +80,9 @@ def test_alias_entry_has_no_identity(pool, tmp_path):
     snapshot = tmp_path / "snapshots" / "rev1"
     snapshot.mkdir(parents=True)
     pool.register_engine("real", _mock_engine(), model_path=str(snapshot))
-    pool.register_engine("alias", _mock_engine(), model_path=str(snapshot), alias_of="real")
+    pool.register_engine(
+        "alias", _mock_engine(), model_path=str(snapshot), alias_of="real"
+    )
     with pytest.raises(ExecutionIdentityMismatch) as exc:
         pool.capture_execution_identity("alias")
     assert exc.value.status_code == 409
@@ -270,9 +272,7 @@ async def test_malformed_expected_digest_rejected(adapter_pool, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_legacy_get_adapter_without_expectation_unchanged(
-    adapter_pool, tmp_path
-):
+async def test_legacy_get_adapter_without_expectation_unchanged(adapter_pool, tmp_path):
     adapter_dir = _adapter_dir(tmp_path, b"adapter-legacy")
     loaded = await adapter_pool.get_adapter("base", adapter_dir)
     (tmp_path / "adapters.safetensors").write_bytes(b"rewritten")
@@ -314,9 +314,7 @@ async def test_derived_expected_adapter_mismatch_rejects_before_generation(
         await pool.get_engine_with_identity(
             "base",
             adapter_path=adapter_dir,
-            expected=ExpectedExecutionIdentity(
-                expected_adapter_sha256=old_digest
-            ),
+            expected=ExpectedExecutionIdentity(expected_adapter_sha256=old_digest),
         )
     assert exc.value.field == "adapter_sha256"
     assert pool.get_entry(derived_key).in_use == 0
@@ -339,9 +337,7 @@ async def test_derived_expected_identity_returns_actual_adapter_digest(
     engine, identity = await pool.get_engine_with_identity(
         "base",
         adapter_path=adapter_dir,
-        expected=ExpectedExecutionIdentity(
-            expected_adapter_sha256=digest
-        ),
+        expected=ExpectedExecutionIdentity(expected_adapter_sha256=digest),
     )
     assert engine is derived_engine
     assert identity.adapter_sha256 == digest
@@ -368,7 +364,9 @@ class _FakeSwap:
 
 
 @pytest.mark.asyncio
-async def test_inplace_mismatch_rejected_before_swap(pool, adapter_pool, tmp_path, monkeypatch):
+async def test_inplace_mismatch_rejected_before_swap(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
     monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
     payload = b"inplace-weights"
     adapter_dir = _adapter_dir(tmp_path, payload)
@@ -381,9 +379,7 @@ async def test_inplace_mismatch_rejected_before_swap(pool, adapter_pool, tmp_pat
     engine._model = object()
     pool.register_engine("base", engine, model_path=str(model_dir))
     _FakeSwap.instances = []
-    monkeypatch.setattr(
-        "fusion_mlx.adapter.weight_swap.InPlaceLoRASwap", _FakeSwap
-    )
+    monkeypatch.setattr("fusion_mlx.adapter.weight_swap.InPlaceLoRASwap", _FakeSwap)
     old_digest = hashlib.sha256(payload).hexdigest()
     (tmp_path / "adapters.safetensors").write_bytes(b"tampered-inplace")
     from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
@@ -392,16 +388,16 @@ async def test_inplace_mismatch_rejected_before_swap(pool, adapter_pool, tmp_pat
         await pool.get_engine_with_identity(
             "base",
             adapter_path=adapter_dir,
-            expected=ExpectedExecutionIdentity(
-                expected_adapter_sha256=old_digest
-            ),
+            expected=ExpectedExecutionIdentity(expected_adapter_sha256=old_digest),
         )
     assert all(s.applied == 0 for s in _FakeSwap.instances)
     assert pool.get_entry("base").in_use == 0
 
 
 @pytest.mark.asyncio
-async def test_inplace_identity_captured_before_swap_unlock(pool, adapter_pool, tmp_path, monkeypatch):
+async def test_inplace_identity_captured_before_swap_unlock(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
     monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
     payload = b"inplace-weights-ok"
     adapter_dir = _adapter_dir(tmp_path, payload)
@@ -414,18 +410,14 @@ async def test_inplace_identity_captured_before_swap_unlock(pool, adapter_pool, 
     engine._model = object()
     pool.register_engine("base", engine, model_path=str(model_dir))
     _FakeSwap.instances = []
-    monkeypatch.setattr(
-        "fusion_mlx.adapter.weight_swap.InPlaceLoRASwap", _FakeSwap
-    )
+    monkeypatch.setattr("fusion_mlx.adapter.weight_swap.InPlaceLoRASwap", _FakeSwap)
     digest = hashlib.sha256(payload).hexdigest()
     from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
 
     got_engine, identity = await pool.get_engine_with_identity(
         "base",
         adapter_path=adapter_dir,
-        expected=ExpectedExecutionIdentity(
-            expected_adapter_sha256=digest
-        ),
+        expected=ExpectedExecutionIdentity(expected_adapter_sha256=digest),
     )
     assert got_engine is engine
     assert identity.adapter_sha256 == digest
@@ -480,9 +472,7 @@ async def test_verified_load_active_lease_refused(
     pool.get_entry("base").in_use = 1
     digest = hashlib.sha256(b"leased-payload").hexdigest()
     with pytest.raises(ExecutionIdentityMismatch) as exc:
-        await pool.load_adapter_with_identity(
-            "base", adapter_dir, digest, reload=True
-        )
+        await pool.load_adapter_with_identity("base", adapter_dir, digest, reload=True)
     assert exc.value.status_code == 409
 
 
@@ -524,18 +514,16 @@ async def test_verified_load_no_reload_stale_refused(
     (tmp_path / "adapters.safetensors").write_bytes(b"rewritten-payload")
     stale = hashlib.sha256(b"stale-payload").hexdigest()
     with pytest.raises(ExecutionIdentityMismatch):
-        await pool.load_adapter_with_identity(
-            "base", adapter_dir, stale, reload=False
-        )
+        await pool.load_adapter_with_identity("base", adapter_dir, stale, reload=False)
 
 
 def _load_route_app(monkeypatch, pool):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    import fusion_mlx.admin.adapter_pool_route as route_mod
     from fusion_mlx.admin.adapter_pool_route import router
     from fusion_mlx.admin.auth import require_admin
-    import fusion_mlx.admin.adapter_pool_route as route_mod
 
     app = FastAPI()
     app.include_router(router)
@@ -614,3 +602,26 @@ async def test_pinned_generation_unloaded_model_fails_without_load(pool, tmp_pat
         )
     assert exc.value.field == "engine_generation"
     assert pool.get_entry("m").engine is None
+
+
+@pytest.mark.asyncio
+async def test_hf_repo_id_resolved_before_identity_capture(pool, tmp_path):
+    # #2018 smoke finding: get_engine resolves HF repo ids to the canonical
+    # registry key internally; get_engine_with_identity must capture identity
+    # under the same resolved id or the entry lookup misses on a cold request.
+    model_dir = tmp_path / "hf-model"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("canonical-name", _mock_engine(), model_path=str(model_dir))
+    entry = pool.get_entry("canonical-name")
+    entry.generation = "gen-hf"
+
+    async def _fake_register(model_id):
+        return model_id
+
+    pool._ensure_local_path_registered = _fake_register
+    pool._resolve_hf_repo_id = lambda model_id, log_level=20: "canonical-name"
+
+    engine, identity = await pool.get_engine_with_identity("mlx-community/HF-Name")
+    assert engine is entry.engine
+    assert identity.engine_generation == "gen-hf"

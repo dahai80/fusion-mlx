@@ -2522,7 +2522,9 @@ class EnginePool:
                 )
         canonical_path, snapshot_revision = canonical_model_identity(entry.model_path)
         if expected is not None and expected.expected_model_path:
-            if canonical_path != str(Path(expected.expected_model_path).expanduser().resolve()):
+            if canonical_path != str(
+                Path(expected.expected_model_path).expanduser().resolve()
+            ):
                 raise ExecutionIdentityMismatch(
                     field="model_path",
                     reason=(
@@ -2579,6 +2581,13 @@ class EnginePool:
         Delegates to get_engine(_lease=True), captures identity while the
         lease is held, and releases exactly once if capture fails.
         """
+        if self.get_entry(model_id) is None:
+            # get_engine resolves HF repo ids / local paths to the canonical
+            # registry key internally; identity capture must address the
+            # entry by the same resolved id or the lookup misses (found by
+            # the #2018 real-model smoke on a cold HF-id request).
+            model_id = await self._ensure_local_path_registered(model_id)
+            model_id = self._resolve_hf_repo_id(model_id)
         if expected is not None:
             expected.validate_syntax()
             if expected.expected_adapter_sha256 and adapter_path:
@@ -2599,11 +2608,11 @@ class EnginePool:
             # BEFORE get_engine would lazily load a fresh engine (a fresh
             # attach would mint a different generation anyway).
             if expected.expected_engine_generation:
-                pinned_entry = self.get_entry(
-                    self._adapter_key(model_id, adapter_path)
-                )
-                if pinned_entry is None or pinned_entry.engine is None or (
-                    not pinned_entry.generation
+                pinned_entry = self.get_entry(self._adapter_key(model_id, adapter_path))
+                if (
+                    pinned_entry is None
+                    or pinned_entry.engine is None
+                    or (not pinned_entry.generation)
                 ):
                     raise ExecutionIdentityMismatch(
                         field="engine_generation",
@@ -2666,8 +2675,7 @@ class EnginePool:
             raise ExecutionIdentityMismatch(
                 field="adapter_sha256",
                 reason=(
-                    "expected_adapter_sha256 must be 64 lowercase hex "
-                    "characters"
+                    "expected_adapter_sha256 must be 64 lowercase hex " "characters"
                 ),
             )
         base_entry = self.get_entry(base_model_id)
@@ -2731,8 +2739,7 @@ class EnginePool:
                 raise ExecutionIdentityMismatch(
                     field="engine_generation",
                     reason=(
-                        f"base {base_model_id!r} was unloaded during verified "
-                        "reload"
+                        f"base {base_model_id!r} was unloaded during verified " "reload"
                     ),
                 )
             if recheck.in_use > 0:
