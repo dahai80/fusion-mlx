@@ -2760,8 +2760,19 @@ class EnginePool:
                 async with self._lock:
                     await self._detach_engine(derived_key)
                     self._entries.pop(derived_key, None)
-            if staged is not None:
-                await staged.evict(base_model_id, adapter_path)
+            if staged is None:
+                # Fresh boot: no prefetch has created the staged-adapter
+                # pool yet. Verified load must lazily init it (same pattern
+                # as prefetch_adapter) instead of 500ing on None.
+                from ..adapter.pool import AdapterPool
+
+                staged = self._adapter_delta_pool = AdapterPool(
+                    max_resident_adapters=self._max_adapter_engines,
+                    memory_budget_mb=int(
+                        os.getenv("FUSION_LORA_DELTA_BUDGET_MB", "8192")
+                    ),
+                )
+            await staged.evict(base_model_id, adapter_path)
             verified = await staged.get_adapter(
                 base_model_id,
                 adapter_path,

@@ -654,3 +654,27 @@ async def test_verified_load_resolves_hf_repo_id(
     )
     assert identity.adapter_sha256 == hashlib.sha256(b"hf-payload").hexdigest()
     assert identity.engine_generation == pool.get_entry("canonical-name").generation
+
+
+@pytest.mark.asyncio
+async def test_verified_load_lazy_inits_staged_pool(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    # #2018 smoke finding: on a fresh boot _adapter_delta_pool is None and
+    # verified load crashed with AttributeError (HTTP 500). It must lazily
+    # create the staged pool like prefetch_adapter does.
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    # adapter_pool fixture patches fusion_mlx.adapter.pool.mx.load, so the
+    # lazily-created staged pool reads the stub weights, not safetensors.
+    adapter_dir = _adapter_dir(tmp_path, b"cold-payload")
+    model_dir = tmp_path / "cold-base"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    assert pool._adapter_delta_pool is None
+
+    identity = await pool.load_adapter_with_identity(
+        "base", adapter_dir, hashlib.sha256(b"cold-payload").hexdigest()
+    )
+    assert pool._adapter_delta_pool is not None
+    assert identity.adapter_sha256 == hashlib.sha256(b"cold-payload").hexdigest()
