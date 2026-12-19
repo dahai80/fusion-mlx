@@ -76,16 +76,20 @@ def test_local_path_has_null_snapshot_revision(pool, tmp_path):
     assert identity.snapshot_revision is None
 
 
-def test_alias_entry_has_no_identity(pool, tmp_path):
+def test_alias_entry_capture_follows_canonical(pool, tmp_path):
+    # Legacy adapter-bearing requests may arrive under an alias spelling
+    # that shares the canonical resident engine. Capture follows alias_of
+    # to the canonical entry instead of failing closed — an unpinned
+    # legacy request must keep working (review I1; spec Goal 9).
     snapshot = tmp_path / "snapshots" / "rev1"
     snapshot.mkdir(parents=True)
     pool.register_engine("real", _mock_engine(), model_path=str(snapshot))
     pool.register_engine(
         "alias", _mock_engine(), model_path=str(snapshot), alias_of="real"
     )
-    with pytest.raises(ExecutionIdentityMismatch) as exc:
-        pool.capture_execution_identity("alias")
-    assert exc.value.status_code == 409
+    identity = pool.capture_execution_identity("alias")
+    assert identity.model_id == "real"
+    assert identity.engine_generation == pool.get_entry("real").generation
 
 
 def test_canonical_model_identity_snapshot_extraction(tmp_path):
@@ -766,3 +770,128 @@ async def test_verified_load_lazy_inits_staged_pool(
     )
     assert pool._adapter_delta_pool is not None
     assert identity.adapter_sha256 == hashlib.sha256(b"cold-payload").hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_verified_reload_rechecks_derived_lease_in_lock(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    # A lease acquired on the derived entry between the outer lease check
+    # and the swap lock must be seen: the in-lock path re-resolves the
+    # derived entry and refuses eviction while it is in use (review I3).
+    import types
+
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"racy-derived-payload"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    derived_key = pool._adapter_key("base", str(adapter_dir))
+    pool.register_engine(derived_key, _mock_engine(), model_path=str(model_dir))
+    pool.get_entry(derived_key).in_use = 1
+    digest = hashlib.sha256(payload).hexdigest()
+
+    real_get_entry = pool.get_entry
+    seen = {"first": False}
+    stale_snapshot = types.SimpleNamespace(
+        in_use=0, engine=object(), generation="stale"
+    )
+
+    def spy_get_entry(key):
+        if key == derived_key and not seen["first"]:
+            seen["first"] = True
+            return stale_snapshot
+        return real_get_entry(key)
+
+    monkeypatch.setattr(pool, "get_entry", spy_get_entry)
+
+    with pytest.raises(ExecutionIdentityMismatch) as exc:
+        await pool.load_adapter_with_identity(
+            "base", str(adapter_dir), digest, reload=True
+        )
+    assert exc.value.status_code == 409
+    assert pool.get_entry(derived_key) is not None
+    assert pool.get_entry(derived_key).in_use == 1
+
+
+@pytest.mark.asyncio
+async def test_path_revision_pin_refuted_before_lazy_load(pool, tmp_path):
+    # A registered-but-unloaded entry whose path/revision already
+    # disagrees with the pin must 409 BEFORE get_engine lazily loads the
+    # wrong model (review I4; spec Review Focus item 2).
+    model_dir = tmp_path / "reg-model"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("m", _mock_engine(), model_path=str(model_dir))
+    entry = pool.get_entry("m")
+    entry.engine = None
+    entry.generation = ""
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    wrong_dir = tmp_path / "other-model"
+    wrong_dir.mkdir()
+
+    async def _no_load(*args, **kwargs):
+        raise AssertionError("lazy load must not run for a refutable pin")
+
+    monkey_target = "get_engine"
+    original = getattr(pool, monkey_target)
+
+    async def spy(*args, **kwargs):
+        await _no_load()
+
+    pool.get_engine = spy
+    try:
+        with pytest.raises(ExecutionIdentityMismatch) as exc:
+            await pool.get_engine_with_identity(
+                "m",
+                expected=ExpectedExecutionIdentity(expected_model_path=str(wrong_dir)),
+            )
+        assert exc.value.field == "model_path"
+        with pytest.raises(ExecutionIdentityMismatch) as exc2:
+            await pool.get_engine_with_identity(
+                "m",
+                expected=ExpectedExecutionIdentity(
+                    expected_snapshot_revision="deadbeef"
+                ),
+            )
+        assert exc2.value.field == "snapshot_revision"
+    finally:
+        pool.get_engine = original
+    assert pool.get_entry("m").engine is None
+
+
+@pytest.mark.asyncio
+async def test_derived_loaded_digest_refutes_ab_a_rewrite(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    # Derived engines store the digest of the bytes their weights were
+    # built from. If the file is rewritten B then back to A, a pin on A
+    # must 409 because the engine executes B — the current-file hash
+    # alone would bless the request (review I2).
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload_b = b"loaded-weights-b"
+    adapter_dir = _adapter_dir(tmp_path, payload_b)
+    pool._adapter_delta_pool = adapter_pool
+    base_engine, derived_engine, derived_key = _register_base_and_derived(
+        pool, tmp_path, adapter_dir, payload_b
+    )
+    pool.get_entry(derived_key).adapter_sha256_loaded = hashlib.sha256(
+        payload_b
+    ).hexdigest()
+    payload_a = b"current-file-a"
+    (tmp_path / "adapters.safetensors").write_bytes(payload_a)
+    digest_a = hashlib.sha256(payload_a).hexdigest()
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    with pytest.raises(ExecutionIdentityMismatch) as exc:
+        await pool.get_engine_with_identity(
+            "base",
+            adapter_path=adapter_dir,
+            expected=ExpectedExecutionIdentity(expected_adapter_sha256=digest_a),
+        )
+    assert exc.value.field == "adapter_sha256"
+    assert pool.get_entry(derived_key).in_use == 0

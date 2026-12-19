@@ -43,10 +43,13 @@ Any of these request fields activates pinned execution:
 
 Semantics:
 
-- Mismatch of any supplied expectation, no live resident engine, a stale
-  generation, or an alias-resolved entry fails with HTTP **409**
+- Mismatch of any supplied expectation, no live resident engine, or a
+  stale generation fails with HTTP **409**
   `execution_identity_mismatch` (`{"error": {message, type, code, field,
-  reason}}`) **before any generation**.
+  reason}}`) **before any generation**. An alias-resolved request follows
+  `alias_of` to the canonical resident entry and reports the canonical
+  registry key in the identity; it fails closed only when the canonical
+  entry is not a live resident engine.
 - A pinned digest is compared against the **current file bytes** at serve
   time (check/use race protection), not against a stored digest.
 - Pinned/adapter-bearing requests **bypass the response cache** both on
