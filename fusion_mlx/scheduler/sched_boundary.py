@@ -12,6 +12,7 @@ The scheduler follows vLLM's design with:
 """
 
 import copy
+import inspect
 import logging
 
 logger = logging.getLogger(__name__)
@@ -441,11 +442,24 @@ def _build_cache_from_full_states(
                     meta,
                 )
             else:
-                cache = handler.reconstruct_cache(
-                    {"states": list(state)},
-                    meta,
-                    token_count=token_count,
+                # Composite (CacheList) handlers read sub_states; plain
+                # N-tuple handlers read states. token_count is only passed
+                # to handlers whose reconstruct_cache accepts it (e.g.
+                # SizedArraysCache) — passing it unconditionally raised
+                # TypeError and silently disabled every tail/prefix
+                # warm-start for hybrid models.
+                state_dict = (
+                    {"sub_states": list(state)}
+                    if (class_name == "CacheList")
+                    else {"states": list(state)}
                 )
+                params = inspect.signature(handler.reconstruct_cache).parameters
+                if "token_count" in params:
+                    cache = handler.reconstruct_cache(
+                        state_dict, meta, token_count=token_count
+                    )
+                else:
+                    cache = handler.reconstruct_cache(state_dict, meta)
             # Restore the persisted write cursor (see the offset note in
             # _extract_cache_states). Without this, KV caches rebuilt from
             # over-allocated arrays continue at array length instead of the
@@ -827,6 +841,24 @@ def _validate_cache(self, cache: Any) -> bool:
                 if hasattr(layer_cache, "max_size"):
                     continue  # Valid empty RotatingKVCache (values=None)
                 return False
+            # type() is not isinstance(): bool subclasses int, and a
+            # restored offset=True would slice as offset 1 — silent
+            # wrong-context reuse instead of a clean-prefill fallback.
+            if (
+                type(layer_cache).__name__ == "KVCache"
+                and type(getattr(layer_cache, "offset", None)) is not int
+            ):
+                return False
+            # Any composite layer (.caches holder — CacheList, BatchKVCache,
+            # ...) can carry nested KV offsets corrupted the same way.
+            sub_caches = getattr(layer_cache, "caches", None)
+            if sub_caches:
+                for sub_cache in sub_caches:
+                    if (
+                        type(sub_cache).__name__ == "KVCache"
+                        and type(getattr(sub_cache, "offset", None)) is not int
+                    ):
+                        return False
 
     # Check BatchKVCache structure
     if hasattr(cache, "caches"):
