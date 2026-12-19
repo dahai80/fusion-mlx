@@ -12,7 +12,6 @@ in-place warns that the first save overwrites the source checkpoint.
 from __future__ import annotations
 
 import inspect
-import logging
 from pathlib import Path
 
 import pytest

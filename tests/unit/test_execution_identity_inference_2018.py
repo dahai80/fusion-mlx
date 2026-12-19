@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for inference execution identity contract (#2018)."""
 
-import hashlib
 import json
 
 import pytest
@@ -63,13 +62,9 @@ def test_response_models_carry_execution_identity():
         model="m", choices=[], execution_identity=identity
     )
     assert response.execution_identity == identity
-    completion = CompletionResponse(
-        model="m", choices=[], execution_identity=identity
-    )
+    completion = CompletionResponse(model="m", choices=[], execution_identity=identity)
     assert completion.execution_identity == identity
-    chunk = ChatCompletionChunk(
-        model="m", choices=[], execution_identity=identity
-    )
+    chunk = ChatCompletionChunk(model="m", choices=[], execution_identity=identity)
     assert chunk.execution_identity == identity
 
 
@@ -112,7 +107,9 @@ class _IdentityPool:
     async def get_engine(self, model_name, _lease=False, adapter_path=None):
         return self.engine
 
-    async def get_engine_with_identity(self, model_name, adapter_path=None, expected=None):
+    async def get_engine_with_identity(
+        self, model_name, adapter_path=None, expected=None
+    ):
         self.identity_calls += 1
         if self.error is not None:
             raise self.error
@@ -382,16 +379,16 @@ def test_n_fanout_rejects_different_execution_identities(monkeypatch):
         model="m", messages=[{"role": "user", "content": "hi"}], n=2
     )
     with pytest.raises(Exception) as exc:
-        asyncio.run(
-            _fan_out_chat_choices(req, principal=None, headers={}, n=2)
-        )
-    assert "409" in str(getattr(exc.value, "status_code", "")) or getattr(
-        exc.value, "status_code", None
-    ) == 409
+        asyncio.run(_fan_out_chat_choices(req, principal=None, headers={}, n=2))
+    assert (
+        "409" in str(getattr(exc.value, "status_code", ""))
+        or getattr(exc.value, "status_code", None) == 409
+    )
 
 
 def test_n_fanout_equal_identities_merge(monkeypatch):
     import asyncio
+
     from starlette.responses import JSONResponse
 
     from fusion_mlx.api.openai.chat import _fan_out_chat_choices
@@ -434,12 +431,20 @@ class _StreamEngine(_ChatEngine):
         from fusion_mlx.engine.base import GenerationOutput
 
         yield GenerationOutput(
-            text="", new_text="ok", prompt_tokens=2, completion_tokens=1,
-            finished=False, finish_reason=None,
+            text="",
+            new_text="ok",
+            prompt_tokens=2,
+            completion_tokens=1,
+            finished=False,
+            finish_reason=None,
         )
         yield GenerationOutput(
-            text="ok", new_text="", prompt_tokens=2, completion_tokens=1,
-            finished=True, finish_reason="stop",
+            text="ok",
+            new_text="",
+            prompt_tokens=2,
+            completion_tokens=1,
+            finished=True,
+            finish_reason="stop",
         )
 
 
@@ -459,8 +464,7 @@ def test_pinned_stream_header_and_terminal_chunk(monkeypatch):
     ]
     chunks = [json.loads(f) for f in frames if f.strip() != "[DONE]"]
     final = [
-        c for c in chunks
-        if c.get("choices") and c["choices"][0].get("finish_reason")
+        c for c in chunks if c.get("choices") and c["choices"][0].get("finish_reason")
     ]
     assert final, response.text
     assert final[-1]["execution_identity"]["engine_generation"] == "gen-1"
@@ -497,8 +501,12 @@ def test_completion_conversion_preserves_identity(monkeypatch):
     client = _identity_client(monkeypatch, pool)
     response = client.post(
         "/v1/completions",
-        json={"model": "test-model", "prompt": "hi", "max_tokens": 8,
-              "adapters": "/adapters/lora"},
+        json={
+            "model": "test-model",
+            "prompt": "hi",
+            "max_tokens": 8,
+            "adapters": "/adapters/lora",
+        },
     )
     assert response.status_code == 200, response.text
     body = response.json()

@@ -293,9 +293,7 @@ async def _run_chat(
             )
         except ExecutionIdentityMismatch as exc:
             await _release()
-            raise HTTPException(
-                status_code=409, detail=exc.http_detail()
-            ) from exc
+            raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
     else:
         engine = await _resolve_engine(model_name, adapter_path=adapter_path)
     if engine is None:

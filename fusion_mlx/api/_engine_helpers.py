@@ -31,9 +31,12 @@ def expected_from_request(request) -> ExpectedExecutionIdentity | None:
     """
     expected = ExpectedExecutionIdentity(
         expected_model_path=getattr(request, "expected_model_path", None) or None,
-        expected_snapshot_revision=getattr(request, "expected_snapshot_revision", None) or None,
-        expected_engine_generation=getattr(request, "expected_engine_generation", None) or None,
-        expected_adapter_sha256=getattr(request, "expected_adapter_sha256", None) or None,
+        expected_snapshot_revision=getattr(request, "expected_snapshot_revision", None)
+        or None,
+        expected_engine_generation=getattr(request, "expected_engine_generation", None)
+        or None,
+        expected_adapter_sha256=getattr(request, "expected_adapter_sha256", None)
+        or None,
     )
     if not expected.is_pinned():
         return None

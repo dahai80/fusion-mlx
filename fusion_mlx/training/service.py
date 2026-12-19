@@ -348,9 +348,7 @@ class FineTuneConfig:
                     "expected_init_adapter_sha256 (parent adapter bytes "
                     "must be pinned)"
                 )
-            if not re.fullmatch(
-                r"[0-9a-f]{64}", self.expected_init_adapter_sha256
-            ):
+            if not re.fullmatch(r"[0-9a-f]{64}", self.expected_init_adapter_sha256):
                 raise ValueError(
                     "expected_init_adapter_sha256 must be 64 lowercase hex "
                     f"chars, got {self.expected_init_adapter_sha256!r}"
@@ -1776,9 +1774,7 @@ class FineTuneService:
                     distributed=item.get("distributed"),
                     # #2018: identity evidence survives restarts; absent on
                     # older records (defaults keep legacy entries loadable).
-                    source_execution_identity=item.get(
-                        "source_execution_identity"
-                    ),
+                    source_execution_identity=item.get("source_execution_identity"),
                     child_adapter_identity=item.get("child_adapter_identity"),
                     error=item.get("error", ""),
                     terminal=status

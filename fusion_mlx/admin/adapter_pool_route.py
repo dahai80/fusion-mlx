@@ -56,5 +56,7 @@ async def load_adapter_verified(
             reload=body.reload,
         )
     except ExecutionIdentityMismatch as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.http_detail()) from exc
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.http_detail()
+        ) from exc
     return {"status": "loaded", "execution_identity": identity.to_dict()}

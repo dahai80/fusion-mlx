@@ -215,8 +215,7 @@ class AdapterPool:
             raise ExecutionIdentityMismatch(
                 field="adapter_sha256",
                 reason=(
-                    "expected_adapter_sha256 must be 64 lowercase hex "
-                    "characters"
+                    "expected_adapter_sha256 must be 64 lowercase hex " "characters"
                 ),
             )
 

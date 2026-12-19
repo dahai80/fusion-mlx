@@ -138,7 +138,9 @@ def test_expected_parent_digest_requires_init_adapter_path():
 
 
 def test_pinned_warm_start_requires_expected_parent_digest():
-    cfg = FineTuneConfig(init_adapter_path="/tmp/parent", expected_model_path="/models/base")
+    cfg = FineTuneConfig(
+        init_adapter_path="/tmp/parent", expected_model_path="/models/base"
+    )
     with pytest.raises(ValueError, match="expected_init_adapter_sha256"):
         cfg.validate()
 
@@ -161,7 +163,9 @@ def test_parent_output_alias_rejected_before_training(tmp_path):
     payload = b"parent-must-survive"
     (parent / "adapters.safetensors").write_bytes(payload)
     cfg = FineTuneConfig(init_adapter_path=str(parent))
-    with pytest.raises(ValueError, match="parent.*output|init_adapter_path.*adapter_path"):
+    with pytest.raises(
+        ValueError, match="parent.*output|init_adapter_path.*adapter_path"
+    ):
         _resume_adapter_weights(_FakeModel(), cfg, parent)
     assert (parent / "adapters.safetensors").read_bytes() == payload
 
@@ -352,9 +356,7 @@ def test_correct_resident_base_produces_source_identity(svc, tmp_path):
     assert harness.evict_calls == 1
     assert harness.specs, "spec must reach the spawn boundary"
     spec = harness.specs[0]
-    assert spec["source_execution_identity"]["adapter_sha256"] == _digest(
-        PARENT_BYTES
-    )
+    assert spec["source_execution_identity"]["adapter_sha256"] == _digest(PARENT_BYTES)
 
 
 def test_legacy_warm_start_no_expectation_executes(svc, tmp_path):
@@ -388,9 +390,7 @@ def test_thread_mode_validates_before_evict(svc, tmp_path, monkeypatch):
     def fake_core(**kwargs):
         raise AssertionError("training must not start on identity mismatch")
 
-    monkeypatch.setattr(
-        "fusion_mlx.training.service.execute_training_core", fake_core
-    )
+    monkeypatch.setattr("fusion_mlx.training.service.execute_training_core", fake_core)
     asyncio.run(svc._run_job(job))
     assert job.status == JobStatus.FAILED
     assert harness.evict_calls == 0
@@ -463,9 +463,7 @@ def test_completed_job_records_source_and_child_identity(svc, tmp_path):
         harness.restore_spawn()
     assert job.status == JobStatus.COMPLETED, job.error
     body = job.to_dict()
-    assert body["source_execution_identity"]["adapter_sha256"] == _digest(
-        PARENT_BYTES
-    )
+    assert body["source_execution_identity"]["adapter_sha256"] == _digest(PARENT_BYTES)
     assert body["child_adapter_identity"] == {
         "adapter_path": str(Path(job.adapter_path).resolve()),
         "adapter_sha256": _digest(CHILD_BYTES),
@@ -533,7 +531,5 @@ def test_recovery_preserves_identity_fields(svc, tmp_path, monkeypatch):
     recovered = FineTuneService()
     loaded = recovered.get_job(job.job_id)
     assert loaded is not None
-    assert loaded.source_execution_identity["adapter_sha256"] == _digest(
-        PARENT_BYTES
-    )
+    assert loaded.source_execution_identity["adapter_sha256"] == _digest(PARENT_BYTES)
     assert loaded.child_adapter_identity["adapter_sha256"] == _digest(CHILD_BYTES)
