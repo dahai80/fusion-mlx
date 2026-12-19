@@ -1,4 +1,5 @@
 import json
+import threading
 
 import pytest
 from fastapi import HTTPException
@@ -142,6 +143,7 @@ class TestJobDistributedField:
         svc = FineTuneService.__new__(FineTuneService)
         svc._jobs = {}
         svc._queue = []
+        svc._jobs_lock = threading.RLock()
         svc._current_job_id = None
         svc._persist_jobs = lambda: None
         job = svc.create_job(
@@ -169,6 +171,7 @@ class TestWorkerEndpoint:
         svc = FineTuneService.__new__(FineTuneService)
         svc._jobs = {}
         svc._queue = []
+        svc._jobs_lock = threading.RLock()
         svc._current_job_id = None
         svc._persist_jobs = lambda: None
         svc.start_processing = lambda: None
@@ -218,6 +221,7 @@ class TestWorkerEndpoint:
         svc = FineTuneService.__new__(FineTuneService)
         svc._jobs = {}
         svc._queue = []
+        svc._jobs_lock = threading.RLock()
         svc._current_job_id = None
         svc._persist_jobs = lambda: None
         ftr._fine_tune_service = svc
