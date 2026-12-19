@@ -594,3 +594,23 @@ async def test_admin_load_endpoint_mismatch_is_409(
     assert response.status_code == 409
     detail = response.json()["detail"]
     assert detail["error"]["code"] == "execution_identity_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_pinned_generation_unloaded_model_fails_without_load(pool, tmp_path):
+    model_dir = tmp_path / "reg-model"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("m", _mock_engine(), model_path=str(model_dir))
+    entry = pool.get_entry("m")
+    entry.engine = None
+    entry.generation = ""
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    with pytest.raises(ExecutionIdentityMismatch) as exc:
+        await pool.get_engine_with_identity(
+            "m",
+            expected=ExpectedExecutionIdentity(expected_engine_generation="gen-x"),
+        )
+    assert exc.value.field == "engine_generation"
+    assert pool.get_entry("m").engine is None
