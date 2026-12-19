@@ -237,7 +237,7 @@ def _install_sighup_reload() -> None:
     try:
         loop.add_signal_handler(signum, lambda: asyncio.ensure_future(_on_sighup()))
         logger.info("SIGHUP hot-reload handler installed")
-    except (NotImplementedError, RuntimeError):
+    except (NotImplementedError, RuntimeError, ValueError):
         # add_signal_handler unsupported (e.g. non-main thread) — fall back to
         # a plain signal.signal handler that schedules the coroutine.
         import threading
