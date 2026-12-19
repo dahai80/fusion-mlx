@@ -1567,8 +1567,15 @@ class FineTuneService:
         for job in self._jobs.values():
             data.append(job.to_dict())
         try:
-            with open(self._jobs_file, "w") as f:
+            # #2014: atomic write — serialize to a temp file then rename, so a
+            # crash mid-persist cannot leave a half-written jobs.json that the
+            # next restart would silently truncate.
+            tmp_file = self._jobs_file.with_suffix(".json.tmp")
+            with open(tmp_file, "w") as f:
                 json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_file, self._jobs_file)
             logger.debug(f"Persisted {len(data)} jobs to {self._jobs_file}")
         except Exception as exc:
             logger.warning(f"Failed to persist jobs: {exc}")
@@ -1582,6 +1589,13 @@ class FineTuneService:
         except Exception as exc:
             logger.warning(f"Failed to load jobs: {exc}")
             return
+        # #2014: restart recovery is explicit CANCELLATION, not silent resume.
+        # A job whose worker process is gone cannot safely resume (checkpoint
+        # /optimizer/adapter artifacts may be partial), so RUNNING/QUEUED
+        # states transition to CANCELLED with a truthful reason and a terminal
+        # timestamp, and the transition is persisted before load returns.
+        recovered = 0
+        now = time.time()
         for item in data:
             try:
                 # #1205: persisted configs outlive the dataclass schema — a
@@ -1615,8 +1629,25 @@ class FineTuneService:
                     status = JobStatus(status_str)
                 except ValueError:
                     status = JobStatus.FAILED
+                finished_at = item.get("finished_at")
+                error = item.get("error", "")
                 if status in (JobStatus.RUNNING, JobStatus.QUEUED):
                     status = JobStatus.CANCELLED
+                    recovered += 1
+                    if finished_at is None:
+                        finished_at = now
+                    if not error:
+                        error = (
+                            f"recovered on restart: previous {status_str} state "
+                            f"could not be resumed (worker process gone); "
+                            f"cancelled explicitly"
+                        )
+                    logger.info(
+                        "Fine-tune job %s recovered from stale %s state to "
+                        "cancelled on restart",
+                        item.get("job_id", "?"),
+                        status_str,
+                    )
                 job = FineTuneJob(
                     job_id=item.get("job_id", uuid.uuid4().hex[:12]),
                     model_id=item.get("model_id", ""),
@@ -1626,12 +1657,12 @@ class FineTuneService:
                     progress=progress,
                     created_at=item.get("created_at", 0.0),
                     started_at=item.get("started_at"),
-                    finished_at=item.get("finished_at"),
+                    finished_at=finished_at,
                     adapter_path=item.get("adapter_path", ""),
                     attempts=item.get("attempts", 0),
                     adapter_name=item.get("adapter_name", ""),
                     distributed=item.get("distributed"),
-                    error=item.get("error", ""),
+                    error=error,
                     terminal=status
                     in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED),
                 )
@@ -1639,3 +1670,5 @@ class FineTuneService:
             except Exception as exc:
                 logger.warning(f"Failed to load job entry: {exc}")
         logger.info(f"Loaded {len(self._jobs)} persisted jobs")
+        if recovered:
+            self._persist_jobs()
