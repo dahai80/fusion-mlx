@@ -2061,9 +2061,11 @@ class EnginePool:
         if self._inplace_swap and adapter_path:
             base_entry = self._entries.get(model_id)
             if base_entry is not None and base_entry.engine is not None:
-                return await self._acquire_inplace_adapter(
-                    model_id, adapter_path, expected_adapter_sha256
-                )
+                if expected_adapter_sha256:
+                    return await self._acquire_inplace_adapter(
+                        model_id, adapter_path, expected_adapter_sha256
+                    )
+                return await self._acquire_inplace_adapter(model_id, adapter_path)
         # Issue #389: a non-adapter request on a base with an active in-place
         # swap would read LoRA-applied weights. Wait for any in-flight swap to
         # restore before serving the bare-base request. The lock is released

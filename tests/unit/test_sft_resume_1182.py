@@ -94,19 +94,19 @@ class TestResumeHelper:
                 tmp_path / "out",
             )
 
-    def test_in_place_resume_warns(self, tmp_path, caplog):
+    def test_in_place_resume_hard_error(self, tmp_path, caplog):
+        # #2018: in-place resume is now a hard error (alias guard) instead of
+        # the #1182 warning — the first checkpoint save would overwrite the
+        # parent checkpoint being read.
         ckpt = tmp_path / "run1"
         ckpt.mkdir()
         (ckpt / "adapters.safetensors").write_bytes(b"stub")
-        with caplog.at_level(logging.WARNING, logger="fusion_mlx.training.service"):
+        with pytest.raises(ValueError, match="use a distinct output directory"):
             _resume_adapter_weights(
                 _StubModel(),
                 FineTuneConfig(init_adapter_path=str(ckpt), steps_per_save=100),
                 ckpt,
             )
-        assert any(
-            "overwrite the resumed checkpoint" in r.message for r in caplog.records
-        )
 
 
 class TestExecuteWiring:

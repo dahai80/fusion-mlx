@@ -32,6 +32,12 @@ class _BoomPool:
         self.captured = (model_id, kwargs)
         raise RuntimeError("boom-stop")
 
+    # #2018: adapter-bearing requests route through the identity-returning
+    # resolver; the fake mirrors EnginePool.get_engine_with_identity so the
+    # threading assertion still pins adapter_path reaching the pool.
+    async def get_engine_with_identity(self, model_id: str, **kwargs):
+        return await self.get_engine(model_id, **kwargs)
+
     async def release_engine(self, model_id: str, **kwargs):
         return None
 
