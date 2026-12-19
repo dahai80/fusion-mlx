@@ -2678,6 +2678,12 @@ class EnginePool:
                     "expected_adapter_sha256 must be 64 lowercase hex " "characters"
                 ),
             )
+        if self.get_entry(base_model_id) is None:
+            # Same resolution contract as get_engine_with_identity: HF ids
+            # and local paths must land on the canonical registry key before
+            # the live-base check (found by the #2018 real-model smoke).
+            base_model_id = await self._ensure_local_path_registered(base_model_id)
+            base_model_id = self._resolve_hf_repo_id(base_model_id)
         base_entry = self.get_entry(base_model_id)
         if base_entry is None or base_entry.engine is None:
             raise ExecutionIdentityMismatch(

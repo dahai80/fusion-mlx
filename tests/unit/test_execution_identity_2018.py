@@ -625,3 +625,32 @@ async def test_hf_repo_id_resolved_before_identity_capture(pool, tmp_path):
     engine, identity = await pool.get_engine_with_identity("mlx-community/HF-Name")
     assert engine is entry.engine
     assert identity.engine_generation == "gen-hf"
+
+
+@pytest.mark.asyncio
+async def test_verified_load_resolves_hf_repo_id(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    # #2018 smoke finding: the live-base check must address the entry by the
+    # resolved registry key, not the raw HF repo id the caller sent.
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    adapter_dir = _adapter_dir(tmp_path, b"hf-payload")
+    model_dir = tmp_path / "hf-base"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("canonical-name", _mock_engine(), model_path=str(model_dir))
+    pool._adapter_delta_pool = adapter_pool
+
+    async def _fake_register(model_id):
+        return model_id
+
+    pool._ensure_local_path_registered = _fake_register
+    pool._resolve_hf_repo_id = lambda model_id, log_level=20: "canonical-name"
+
+    identity = await pool.load_adapter_with_identity(
+        "mlx-community/HF-Name",
+        adapter_dir,
+        hashlib.sha256(b"hf-payload").hexdigest(),
+    )
+    assert identity.adapter_sha256 == hashlib.sha256(b"hf-payload").hexdigest()
+    assert identity.engine_generation == pool.get_entry("canonical-name").generation
