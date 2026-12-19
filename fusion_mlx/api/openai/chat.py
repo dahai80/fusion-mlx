@@ -292,7 +292,11 @@ async def _run_chat(
                 expected=expected,
             )
         except ExecutionIdentityMismatch as exc:
-            await _release()
+            # No release here: get_engine_with_identity owns release
+            # semantics. Pre-check mismatches raise before any lease is
+            # taken and capture failures release exactly once internally,
+            # so releasing again would decrement a concurrent request's
+            # lease (review C1).
             raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
     else:
         engine = await _resolve_engine(model_name, adapter_path=adapter_path)

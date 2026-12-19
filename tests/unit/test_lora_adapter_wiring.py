@@ -102,3 +102,74 @@ async def test_run_chat_threads_adapters_to_get_engine(
     assert pool.captured is not None
     _model_id, kwargs = pool.captured
     assert kwargs.get("adapter_path") == "/lora"
+
+
+class _MismatchPool:
+    # get_engine_with_identity raises the feature's 409 (pre-check mismatch,
+    # no lease taken). release_engine records every call so we can assert
+    # the handler never releases on the mismatch path (review C1).
+    def __init__(self) -> None:
+        self.releases: list[tuple[str, dict]] = []
+
+    async def get_engine(self, model_id: str, **kwargs):
+        raise RuntimeError("boom-stop")
+
+    async def get_engine_with_identity(self, model_id: str, **kwargs):
+        from fusion_mlx.pool.execution_identity import ExecutionIdentityMismatch
+
+        raise ExecutionIdentityMismatch(
+            field="engine_generation",
+            reason="pinned generation is not resident",
+        )
+
+    async def release_engine(self, model_id: str, **kwargs):
+        self.releases.append((model_id, kwargs))
+
+
+async def test_chat_409_mismatch_does_not_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_resolve_model_id(monkeypatch)
+    pool = _MismatchPool()
+    import fusion_mlx.api.openai._common as _common_mod
+
+    monkeypatch.setattr(_common_mod, "_pool", pool)
+    monkeypatch.setattr(_common_mod, "_request_router", object())
+
+    req = ChatCompletionRequest(
+        model="m",
+        messages=[{"role": "user", "content": "hi"}],
+        expected_engine_generation="gen-x",
+    )
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc_info:
+        await routes._run_chat(req)
+    assert exc_info.value.status_code == 409
+    assert pool.releases == []
+
+
+async def test_stream_409_mismatch_does_not_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_resolve_model_id(monkeypatch)
+    pool = _MismatchPool()
+    import fusion_mlx.api.openai._common as _common_mod
+
+    monkeypatch.setattr(_common_mod, "_pool", pool)
+    monkeypatch.setattr(_common_mod, "_request_router", object())
+
+    req = ChatCompletionRequest(
+        model="m",
+        messages=[{"role": "user", "content": "hi"}],
+        stream=True,
+        expected_engine_generation="gen-x",
+    )
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc_info:
+        stream = await routes._stream_chat(req)
+        async for _ in stream:
+            pass
+    assert exc_info.value.status_code == 409
+    assert pool.releases == []

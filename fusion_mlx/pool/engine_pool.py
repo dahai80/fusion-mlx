@@ -214,6 +214,11 @@ class EngineEntry:
     runtime_settings_signature: tuple[tuple[str, str], ...] | None = None
     adapter_path: str | None = None  # LoRA adapter path for derived adapter entries
     base_model_id: str | None = None  # Base model_id for derived adapter entries
+    # #2018 (review I2): digest of the adapter bytes the derived engine's
+    # weights were actually built from, snapshotted in the load block
+    # before construction reads the path. Proves what the engine executes
+    # even after the file is rewritten (A->B->A same-path attack).
+    adapter_sha256_loaded: str = ""
     # #2018: opaque per-attach engine generation token. Assigned on every
     # successful engine attach, cleared on every detach. Identity capture
     # uses it to detect a replaced/unloaded engine between acquisition and
@@ -2502,13 +2507,23 @@ class EnginePool:
                 reason=f"model {requested_model_id!r} has no engine generation",
             )
         if entry.alias_of:
-            raise ExecutionIdentityMismatch(
-                field="engine_generation",
-                reason=(
-                    f"model {requested_model_id!r} is an alias of "
-                    f"{entry.alias_of!r}; capture the canonical entry instead"
-                ),
-            )
+            # Legacy adapter-bearing requests may arrive under an alias
+            # spelling that shares the canonical resident engine. Follow
+            # alias_of to the canonical entry so an unpinned legacy
+            # request keeps working (review I1; spec Goal 9) — the
+            # identity reports the canonical registry key.
+            canonical_entry = self.get_entry(entry.alias_of)
+            if canonical_entry is None or canonical_entry.engine is None:
+                raise ExecutionIdentityMismatch(
+                    field="engine_generation",
+                    reason=(
+                        f"model {requested_model_id!r} is an alias of "
+                        f"{entry.alias_of!r}, whose canonical entry is not "
+                        "a live resident engine"
+                    ),
+                )
+            entry = canonical_entry
+            requested_model_id = entry.model_id
         if engine is not None and entry.engine is not engine:
             raise ExecutionIdentityMismatch(
                 field="engine_generation",
@@ -2556,7 +2571,27 @@ class EnginePool:
                 base_generation = base_entry.generation
         if adapter_path:
             resolved_adapter_path = str(Path(adapter_path).expanduser().resolve())
-            adapter_digest = adapter_sha256(resolved_adapter_path)
+            if entry.adapter_sha256_loaded:
+                # Derived engine: report the digest snapshotted at load time
+                # (review I2) — proves what the resident weights were built
+                # from even if the file was rewritten after load.
+                adapter_digest = entry.adapter_sha256_loaded
+            else:
+                adapter_digest = adapter_sha256(resolved_adapter_path)
+            if (
+                expected is not None
+                and expected.expected_adapter_sha256
+                and entry.adapter_sha256_loaded
+                and adapter_digest != expected.expected_adapter_sha256
+            ):
+                raise ExecutionIdentityMismatch(
+                    field="adapter_sha256",
+                    reason=(
+                        f"resident adapter weights were loaded from bytes "
+                        f"hashing to {adapter_digest}, expected "
+                        f"{expected.expected_adapter_sha256}"
+                    ),
+                )
         identity = ExecutionIdentity(
             model_id=requested_model_id,
             model_path=canonical_path,
@@ -2596,6 +2631,46 @@ class EnginePool:
             model_id = self._resolve_hf_repo_id(model_id)
         if expected is not None:
             expected.validate_syntax()
+            if (
+                expected.expected_model_path
+                or expected.expected_snapshot_revision is not None
+            ) and not expected.expected_engine_generation:
+                # A path/revision pin on a registered-but-unloaded entry can
+                # be REFUTED from registered metadata alone — fail closed
+                # before get_engine lazily loads a wrong model (review I4).
+                pinned_entry = self.get_entry(model_id)
+                if pinned_entry is not None:
+                    if pinned_entry.alias_of:
+                        pinned_entry = (
+                            self.get_entry(pinned_entry.alias_of) or pinned_entry
+                        )
+                    if pinned_entry.engine is None and pinned_entry.model_path:
+                        canon_path, canon_rev = canonical_model_identity(
+                            pinned_entry.model_path
+                        )
+                        if expected.expected_model_path and canon_path != str(
+                            Path(expected.expected_model_path).expanduser().resolve()
+                        ):
+                            raise ExecutionIdentityMismatch(
+                                field="model_path",
+                                reason=(
+                                    f"registered model path {canon_path} "
+                                    f"does not match expected "
+                                    f"{expected.expected_model_path}"
+                                ),
+                            )
+                        if (
+                            expected.expected_snapshot_revision is not None
+                            and canon_rev != expected.expected_snapshot_revision
+                        ):
+                            raise ExecutionIdentityMismatch(
+                                field="snapshot_revision",
+                                reason=(
+                                    f"registered snapshot revision "
+                                    f"{canon_rev!r} does not match expected "
+                                    f"{expected.expected_snapshot_revision!r}"
+                                ),
+                            )
             if expected.expected_adapter_sha256 and adapter_path:
                 current_digest = adapter_sha256(
                     str(Path(adapter_path).expanduser().resolve())
@@ -2778,7 +2853,19 @@ class EnginePool:
                         "verified reload"
                     ),
                 )
-            if derived_entry is not None:
+            # Re-resolve the derived entry INSIDE the lock: a lease taken
+            # (or an entry created) between the outer check and this lock
+            # must be seen, mirroring the base re-check above (review I3).
+            current_derived = self.get_entry(derived_key)
+            if current_derived is not None:
+                if current_derived.in_use > 0:
+                    raise ExecutionIdentityMismatch(
+                        field="engine_generation",
+                        reason=(
+                            f"derived adapter entry {derived_key!r} acquired "
+                            "a lease during verified reload"
+                        ),
+                    )
                 async with self._lock:
                     await self._detach_engine(derived_key)
                     self._entries.pop(derived_key, None)
@@ -4252,6 +4339,24 @@ class EnginePool:
             # force-LM-dispatch shortcut here is obsolete for patched
             # model families; let VLMBatchedEngine handle MTP-enabled VLMs.
             pass
+
+            # #2018 (review I2): snapshot the digest of the adapter bytes the
+            # derived engine will be built from, before construction reads
+            # the path. Capture reports this instead of re-hashing, so an
+            # A->B->A same-path rewrite after load cannot bless a pin.
+            if entry.source_type == "lora_adapter" and entry.adapter_path:
+                try:
+                    entry.adapter_sha256_loaded = adapter_sha256(entry.adapter_path)
+                except (OSError, ExecutionIdentityMismatch) as exc:
+                    # Missing/unreadable weights file: leave the snapshot
+                    # empty; capture falls back to hashing the path, and
+                    # engine construction will surface the real error.
+                    logger.warning(
+                        "execution-identity: could not snapshot adapter "
+                        "digest for %s: %s",
+                        entry.adapter_path,
+                        exc,
+                    )
 
             # Check if DFlash is enabled -- takes priority over engine type
             # since DFlash has its own model loading pipeline
