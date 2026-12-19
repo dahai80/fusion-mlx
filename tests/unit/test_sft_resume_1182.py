@@ -84,6 +84,33 @@ class TestResumeHelper:
         assert "load_weights" in src
         assert "strict=False" in src
 
+    def test_loads_newest_numbered_checkpoint(self, tmp_path):
+        ckpt = tmp_path / "interrupted"
+        ckpt.mkdir()
+        (ckpt / "0000020_adapters.safetensors").write_bytes(b"older")
+        newest = ckpt / "0000040_adapters.safetensors"
+        newest.write_bytes(b"newest")
+
+        model = _StubModel()
+        out = _resume_adapter_weights(
+            model, FineTuneConfig(init_adapter_path=str(ckpt)), tmp_path / "out"
+        )
+
+        assert out is model
+        assert model.calls == [(str(newest), False)]
+
+    def test_to_mlx_args_points_at_numbered_checkpoint(self, tmp_path):
+        ckpt = tmp_path / "interrupted"
+        ckpt.mkdir()
+        newest = ckpt / "0000040_adapters.safetensors"
+        newest.write_bytes(b"newest")
+
+        args = FineTuneConfig(init_adapter_path=str(ckpt)).to_mlx_args(
+            "/tmp/adt", "/tmp/data", "/tmp/model"
+        )
+
+        assert args.resume_adapter_file == str(newest)
+
     def test_missing_checkpoint_fails_fast(self, tmp_path):
         empty = tmp_path / "empty"
         empty.mkdir()

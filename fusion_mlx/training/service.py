@@ -26,6 +26,7 @@ import io
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 import traceback
@@ -178,6 +179,11 @@ class FineTuneConfig:
         # target-module names so the saved adapter_config.json records intent.
         if self.lora_target_modules:
             lora_params["target_modules"] = list(self.lora_target_modules)
+        resume_file = (
+            resolve_resume_file(self.init_adapter_path)
+            if self.init_adapter_path
+            else None
+        )
         args_dict = {
             "model": model_path,
             "train": True,
@@ -206,7 +212,9 @@ class FineTuneConfig:
             "hf_dataset": False,
             "test": False,
             "resume_adapter_file": (
-                str(Path(self.init_adapter_path) / "adapters.safetensors")
+                str(
+                    resume_file or Path(self.init_adapter_path) / "adapters.safetensors"
+                )
                 if self.init_adapter_path
                 else None
             ),
@@ -339,6 +347,24 @@ _CONFIG_FIELDS = {f.name for f in _dc_fields(FineTuneConfig)}
 _PROGRESS_FIELDS = {f.name for f in _dc_fields(FineTuneProgress)}
 
 
+def resolve_resume_file(resume_dir: Path) -> Path | None:
+    resume_dir = Path(resume_dir)
+    final = resume_dir / "adapters.safetensors"
+    if final.is_file():
+        return final
+    best: tuple[int, Path] | None = None
+    if resume_dir.is_dir():
+        for path in resume_dir.glob("*_adapters.safetensors"):
+            if not path.is_file():
+                continue
+            step = path.stem.removesuffix("_adapters")
+            if not step.isdigit():
+                continue
+            if best is None or int(step) > best[0]:
+                best = (int(step), path)
+    return best[1] if best else None
+
+
 @dataclass
 class FineTuneJob:
     job_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -364,10 +390,11 @@ class FineTuneJob:
     #   nodes: submitter-side copy of [{host, port, dataset}] for status
     # None = local single-node job (previous behavior, untouched paths).
     distributed: dict | None = None
+    recovery: dict | None = None
     cond: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     def to_dict(self) -> dict:
-        return {
+        result = {
             "job_id": self.job_id,
             "model_id": self.model_id,
             "dataset": self.dataset,
@@ -383,6 +410,9 @@ class FineTuneJob:
             "attempts": self.attempts,
             "distributed": self.distributed,
         }
+        if self.recovery is not None:
+            result["recovery"] = dict(self.recovery)
+        return result
 
 
 class _GradClipOptimizer:
@@ -582,11 +612,11 @@ def _resume_adapter_weights(model, cfg: FineTuneConfig, adapter_path: Path):
     # in the same dir.
     if not cfg.init_adapter_path:
         return model
-    resume_file = Path(cfg.init_adapter_path) / "adapters.safetensors"
-    if not resume_file.exists():
+    resume_file = resolve_resume_file(cfg.init_adapter_path)
+    if resume_file is None:
         raise ValueError(
-            f"init_adapter_path has no adapters.safetensors: "
-            f"{resume_file} (issue #1182)"
+            "init_adapter_path has no adapters.safetensors or numbered "
+            f"checkpoint: {cfg.init_adapter_path} (issue #1182/#2014)"
         )
     if str(Path(cfg.init_adapter_path).resolve()) == str(adapter_path.resolve()):
         logger.warning(
@@ -606,7 +636,7 @@ def _resume_adapter_weights(model, cfg: FineTuneConfig, adapter_path: Path):
     # convention as the mlx-lm tuner loader. Resuming with a different
     # rank/layers cfg than the source run is the caller's responsibility.
     model.load_weights(str(resume_file), strict=False)
-    logger.info("Resumed adapter weights from %s (#1182)", cfg.init_adapter_path)
+    logger.info("Resumed adapter weights from %s (#1182/#2014)", resume_file)
     return model
 
 
@@ -948,6 +978,7 @@ class FineTuneService:
     def __init__(self):
         self._jobs: dict[str, FineTuneJob] = {}
         self._queue: list[str] = []
+        self._jobs_lock = threading.RLock()
         self._current_job_id: str | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._engine_pool = None
@@ -1073,9 +1104,10 @@ class FineTuneService:
             # #1566: distributed workers share the submitter's job id so the
             # trainer can poll any node and get the same record shape.
             job.job_id = job_id
-        self._jobs[job.job_id] = job
-        self._queue.append(job.job_id)
-        self._persist_jobs()
+        with self._jobs_lock:
+            self._jobs[job.job_id] = job
+            self._queue.append(job.job_id)
+            self._persist_jobs()
         logger.info(
             f"Fine-tune job created: {job.job_id} model={model_id} "
             f"adapter={adapter_name} queued={len(self._queue)}"
@@ -1562,16 +1594,38 @@ class FineTuneService:
         return ADAPTER_BASE_DIR / "jobs.json"
 
     def _persist_jobs(self):
-        ADAPTER_BASE_DIR.mkdir(parents=True, exist_ok=True)
-        data = []
-        for job in self._jobs.values():
-            data.append(job.to_dict())
-        try:
-            with open(self._jobs_file, "w") as f:
-                json.dump(data, f, indent=2)
-            logger.debug(f"Persisted {len(data)} jobs to {self._jobs_file}")
-        except Exception as exc:
-            logger.warning(f"Failed to persist jobs: {exc}")
+        with self._jobs_lock:
+            data = [job.to_dict() for job in self._jobs.values()]
+            ADAPTER_BASE_DIR.mkdir(parents=True, exist_ok=True)
+            try:
+                fd, tmp_name = tempfile.mkstemp(
+                    prefix=self._jobs_file.name + ".",
+                    suffix=".new",
+                    dir=str(ADAPTER_BASE_DIR),
+                )
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(data, f, indent=2)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp_name, self._jobs_file)
+                except Exception:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(tmp_name)
+                    raise
+                logger.debug(f"Persisted {len(data)} jobs to {self._jobs_file}")
+            except Exception as exc:
+                logger.warning(f"Failed to persist jobs: {exc}")
+
+    @staticmethod
+    def _restart_recovery(adapter_path: str, recovered_at: float) -> dict:
+        checkpoint = resolve_resume_file(adapter_path)
+        return {
+            "reason": "server_restart",
+            "recovered_at": recovered_at,
+            "resumable": checkpoint is not None,
+            "resume_checkpoint": str(checkpoint) if checkpoint is not None else None,
+        }
 
     def _load_jobs(self):
         if not self._jobs_file.exists():
@@ -1582,6 +1636,8 @@ class FineTuneService:
         except Exception as exc:
             logger.warning(f"Failed to load jobs: {exc}")
             return
+        recovered_at = time.time()
+        recovered_jobs = 0
         for item in data:
             try:
                 # #1205: persisted configs outlive the dataclass schema — a
@@ -1615,8 +1671,16 @@ class FineTuneService:
                     status = JobStatus(status_str)
                 except ValueError:
                     status = JobStatus.FAILED
+                recovery = item.get("recovery")
                 if status in (JobStatus.RUNNING, JobStatus.QUEUED):
-                    status = JobStatus.CANCELLED
+                    status = JobStatus.FAILED
+                    finished_at = recovered_at
+                    recovery = self._restart_recovery(
+                        item.get("adapter_path", ""), recovered_at
+                    )
+                    recovered_jobs += 1
+                else:
+                    finished_at = item.get("finished_at")
                 job = FineTuneJob(
                     job_id=item.get("job_id", uuid.uuid4().hex[:12]),
                     model_id=item.get("model_id", ""),
@@ -1626,16 +1690,28 @@ class FineTuneService:
                     progress=progress,
                     created_at=item.get("created_at", 0.0),
                     started_at=item.get("started_at"),
-                    finished_at=item.get("finished_at"),
+                    finished_at=finished_at,
                     adapter_path=item.get("adapter_path", ""),
                     attempts=item.get("attempts", 0),
                     adapter_name=item.get("adapter_name", ""),
                     distributed=item.get("distributed"),
-                    error=item.get("error", ""),
+                    error=(
+                        "interrupted by server restart; no surviving training worker"
+                        if recovery is not None
+                        and recovery.get("reason") == "server_restart"
+                        else item.get("error", "")
+                    ),
+                    recovery=recovery,
                     terminal=status
                     in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED),
                 )
                 self._jobs[job.job_id] = job
             except Exception as exc:
                 logger.warning(f"Failed to load job entry: {exc}")
+        if recovered_jobs:
+            self._persist_jobs()
+            logger.warning(
+                "Recovered %d interrupted fine-tune job(s) as failed after restart",
+                recovered_jobs,
+            )
         logger.info(f"Loaded {len(self._jobs)} persisted jobs")

@@ -165,7 +165,7 @@ class TestJobPersistence:
         assert loaded is not None
         assert loaded.model_id == "qwen3"
 
-    def test_stale_running_jobs_cancelled_on_load(self, tmp_adapter_dir):
+    def test_stale_running_jobs_failed_on_load(self, tmp_adapter_dir):
         jobs_file = tmp_adapter_dir / "jobs.json"
         jobs_file.parent.mkdir(parents=True, exist_ok=True)
         jobs_data = [
@@ -190,10 +190,14 @@ class TestJobPersistence:
         svc = FineTuneService()
         job = svc.get_job("abc123")
         assert job is not None
-        assert job.status == JobStatus.CANCELLED
+        assert job.status == JobStatus.FAILED
         assert job.terminal is True
+        assert job.finished_at is not None
+        assert (
+            job.error == "interrupted by server restart; no surviving training worker"
+        )
 
-    def test_stale_queued_jobs_cancelled_on_load(self, tmp_adapter_dir):
+    def test_stale_queued_jobs_failed_on_load(self, tmp_adapter_dir):
         jobs_file = tmp_adapter_dir / "jobs.json"
         jobs_file.parent.mkdir(parents=True, exist_ok=True)
         jobs_data = [
@@ -218,7 +222,11 @@ class TestJobPersistence:
         svc = FineTuneService()
         job = svc.get_job("def456")
         assert job is not None
-        assert job.status == JobStatus.CANCELLED
+        assert job.status == JobStatus.FAILED
+        assert job.finished_at is not None
+        assert (
+            job.error == "interrupted by server restart; no surviving training worker"
+        )
 
     def test_completed_jobs_preserved_on_load(self, tmp_adapter_dir):
         jobs_file = tmp_adapter_dir / "jobs.json"

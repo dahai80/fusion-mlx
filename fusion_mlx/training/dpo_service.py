@@ -22,7 +22,6 @@ import gc
 import json
 import logging
 import os
-import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -35,6 +34,7 @@ from fusion_mlx.training.service import (
     ADAPTER_BASE_DIR,
     JobStatus,
     format_job_error,
+    resolve_resume_file,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,32 +43,6 @@ logger = logging.getLogger(__name__)
 # checkpointing a large model's layer intermediates overflow wired memory
 # (27B-8bit observed at 203GB, fatal enforcer exit). Auto-enable above this.
 _GRAD_CHECKPOINT_AUTO_THRESHOLD_BYTES = 16 * 1024**3
-
-_CHECKPOINT_RE = re.compile(r"^(\d+)_adapters\.safetensors$")
-
-
-def resolve_resume_file(resume_dir: Path) -> Path | None:
-    """#1564: resolve a resume pointer dir to a concrete weights file.
-
-    Prefers the run's own final ``adapters.safetensors``; falls back to the
-    newest numbered checkpoint (``NNNNNNN_adapters.safetensors``, same
-    convention as the SFT path's mlx_lm trainer saves) so an interrupted
-    run can be resumed mid-flight. Returns None when the dir holds neither.
-    """
-    resume_dir = Path(resume_dir)
-    final = resume_dir / "adapters.safetensors"
-    if final.exists():
-        return final
-    best: tuple[int, Path] | None = None
-    if resume_dir.is_dir():
-        for p in resume_dir.glob("*_adapters.safetensors"):
-            m = _CHECKPOINT_RE.match(p.name)
-            if not m:
-                continue
-            step = int(m.group(1))
-            if best is None or step > best[0]:
-                best = (step, p)
-    return best[1] if best else None
 
 
 def _chain_adapter_weights(model, cfg: DPOConfig):
