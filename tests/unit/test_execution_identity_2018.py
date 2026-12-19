@@ -544,6 +544,29 @@ async def test_verified_load_active_lease_refused(
 
 
 @pytest.mark.asyncio
+async def test_verified_load_matching_resident_still_refused_on_lease(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"resident-payload"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    digest = hashlib.sha256(payload).hexdigest()
+    await adapter_pool.get_adapter(
+        "base", adapter_dir, expected_adapter_sha256=digest
+    )
+    pool.get_entry("base").in_use = 1
+    with pytest.raises(ExecutionIdentityMismatch) as exc:
+        await pool.load_adapter_with_identity("base", adapter_dir, digest, reload=True)
+    assert exc.value.status_code == 409
+    assert pool.get_entry("base").in_use == 1
+
+
+@pytest.mark.asyncio
 async def test_verified_load_idle_reload_replaces_stale(
     pool, adapter_pool, tmp_path, monkeypatch
 ):
