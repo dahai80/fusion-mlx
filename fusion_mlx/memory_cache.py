@@ -30,6 +30,7 @@ import json
 import logging
 import math
 import os
+import inspect
 import struct
 import threading
 from collections import OrderedDict
@@ -49,6 +50,57 @@ _BYTES_PER_MB = 1024 * 1024
 _DEFAULT_MEMORY_PERCENT = 0.20  # 20% of available RAM
 _MIN_MEMORY_BYTES = 100 * _BYTES_PER_MB  # Minimum 100MB
 _MAX_ENTRIES_FALLBACK = 50  # Fallback if memory detection fails
+# Conservative bootstrap throughput for the first entry's forward-looking
+# abort estimate: a too-large entry-0 must trip the deadline predicate
+# BEFORE its (uninterruptible) save_prompt_cache call starts, not after.
+_BOOTSTRAP_SAVE_BYTES_PER_SEC = 150 * _BYTES_PER_MB
+
+
+def _adapt_should_abort(should_abort):
+    """Normalize a caller-supplied deadline predicate to a common shape.
+
+    Accepts ``None`` or a callable in any of these shapes and returns a
+    callable taking a single positional ``predicted_sec`` (or ``None``):
+
+    * zero-arg — called with no args;
+    * one positional / ``*args`` — called positionally;
+    * keyword-only or ``**kwargs`` — called by keyword.
+    """
+    if should_abort is None:
+        return None
+    try:
+        sig = inspect.signature(should_abort)
+    except (TypeError, ValueError):
+        return should_abort
+    params = list(sig.parameters.values())
+    has_positional = any(
+        p.kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        or p.kind is inspect.Parameter.VAR_POSITIONAL
+        for p in params
+    )
+    if has_positional:
+
+        def _positional(predicted_sec: float = 0.0) -> bool:
+            return bool(should_abort(predicted_sec))
+
+        return _positional
+    has_keyword = any(
+        p.kind is inspect.Parameter.KEYWORD_ONLY
+        or p.kind is inspect.Parameter.VAR_KEYWORD
+        for p in params
+    )
+    if has_keyword:
+
+        def _keyword(predicted_sec: float = 0.0) -> bool:
+            return bool(should_abort(predicted_sec=predicted_sec))
+
+        return _keyword
+
+    def _zero_arg(_predicted_sec: float = 0.0) -> bool:
+        return bool(should_abort())
+
+    return _zero_arg
 
 
 def _safetensors_is_complete(path: str) -> bool:
@@ -1186,7 +1238,7 @@ class MemoryAwarePrefixCache:
     # Disk persistence — survives server restarts
     # -----------------------------------------------------------------
 
-    def save_to_disk(self, cache_dir: str) -> bool:
+    def save_to_disk(self, cache_dir: str, should_abort=None) -> bool:
         """Save all cache entries to disk using mlx_lm's safetensors format.
 
         The snapshot is committed via a directory-rename to make it
@@ -1195,6 +1247,12 @@ class MemoryAwarePrefixCache:
         ``rm .old``) atomically replaces the previous snapshot. A crash
         anywhere during the writes leaves the previous snapshot intact;
         :meth:`load_from_disk` recovers from a crash mid-swap.
+
+        ``should_abort`` is an optional deadline predicate called with a
+        forward-looking ``predicted_sec`` (the estimated duration of the
+        NEXT entry write, from a 150 MB/s bootstrap floor) before that
+        entry is written. When it trips, the loop stops and the entries
+        already written are still committed via the atomic rename.
 
         Directory layout (committed)::
 
@@ -1255,8 +1313,21 @@ class MemoryAwarePrefixCache:
         }
 
         saved = 0
+        adapted_should_abort = _adapt_should_abort(should_abort)
         for i, (tokens_key, entry) in enumerate(self._entries.items()):
             entry_path, tokens_path = _entry_paths(i)
+            # Forward-looking abort check: estimate the NEXT entry's write
+            # duration from the bootstrap floor and give the predicate a
+            # chance to trip BEFORE the (uninterruptible) safetensors write
+            # starts — a straddled write is what orphans cache_dir.new.
+            if adapted_should_abort is not None:
+                predicted_sec = entry.memory_bytes / _BOOTSTRAP_SAVE_BYTES_PER_SEC
+                if adapted_should_abort(predicted_sec):
+                    logger.info(
+                        f"[cache_persist] should_abort fired before entry {i} — "
+                        f"stopping (predicted_sec={predicted_sec:.3f})"
+                    )
+                    break
             try:
                 # Dequantize QuantizedKVCache layers before saving.
                 # save_prompt_cache requires .state and .meta_state which
@@ -1313,6 +1384,11 @@ class MemoryAwarePrefixCache:
             shutil.rmtree(new_dir, ignore_errors=True)
             logger.warning("[cache_persist] no entries saved successfully, aborting")
             return False
+
+        # An early should_abort break leaves fewer appended entries than
+        # the initial len(self._entries) header claimed — recompute so the
+        # committed index never over-reports.
+        index["num_entries"] = len(index["entries"])
 
         # Filter index to entries whose files actually survived to disk.
         # Defends against the staging dir being clobbered mid-save by an
