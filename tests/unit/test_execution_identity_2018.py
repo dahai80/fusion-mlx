@@ -429,6 +429,38 @@ async def test_inplace_identity_captured_before_swap_unlock(
 
 
 @pytest.mark.asyncio
+async def test_inplace_swap_targets_vlm_engine_model(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"inplace-weights-vlm"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._inplace_swap = True
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    engine = _mock_engine()
+    engine._vlm_model = object()
+    pool.register_engine("base", engine, model_path=str(model_dir))
+    _FakeSwap.instances = []
+    monkeypatch.setattr("fusion_mlx.adapter.weight_swap.InPlaceLoRASwap", _FakeSwap)
+    digest = hashlib.sha256(payload).hexdigest()
+    from fusion_mlx.pool.execution_identity import ExpectedExecutionIdentity
+
+    got_engine, identity = await pool.get_engine_with_identity(
+        "base",
+        adapter_path=adapter_dir,
+        expected=ExpectedExecutionIdentity(expected_adapter_sha256=digest),
+    )
+    assert got_engine is engine
+    assert identity.adapter_sha256 == digest
+    assert len(_FakeSwap.instances) == 1
+    assert _FakeSwap.instances[0].applied == 1
+    await pool.release_engine("base", adapter_path=adapter_dir)
+
+
+@pytest.mark.asyncio
 async def test_inplace_generation_pin_served_from_base_entry(
     pool, adapter_pool, tmp_path, monkeypatch
 ):
