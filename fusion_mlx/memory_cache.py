@@ -33,6 +33,7 @@ import os
 import inspect
 import struct
 import threading
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
@@ -464,6 +465,10 @@ class CacheStats:
     current_memory_bytes: int = 0
     max_memory_bytes: int = 0
     entry_count: int = 0
+    # Cumulative disk-persistence counters (Prometheus contract: never
+    # decrease in-process — clear()/reset_stats() carry them over).
+    load_skipped: int = 0
+    save_drift_drops: int = 0
 
     @property
     def hit_rate(self) -> float:
@@ -487,6 +492,8 @@ class CacheStats:
             "max_memory_mb": round(self.max_memory_bytes / _BYTES_PER_MB, 2),
             "memory_utilization": round(self.memory_utilization, 4),
             "entry_count": self.entry_count,
+            "load_skipped": self.load_skipped,
+            "save_drift_drops": self.save_drift_drops,
         }
 
 
@@ -531,6 +538,55 @@ def _fsync_file(path: str) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+# R10-D v3 tokens.bin framing: [magic 8][token_count u32][uuid_len u32]
+# [uuid ascii][int32 payload]. The per-save uuid ties every sidecar to
+# its index.json, so a file left over from an earlier interrupted save
+# can never be paired with a newer index (multi-cycle drift).
+_TOKENS_MAGIC = b"RMTKBIN1"
+_TOKENS_HEADER_FIXED_LEN = 8 + 4 + 4
+
+
+def _write_tokens_bin(path: str, tokens, save_uuid: str) -> None:
+    import array as _array
+
+    arr = _array.array("i", tokens)
+    with open(path, "wb") as f:
+        f.write(_TOKENS_MAGIC)
+        f.write(struct.pack("<II", len(tokens), len(save_uuid)))
+        f.write(save_uuid.encode("ascii"))
+        arr.tofile(f)
+
+
+def _peek_tokens_bin_header(path: str) -> tuple[int | None, str, str]:
+    """Read a v3 tokens.bin header without loading the payload.
+
+    Returns ``(token_count, save_uuid, reason)``. ``reason`` is empty
+    when the framing is intact; otherwise it names the defect
+    (``bad-magic`` / ``short-uuid`` / ``length-mismatch`` / payload size
+    drift incl. trailing garbage). ``token_count`` may be ``None`` when
+    the header itself is unreadable.
+    """
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(_TOKENS_HEADER_FIXED_LEN)
+            if len(head) < _TOKENS_HEADER_FIXED_LEN or not head.startswith(
+                _TOKENS_MAGIC
+            ):
+                return None, "", "bad-magic"
+            token_count, uuid_len = struct.unpack("<II", head[len(_TOKENS_MAGIC) :])
+            uuid_bytes = f.read(uuid_len)
+            if len(uuid_bytes) != uuid_len:
+                return token_count, "", "short-uuid"
+            save_uuid = uuid_bytes.decode("ascii", errors="replace")
+        expected_size = _TOKENS_HEADER_FIXED_LEN + uuid_len + max(token_count, 0) * 4
+        if token_count < 0 or size != expected_size:
+            return token_count, save_uuid, "length-mismatch"
+        return token_count, save_uuid, ""
+    except OSError:
+        return None, "", "unreadable"
 
 
 def _trim_cache_offset(cache: list[Any], trim_by: int) -> list[Any]:
@@ -1225,7 +1281,11 @@ class MemoryAwarePrefixCache:
             self._entries.clear()
             self._sorted_keys.clear()
             self._current_memory = 0
-            self._stats = CacheStats(max_memory_bytes=self._max_memory)
+            self._stats = CacheStats(
+                max_memory_bytes=self._max_memory,
+                load_skipped=self._stats.load_skipped,
+                save_drift_drops=self._stats.save_drift_drops,
+            )
         logger.debug("Cache cleared")
 
     def get_stats(self) -> dict[str, Any]:
@@ -1238,6 +1298,8 @@ class MemoryAwarePrefixCache:
             max_memory_bytes=self._max_memory,
             current_memory_bytes=self._current_memory,
             entry_count=len(self._entries),
+            load_skipped=self._stats.load_skipped,
+            save_drift_drops=self._stats.save_drift_drops,
         )
 
     @property
@@ -1339,11 +1401,16 @@ class MemoryAwarePrefixCache:
             )
 
         index = {
-            "version": 2,
+            "version": 3,
             "num_entries": len(self._entries),
             "total_memory_bytes": self._current_memory,
+            # Per-save identity stamped into index.json AND every entry's
+            # tokens.bin header (R10-D): lets the loader reject sidecars
+            # orphaned from an earlier interrupted save.
+            "save_uuid": uuid.uuid4().hex,
             "entries": [],
         }
+        save_uuid = index["save_uuid"]
 
         saved = 0
         adapted_should_abort = _adapt_should_abort(should_abort)
@@ -1378,12 +1445,10 @@ class MemoryAwarePrefixCache:
                     persist_cache,
                     metadata={"num_tokens": str(len(tokens_key))},
                 )
-                # Save tokens separately (can be 100K+ ints → binary is smaller).
-                import array as _array
-
-                arr = _array.array("i", tokens_key)  # 32-bit signed ints
-                with open(tokens_path, "wb") as f:
-                    arr.tofile(f)
+                # Save tokens separately (can be 100K+ ints → binary is
+                # smaller), framed with the R10-D v3 header (magic +
+                # length prefix + per-save uuid).
+                _write_tokens_bin(tokens_path, tokens_key, save_uuid)
 
                 # Flush entry file bodies so the commit rename can't land
                 # on a kernel-crash window with empty pages. Non-fatal:
@@ -1672,6 +1737,28 @@ class MemoryAwarePrefixCache:
         if version < 2:
             logger.warning(f"[cache_persist] unsupported version {version}, skipping")
             return 0
+        if version > 3:
+            # Schema evolution gate (R10-D): never silently mis-decode a
+            # format written by a NEWER build. Clean refusal — not a
+            # per-entry corruption signal.
+            logger.warning(
+                f"[cache_persist] index version {version} is newer than "
+                f"supported (3) — refusing to load; upgrade fusion-mlx to "
+                f"read this snapshot"
+            )
+            return 0
+        expected_save_uuid: str | None = None
+        if version >= 3:
+            expected_save_uuid = index.get("save_uuid")
+            if not expected_save_uuid or not isinstance(expected_save_uuid, str):
+                # Codex r2 HIGH-1: a v3 index without a usable save_uuid
+                # would re-enable the raw-array fallback path and
+                # re-expose the orphan-pair mis-decode. Refuse the load.
+                logger.warning(
+                    f"[cache_persist] v3 index missing/null save_uuid — "
+                    f"refusing to load"
+                )
+                return 0
 
         loaded = 0
         corrupt_skipped = 0
@@ -1707,19 +1794,50 @@ class MemoryAwarePrefixCache:
                 incompatible_skipped += 1
                 continue
 
-            # Cross-check tokens.bin size against index.json's claim.
-            # Mismatch means the entry was partially rewritten by an
-            # interrupted previous save (BUG A). Drop it.
-            expected_bytes = expected_num_tokens * 4  # 32-bit signed ints
-            actual_bytes = os.path.getsize(tokens_path)
-            if actual_bytes != expected_bytes:
-                logger.warning(
-                    f"[cache_persist] entry {i} tokens.bin size mismatch "
-                    f"(expected {expected_bytes} bytes for {expected_num_tokens} "
-                    f"tokens, got {actual_bytes}) — corruption, skipping"
+            # v3 framing gate (R10-D): the sidecar must carry the current
+            # save's uuid, agree with the index's token count, and have an
+            # unambiguous extent (payload ends exactly at EOF). A v2
+            # snapshot keeps the legacy exact-size check.
+            payload_offset = 0
+            if version >= 3:
+                token_count, on_disk_uuid, reason = _peek_tokens_bin_header(
+                    tokens_path
                 )
-                corrupt_skipped += 1
-                continue
+                if reason:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin framing "
+                        f"invalid ({reason}) — corruption, skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
+                if token_count != expected_num_tokens:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin length prefix "
+                        f"({token_count}) disagrees with index "
+                        f"({expected_num_tokens}) — drift, skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
+                if on_disk_uuid != expected_save_uuid:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin save_uuid "
+                        f"mismatch (orphan from an earlier save) — skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
+                payload_offset = _TOKENS_HEADER_FIXED_LEN + len(expected_save_uuid)
+            else:
+                expected_bytes = expected_num_tokens * 4  # 32-bit signed ints
+                actual_bytes = os.path.getsize(tokens_path)
+                if actual_bytes != expected_bytes:
+                    logger.warning(
+                        f"[cache_persist] entry {i} tokens.bin size mismatch "
+                        f"(expected {expected_bytes} bytes for "
+                        f"{expected_num_tokens} tokens, got {actual_bytes}) — "
+                        f"corruption, skipping"
+                    )
+                    corrupt_skipped += 1
+                    continue
 
             # mx.load mmaps safetensors lazily and will silently return
             # zeros for positions past EOF. Verify the body is fully on
@@ -1734,11 +1852,13 @@ class MemoryAwarePrefixCache:
                 continue
 
             try:
-                # Load tokens from binary
+                # Load tokens from binary (v3: skip the framing header).
                 import array as _array
 
                 arr = _array.array("i")
                 with open(tokens_path, "rb") as f:
+                    if payload_offset:
+                        f.seek(payload_offset)
                     arr.fromfile(f, expected_num_tokens)
                 tokens = list(arr)
 
@@ -1808,6 +1928,8 @@ class MemoryAwarePrefixCache:
 
         self._stats.entry_count = len(self._entries)
         self._stats.current_memory_bytes = self._current_memory
+        # Cumulative corruption-skip counter (Prometheus contract).
+        self._stats.load_skipped += corrupt_skipped
 
         dt = _time.monotonic() - t0
         summary = (
