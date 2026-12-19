@@ -330,9 +330,7 @@ async def _shutdown_save_prefix_cache() -> None:
         from .runtime.cache import _get_engine
 
         engine = await _get_engine(get_config())
-        if engine is None or not callable(
-            getattr(engine, "save_cache_to_disk", None)
-        ):
+        if engine is None or not callable(getattr(engine, "save_cache_to_disk", None)):
             return
     from .runtime.cache import (
         _call_save_cache_to_disk,
@@ -353,6 +351,7 @@ async def _shutdown_save_prefix_cache() -> None:
         logger.warning(
             "shutdown prefix cache save failed (non-fatal): %s", e, exc_info=True
         )
+
 
 # Module-level server state — cli_serve.py reads/writes these directly
 _api_key: str | None = None

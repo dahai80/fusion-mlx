@@ -26,11 +26,11 @@ from __future__ import annotations
 
 import bisect
 import copy
+import inspect
 import json
 import logging
 import math
 import os
-import inspect
 import struct
 import threading
 import uuid
@@ -1830,8 +1830,8 @@ class MemoryAwarePrefixCache:
                 # would re-enable the raw-array fallback path and
                 # re-expose the orphan-pair mis-decode. Refuse the load.
                 logger.warning(
-                    f"[cache_persist] v3 index missing/null save_uuid — "
-                    f"refusing to load"
+                    "[cache_persist] v3 index missing/null save_uuid — "
+                    "refusing to load"
                 )
                 return 0
 
