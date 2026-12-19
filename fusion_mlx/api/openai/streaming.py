@@ -22,6 +22,9 @@ from ...exceptions import (
     ModelTooLargeError,
 )
 from ...server_metrics import record_llm_disconnect_cancel, record_llm_metrics
+from ...service.trajectory_pressure import (
+    record_trajectory_turn as _record_trajectory_turn,
+)
 from ...sessions import record_chat_session
 from .._concurrency import concurrency_guarded
 from .._disconnect_guard import handle_disconnect
@@ -902,6 +905,15 @@ async def _stream_chat_generator(
             completion_tokens=completion_tokens or 0,
             cached_tokens=cached_tokens or 0,
             principal=principal,
+        )
+        # #1999 slice 1: per-session trajectory accounting for agent
+        # pressure visibility. Session key falls back to the request
+        # principal when the client did not send a session id.
+        _record_trajectory_turn(
+            session_key=getattr(request, "session_id", None) or principal,
+            prompt_tokens=prompt_tokens or 0,
+            completion_tokens=completion_tokens or 0,
+            tool_turn=bool(tool_calls_in_stream),
         )
         try:
             from ...telemetry import emit
