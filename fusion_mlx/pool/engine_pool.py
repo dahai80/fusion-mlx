@@ -19,6 +19,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -63,6 +64,7 @@ from .execution_identity import (
     ExpectedExecutionIdentity,
     ExecutionIdentity,
     ExecutionIdentityMismatch,
+    adapter_sha256,
     canonical_model_identity,
     new_engine_generation,
 )
@@ -1746,7 +1748,10 @@ class EnginePool:
                 )
 
     async def _acquire_inplace_adapter(
-        self, base_model_id: str, adapter_path: str
+        self,
+        base_model_id: str,
+        adapter_path: str,
+        expected_adapter_sha256: str | None = None,
     ) -> BaseEngine:
         # Issue #389: resolve to the resident base engine, serialize against
         # other adapter swaps on the same base, apply the LoRA in place.
@@ -1774,8 +1779,23 @@ class EnginePool:
             swap = InPlaceLoRASwap(model, adapter_path)
             staged = getattr(self, "_adapter_delta_pool", None)
             if staged is not None:
-                adapter = await staged.get_adapter(base_model_id, adapter_path)
+                adapter = await staged.get_adapter(
+                    base_model_id,
+                    adapter_path,
+                    expected_adapter_sha256=expected_adapter_sha256,
+                )
                 swap._staged_weights = adapter.weights
+            elif expected_adapter_sha256:
+                actual_digest = adapter_sha256(adapter_path)
+                if actual_digest != expected_adapter_sha256:
+                    raise ExecutionIdentityMismatch(
+                        field="adapter_sha256",
+                        reason=(
+                            f"adapter at {adapter_path} hashes to "
+                            f"{actual_digest}, expected "
+                            f"{expected_adapter_sha256}"
+                        ),
+                    )
             try:
                 swap.apply()
             except Exception as apply_err:
@@ -1984,6 +2004,7 @@ class EnginePool:
         _lease: bool = False,
         runtime_settings: object | None = None,
         adapter_path: str | None = None,
+        expected_adapter_sha256: str | None = None,
     ) -> (
         BaseEngine
         | EmbeddingEngine
@@ -2040,7 +2061,9 @@ class EnginePool:
         if self._inplace_swap and adapter_path:
             base_entry = self._entries.get(model_id)
             if base_entry is not None and base_entry.engine is not None:
-                return await self._acquire_inplace_adapter(model_id, adapter_path)
+                return await self._acquire_inplace_adapter(
+                    model_id, adapter_path, expected_adapter_sha256
+                )
         # Issue #389: a non-adapter request on a base with an active in-place
         # swap would read LoRA-applied weights. Wait for any in-flight swap to
         # restore before serving the bare-base request. The lock is released
@@ -2449,7 +2472,9 @@ class EnginePool:
         """
         if expected is not None:
             expected.validate_syntax()
-        entry = self.get_entry(requested_model_id)
+        entry = self.get_entry(self._adapter_key(requested_model_id, adapter_path))
+        if entry is None:
+            entry = self.get_entry(requested_model_id)
         if entry is None:
             raise ExecutionIdentityMismatch(
                 field="engine_generation",
@@ -2521,6 +2546,7 @@ class EnginePool:
                 base_generation = base_entry.generation
         if adapter_path:
             resolved_adapter_path = str(Path(adapter_path).expanduser().resolve())
+            adapter_digest = adapter_sha256(resolved_adapter_path)
         identity = ExecutionIdentity(
             model_id=requested_model_id,
             model_path=canonical_path,
@@ -2553,15 +2579,33 @@ class EnginePool:
         """
         if expected is not None:
             expected.validate_syntax()
+            if expected.expected_adapter_sha256 and adapter_path:
+                current_digest = adapter_sha256(
+                    str(Path(adapter_path).expanduser().resolve())
+                )
+                if current_digest != expected.expected_adapter_sha256:
+                    raise ExecutionIdentityMismatch(
+                        field="adapter_sha256",
+                        reason=(
+                            f"adapter at {adapter_path} hashes to "
+                            f"{current_digest}, expected "
+                            f"{expected.expected_adapter_sha256}"
+                        ),
+                    )
         engine = await self.get_engine(
             model_id,
             force_lm=force_lm,
             _lease=True,
             runtime_settings=runtime_settings,
             adapter_path=adapter_path,
+            expected_adapter_sha256=(
+                expected.expected_adapter_sha256 if expected else None
+            ),
         )
         try:
-            entry = self.get_entry(model_id)
+            entry = self.get_entry(self._adapter_key(model_id, adapter_path))
+            if entry is None or entry.engine is not engine:
+                entry = self.get_entry(model_id)
             identity = self.capture_execution_identity(
                 requested_model_id=model_id,
                 adapter_path=adapter_path,
@@ -2581,6 +2625,125 @@ class EnginePool:
             await self.release_engine(model_id, adapter_path=adapter_path)
             raise
         return engine, identity
+
+    async def load_adapter_with_identity(
+        self,
+        base_model_id: str,
+        adapter_path: str,
+        expected_adapter_sha256: str,
+        reload: bool = True,
+    ) -> ExecutionIdentity:
+        """Verified adapter load/reload keyed by expected content (#2018).
+
+        Hashes and authorizes the adapter bytes BEFORE touching the
+        resident engine. Refuses active leases; with reload=True and an
+        idle base, atomically evicts the stale staged delta/derived entry
+        and loads the verified bytes. Never silently replaces on
+        reload=False.
+        """
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_adapter_sha256):
+            raise ExecutionIdentityMismatch(
+                field="adapter_sha256",
+                reason=(
+                    "expected_adapter_sha256 must be 64 lowercase hex "
+                    "characters"
+                ),
+            )
+        base_entry = self.get_entry(base_model_id)
+        if base_entry is None or base_entry.engine is None:
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=(
+                    f"model {base_model_id!r} is not a live resident engine; "
+                    "verified adapter load requires a loaded base"
+                ),
+            )
+        adapter_path = self._validate_adapter_path(adapter_path)
+        actual_digest = adapter_sha256(adapter_path)
+        if actual_digest != expected_adapter_sha256:
+            logger.info(
+                "verified adapter load rejected: base=%s path=%s expected=%s actual=%s",
+                base_model_id,
+                adapter_path,
+                expected_adapter_sha256,
+                actual_digest,
+            )
+            raise ExecutionIdentityMismatch(
+                field="adapter_sha256",
+                reason=(
+                    f"adapter at {adapter_path} hashes to {actual_digest}, "
+                    f"expected {expected_adapter_sha256}"
+                ),
+            )
+        derived_key = self._adapter_key(base_model_id, adapter_path)
+        derived_entry = self.get_entry(derived_key)
+        leased = base_entry.in_use > 0 or (
+            derived_entry is not None and derived_entry.in_use > 0
+        )
+        staged = self._adapter_delta_pool
+        resident = staged.get(base_model_id, adapter_path) if staged else None
+        if resident is not None and resident.adapter_sha256 == actual_digest:
+            identity = self.capture_execution_identity(
+                requested_model_id=base_model_id, adapter_path=adapter_path
+            )
+            return identity
+        if leased:
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=(
+                    f"base {base_model_id!r} or its derived adapter entry has "
+                    "an active lease; verified reload requires an idle base"
+                ),
+            )
+        if not reload:
+            raise ExecutionIdentityMismatch(
+                field="adapter_sha256",
+                reason=(
+                    "stale or absent resident adapter and reload=false; no "
+                    "silent replacement is performed"
+                ),
+            )
+        lock = self._swap_lock(base_model_id)
+        async with lock:
+            recheck = self.get_entry(base_model_id)
+            if recheck is None or recheck.engine is None:
+                raise ExecutionIdentityMismatch(
+                    field="engine_generation",
+                    reason=(
+                        f"base {base_model_id!r} was unloaded during verified "
+                        "reload"
+                    ),
+                )
+            if recheck.in_use > 0:
+                raise ExecutionIdentityMismatch(
+                    field="engine_generation",
+                    reason=(
+                        f"base {base_model_id!r} acquired a lease during "
+                        "verified reload"
+                    ),
+                )
+            if derived_entry is not None:
+                async with self._lock:
+                    await self._detach_engine(derived_key)
+                    self._entries.pop(derived_key, None)
+            if staged is not None:
+                await staged.evict(base_model_id, adapter_path)
+            verified = await staged.get_adapter(
+                base_model_id,
+                adapter_path,
+                expected_adapter_sha256=expected_adapter_sha256,
+            )
+            logger.info(
+                "verified adapter load complete: base=%s path=%s sha256=%s bytes=%d",
+                base_model_id,
+                adapter_path,
+                verified.adapter_sha256,
+                verified.memory_bytes,
+            )
+        identity = self.capture_execution_identity(
+            requested_model_id=base_model_id, adapter_path=adapter_path
+        )
+        return identity
 
     async def unload_if_idle_unpinned(self, model_id: str) -> bool:
         """Unload a loaded engine only when it is idle and not pinned."""
