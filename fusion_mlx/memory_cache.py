@@ -509,6 +509,30 @@ class _CacheEntry:
         )
 
 
+def _fsync_dir(path: str) -> None:
+    """fsync a directory so a subsequent rename commits its contents.
+
+    Covers directory metadata only; pair with :func:`_fsync_file` for
+    file bodies. Raises OSError on platforms/mounts that cannot fsync
+    directories — callers treat that as non-fatal.
+    """
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_file(path: str) -> None:
+    """fsync a file body to disk (R8-M7: directory fsync alone does not
+    flush file data). Raises OSError on non-fsyncable filesystems."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _trim_cache_offset(cache: list[Any], trim_by: int) -> list[Any]:
     """Create shallow copies of KVCache/QuantizedKVCache layers with offset reduced.
 
@@ -1288,10 +1312,19 @@ class MemoryAwarePrefixCache:
         old_dir = cache_dir + ".old"
 
         # Pre-clean stale staging dirs from a previous interrupted save.
+        # If a stale dir survives the rmtree (silently swallowed by
+        # ignore_errors — R12: disk pressure / AV locks), abort rather
+        # than build a new snapshot ON TOP of mixed-cycle files.
         for stale in (new_dir, old_dir):
             if os.path.exists(stale):
                 logger.info(f"[cache_persist] removing stale staging dir: {stale}")
                 shutil.rmtree(stale, ignore_errors=True)
+                if os.path.exists(stale):
+                    logger.warning(
+                        f"[cache_persist] stale staging dir {stale} could not "
+                        f"be removed — aborting save to avoid mixed-cycle files"
+                    )
+                    return False
 
         os.makedirs(new_dir, exist_ok=True)
 
@@ -1351,6 +1384,19 @@ class MemoryAwarePrefixCache:
                 arr = _array.array("i", tokens_key)  # 32-bit signed ints
                 with open(tokens_path, "wb") as f:
                     arr.tofile(f)
+
+                # Flush entry file bodies so the commit rename can't land
+                # on a kernel-crash window with empty pages. Non-fatal:
+                # some mounts (NFS/FUSE) refuse fsync; that is no worse
+                # than the pre-fsync behaviour.
+                for _sync_path in (entry_path, tokens_path):
+                    try:
+                        _fsync_file(_sync_path)
+                    except OSError as fe:
+                        logger.warning(
+                            f"[cache_persist] fsync failed for {_sync_path} "
+                            f"(non-fatal): {fe}"
+                        )
 
                 # Record the per-layer cache class names so loaders can
                 # gate on cache-type compatibility (#198 BUG B). Read from
@@ -1462,11 +1508,52 @@ class MemoryAwarePrefixCache:
             )
             return False
 
-        # Atomic-ish directory swap. If we crash between the two renames,
-        # load_from_disk's recovery path (see below) handles it.
-        if os.path.exists(cache_dir):
-            os.rename(cache_dir, old_dir)
-        os.rename(new_dir, cache_dir)
+        # Flush the staging dir's metadata before the rename so the swap
+        # commits the right contents on a kernel-level crash. Non-fatal
+        # (R8-M7): a non-fsyncable fs is no worse than not fsyncing.
+        try:
+            _fsync_dir(new_dir)
+        except OSError as fe:
+            logger.warning(
+                f"[cache_persist] staging dir fsync failed (non-fatal): {fe}"
+            )
+
+        # Atomic-ish directory swap. Transient OSErrors here (AV locks,
+        # ENOSPC mid-shutdown, EBUSY) used to raise past the save and
+        # leave cache_dir absent + .new orphaned (R8-M7). Attempt an
+        # in-process recovery before reporting failure:
+        #   * rename-1 (cache_dir → .old) fails → cache_dir intact; drop
+        #     the orphan .new and return False.
+        #   * rename-2 (.new → cache_dir) fails → retry once; if the
+        #     retry also fails, LEAVE .new and .old in place —
+        #     load_from_disk's recovery path promotes them next boot.
+        try:
+            if os.path.exists(cache_dir):
+                os.rename(cache_dir, old_dir)
+            try:
+                os.rename(new_dir, cache_dir)
+            except OSError:
+                logger.warning(
+                    f"[cache_persist] commit rename {new_dir} → {cache_dir} "
+                    f"failed — retrying once before giving up"
+                )
+                os.rename(new_dir, cache_dir)
+        except OSError as e:
+            if os.path.exists(cache_dir):
+                # rename-1 failed (or the fs state self-healed): the
+                # previous good snapshot is untouched. Drop the staging
+                # dir so the next save starts clean.
+                shutil.rmtree(new_dir, ignore_errors=True)
+                logger.warning(
+                    f"[cache_persist] commit rename failed ({e}); kept "
+                    f"previous snapshot at {cache_dir}, removed staging dir"
+                )
+            else:
+                logger.warning(
+                    f"[cache_persist] commit rename failed ({e}); left "
+                    f"{new_dir} for load-time recovery"
+                )
+            return False
         if os.path.exists(old_dir):
             shutil.rmtree(old_dir, ignore_errors=True)
 
