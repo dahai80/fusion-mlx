@@ -206,3 +206,30 @@ class TestEnforcerIdleTimeoutReload:
         assert enforcer.get_global_idle_timeout_seconds() == 900
         enforcer.set_reloaded_idle_timeout(None)
         assert enforcer.get_global_idle_timeout_seconds() is None
+
+
+class TestSighupNonMainThreadLoop:
+    def test_add_signal_handler_value_error_falls_back(self, monkeypatch):
+        # #2018 smoke finding: uvloop raises ValueError (not RuntimeError)
+        # for add_signal_handler off the main thread; the fallback handler
+        # must still install instead of crashing startup.
+        import asyncio
+        import signal
+
+        from fusion_mlx.server import _install_sighup_reload
+
+        class _BoomLoop:
+            def add_signal_handler(self, *a, **k):
+                raise ValueError(
+                    "add_signal_handler() can only be called from the main thread"
+                )
+
+        monkeypatch.setattr(
+            asyncio, "get_running_loop", lambda: _BoomLoop()
+        )
+        installed = {}
+        monkeypatch.setattr(
+            signal, "signal", lambda num, h: installed.setdefault("num", num)
+        )
+        _install_sighup_reload()
+        assert installed.get("num") == signal.SIGHUP
