@@ -2592,6 +2592,25 @@ class EnginePool:
                             f"{expected.expected_adapter_sha256}"
                         ),
                     )
+            # A generation pin names a specific live resident engine.
+            # Registered metadata alone can never satisfy it — fail closed
+            # BEFORE get_engine would lazily load a fresh engine (a fresh
+            # attach would mint a different generation anyway).
+            if expected.expected_engine_generation:
+                pinned_entry = self.get_entry(
+                    self._adapter_key(model_id, adapter_path)
+                )
+                if pinned_entry is None or pinned_entry.engine is None or (
+                    not pinned_entry.generation
+                ):
+                    raise ExecutionIdentityMismatch(
+                        field="engine_generation",
+                        reason=(
+                            "identity-pinned execution requires a live "
+                            "resident engine; no engine is currently loaded "
+                            f"for {model_id}"
+                        ),
+                    )
         engine = await self.get_engine(
             model_id,
             force_lm=force_lm,
