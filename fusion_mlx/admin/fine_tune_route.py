@@ -460,6 +460,10 @@ async def create_fine_tune_job(
 
     pool = _get_engine_pool()
     if pool is not None:
+        # Clients may send the HF repo id; the pool entry lives under the
+        # canonical registry key. Same resolution contract as the engine
+        # pool's identity paths (found by the #2018 real-model smoke).
+        model_id = pool.resolve_registry_key(model_id)
         entry = pool.get_entry(model_id)
         if entry is None:
             raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")

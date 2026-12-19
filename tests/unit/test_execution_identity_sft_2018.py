@@ -533,3 +533,60 @@ def test_recovery_preserves_identity_fields(svc, tmp_path, monkeypatch):
     assert loaded is not None
     assert loaded.source_execution_identity["adapter_sha256"] == _digest(PARENT_BYTES)
     assert loaded.child_adapter_identity["adapter_sha256"] == _digest(CHILD_BYTES)
+
+
+def test_create_job_resolves_hf_repo_id_before_pool_lookup(monkeypatch):
+    # The submit route must resolve HF repo ids to the canonical registry
+    # key before get_entry, or every fine-tune submit for an HF-id request
+    # 404s even with the model loaded (found by the #2018 real-model smoke).
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from fusion_mlx.admin import fine_tune_route
+    from fusion_mlx.admin.auth import require_admin
+
+    canonical = "mlx-community--Qwen3.5-0.8B-MLX-8bit"
+
+    class _Entry:
+        model_id = canonical
+        model_type = "llm"
+        model_path = "/models/x"
+
+    class _Pool:
+        def resolve_registry_key(self, model_id):
+            return canonical
+
+        def get_entry(self, model_id):
+            return _Entry() if model_id == canonical else None
+
+    captured = {}
+
+    class _Svc:
+        def create_job(self, **kw):
+            captured.update(kw)
+            return SimpleNamespace(to_dict=lambda: {"job_id": "j1", **kw})
+
+        def start_processing(self):
+            pass
+
+    monkeypatch.setattr(fine_tune_route, "_get_engine_pool", lambda: _Pool())
+    monkeypatch.setattr(fine_tune_route, "_get_service", lambda: _Svc())
+
+    app = FastAPI()
+    app.include_router(fine_tune_route._router, prefix="/admin")
+    app.dependency_overrides[require_admin] = lambda: True
+    client = TestClient(app)
+
+    r = client.post(
+        "/admin/api/fine-tune/jobs",
+        json={
+            "model_id": "mlx-community/Qwen3.5-0.8B-MLX-8bit",
+            "dataset": "/tmp/ds.jsonl",
+            "adapter_name": "smoke-alias",
+            "config": {},
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert captured["model_id"] == canonical
