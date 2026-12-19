@@ -46,6 +46,7 @@ from .exceptions import (
 from .middleware import (
     install_auth_precheck_middleware,
     install_exception_handlers,
+    install_internal_key_middleware,
     install_probe_fastpath_middleware,
     install_request_body_depth_middleware,
     install_request_body_limit_middleware,
@@ -1685,6 +1686,12 @@ class Server:
         # ISOLATION) or explicit FUSION_ROUTE_ENFORCE enforce -> 403 on
         # missing header. Health probes + CORS preflight stay exempt.
         install_route_guard_middleware(app)
+
+        # #2001: internal shared key (fusion-console v1.6 §5.5). The gateway
+        # is the only authorized direct :11434 consumer and presents the
+        # shared secret in X-Internal-Key. Unset key = warn-only transition;
+        # configured key rejects unauthenticated traffic with 401.
+        install_internal_key_middleware(app)
 
         # Probe fast-path (OUTERMOST — installed last so it runs first)
         install_probe_fastpath_middleware(app)
