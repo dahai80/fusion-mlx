@@ -1173,6 +1173,7 @@ copy, correct for quantized bases. See
 | POST | `/admin/api/fine-tune/jobs/{id}/cancel` | Cancel a running job |
 | DELETE | `/admin/api/fine-tune/jobs/{id}` | Delete a job record |
 | GET | `/admin/api/fine-tune/adapters` | List saved adapters |
+| POST | `/admin/api/adapters/load` | Verified adapter load with pinned SHA-256 (#2018) |
 | DELETE | `/admin/api/fine-tune/adapters` | Delete an adapter |
 | POST | `/admin/api/fine-tune/adapters/{model_id}/{adapter_name}/serve` | Serve adapter via EnginePool |
 | POST | `/admin/api/fine-tune/adapters/{model_id}/{adapter_name}/unload` | Unload adapter engine |
