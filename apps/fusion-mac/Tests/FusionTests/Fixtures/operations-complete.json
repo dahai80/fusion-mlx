@@ -1,0 +1,73 @@
+{
+  "leases": [
+    {
+      "job_id": "job-1",
+      "kind": "eval",
+      "status": "running",
+      "requested_gb": 8.0,
+      "reserved_gb": 8.0,
+      "owner": "admin",
+      "directive": "RUN",
+      "acquired_at": 100.0,
+      "heartbeat_at": 101.0,
+      "expires_at": 131.0,
+      "updated_at": 101.0
+    }
+  ],
+  "prefixes": [
+    {
+      "prefix_id": "pin-1",
+      "cache_namespace": "tenant-a",
+      "role": "system",
+      "blocks": 16,
+      "tokens": 256
+    }
+  ],
+  "zones": [
+    {
+      "model": "test-model",
+      "zone_id": "zone-a",
+      "quota_bytes": 4096,
+      "used_bytes": 1024,
+      "utilization": 0.25
+    }
+  ],
+  "metrics": {
+    "prefix_cache": {
+      "hits": 64,
+      "misses": 36
+    }
+  },
+  "training_active": 0,
+  "requests": [
+    {
+      "request_id": "req-1",
+      "model": "test-model",
+      "cached_tokens": 64,
+      "prompt_cache_hit_tokens": 64,
+      "prompt_cache_miss_tokens": 36,
+      "prompt_tokens": 100,
+      "completion_tokens": 0,
+      "status": "aborted",
+      "aborted": true,
+      "partial": true,
+      "cache_namespace": "tenant-a",
+      "timestamp": 102.0,
+      "prompt_cache_hit": true,
+      "prefix_cache_hit": true,
+      "cache_source": "paged_prefix",
+      "provenance": "partial",
+      "prompt_tokens_details": {
+        "cached_tokens": 64,
+        "cache_source": "paged_prefix"
+      }
+    }
+  ],
+  "availability": {
+    "prefixes": "available",
+    "leases": "available",
+    "metrics": "available",
+    "training": "available",
+    "requests": "available"
+  }
+}

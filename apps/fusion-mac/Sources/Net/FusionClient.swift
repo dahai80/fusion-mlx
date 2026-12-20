@@ -19,8 +19,48 @@ enum FusionClientError: Error, CustomStringConvertible {
         case .invalidURL:           return "Invalid URL"
         case .invalidResponse:      return "Invalid response from server"
         case .unauthenticated:      return "Not authenticated (no API key configured)"
-        case .http(let s, _):       return "HTTP \(s)"
+        case .http(let s, let body):
+            guard [409, 410, 422].contains(s),
+                  let detail = Self.sanitizedDetail(from: body) else {
+                return "HTTP \(s)"
+            }
+            return "HTTP \(s): \(detail)"
         }
+    }
+
+    private static func sanitizedDetail(from body: String?) -> String? {
+        guard let body,
+              let data = body.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let detail = root["detail"] else {
+            return nil
+        }
+        let messages: [String]
+        if let message = detail as? String {
+            messages = [message]
+        } else if let errors = detail as? [[String: Any]] {
+            messages = errors.compactMap { $0["msg"] as? String }
+        } else {
+            return nil
+        }
+        var sanitized = messages.joined(separator: "; ")
+        for pattern in [
+            #"(?i)(authorization|proxy-authorization|cookie|set-cookie|api[_-]?key)\s*[:=]\s*[^\r\n,;]+"#,
+            #"(?i)bearer\s+[A-Za-z0-9._~+/=-]+"#,
+        ] {
+            sanitized = sanitized.replacingOccurrences(
+                of: pattern,
+                with: "[redacted]",
+                options: .regularExpression
+            )
+        }
+        sanitized = sanitized
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        guard !sanitized.isEmpty else { return nil }
+        return String(sanitized.prefix(512)) + (sanitized.count > 512 ? "..." : "")
     }
 }
 
@@ -615,6 +655,56 @@ final class FusionClient: ObservableObject {
         }
     }
 
+    // MARK: - Operations and real eval
+
+    func getOperations(limit: Int = 100) async throws -> OperationsDTO {
+        try await get(AdminAPI.operations, query: [
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+    }
+
+    func listEvalJobs() async throws -> [EvalJobDTO] {
+        let response: EvalJobListResponse = try await get(AdminAPI.evalJobs)
+        return response.jobs
+    }
+
+    func startEvalJob(_ body: EvalJobRequest) async throws -> CreateEvalJobResponse {
+        try await post(AdminAPI.evalJobs, body: body)
+    }
+
+    func cancelEvalJob(id: String) async throws -> EvalJobDTO {
+        try await postEmpty(AdminAPI.evalJobCancel(id))
+    }
+
+    // MARK: - Live multi-LoRA and prefix pins
+
+    func listHotAdapters() async throws -> [HotAdapterDTO] {
+        let response: HotAdapterListResponse = try await get(AdminAPI.hotAdapters)
+        return response.adapters
+    }
+
+    func registerHotAdapter(_ body: RegisterHotAdapterRequest) async throws -> HotAdapterDTO {
+        try await post(AdminAPI.hotAdapters, body: body)
+    }
+
+    func activateHotAdapter(
+        id: String,
+        body: ActivateHotAdapterRequest
+    ) async throws -> HotAdapterDTO {
+        try await post(AdminAPI.hotAdapterActivate(id), body: body)
+    }
+
+    func retireHotAdapter(
+        id: String,
+        body: AdapterLeaseRequest? = nil
+    ) async throws -> HotAdapterDTO {
+        try await post(AdminAPI.hotAdapterRetire(id), body: body ?? AdapterLeaseRequest())
+    }
+
+    func releasePrefixPin(_ body: ReleasePrefixPinRequest) async throws -> ReleasePrefixPinResponse {
+        try await deleteWithBody(AdminAPI.prefixCachePins, body: body)
+    }
+
     // MARK: - Core request
 
     // internal so MigrationClient extension can call them
@@ -640,9 +730,8 @@ final class FusionClient: ObservableObject {
         try await request("DELETE", path: path, body: nil)
     }
 
-    /// DELETE with a JSON body. The /admin/api/sub-keys endpoint is the
-    /// only caller — the server reads `key` from the request body rather
-    /// than the URL.
+    /// DELETE with a JSON body. Sub-key deletion and prefix-pin release use
+    /// named fields in the request body rather than unencoded URL paths.
     private func deleteWithBody<U: Encodable, T: Decodable>(_ path: String, body: U) async throws -> T {
         let data = try encoder.encode(body)
         return try await request("DELETE", path: path, body: data)
