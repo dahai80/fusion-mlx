@@ -1570,7 +1570,9 @@ class FineTuneService:
             # #2014: atomic write — serialize to a temp file then rename, so a
             # crash mid-persist cannot leave a half-written jobs.json that the
             # next restart would silently truncate.
-            tmp_file = self._jobs_file.with_suffix(".json.tmp")
+            tmp_file = self._jobs_file.with_suffix(
+                f".json.tmp.{os.getpid()}.{threading.get_ident()}"
+            )
             with open(tmp_file, "w") as f:
                 json.dump(data, f, indent=2)
                 f.flush()
