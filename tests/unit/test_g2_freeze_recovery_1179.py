@@ -227,8 +227,7 @@ class TestCloseTeardownFreshThread:
         ec = _import_engine_core()
         src = inspect.getsource(ec.EngineCore.close)
         assert "self._engine_dead" in src, (
-            "#1179 Fix C: teardown must bypass the abandoned executor for a "
-            "dead engine"
+            "#1179 Fix C: teardown must bypass the abandoned executor for a dead engine"
         )
         assert "threading.Thread" in src
 
@@ -287,8 +286,7 @@ class TestCloseTeardownFreshThread:
         }, "#1179 Fix C: both teardown fns must run for a dead engine"
         for name, thread_name in ran_on.items():
             assert thread_name.startswith("mlx-teardown-"), (
-                f"#1179 Fix C: {name} must run on a throwaway thread, got "
-                f"{thread_name}"
+                f"#1179 Fix C: {name} must run on a throwaway thread, got {thread_name}"
             )
         # The compile-cache cleanup path submits clear_thread_compile_cache
         # to the executor when the libmlx clear symbol resolves
@@ -297,9 +295,7 @@ class TestCloseTeardownFreshThread:
         # resolve, no submit happens at all and this passes trivially.
         from fusion_mlx.utils.compile_cache import clear_thread_compile_cache
 
-        stray = [
-            fn for fn in executor_submits if fn is not clear_thread_compile_cache
-        ]
+        stray = [fn for fn in executor_submits if fn is not clear_thread_compile_cache]
         assert stray == [], (
             "#1179 Fix C: no teardown work may go to the abandoned executor "
             "when the engine is dead"
@@ -332,12 +328,12 @@ class TestMetricsRenderOffload:
     def test_handler_uses_wait_for(self):
         m = _import_metrics()
         src = inspect.getsource(m.prometheus_metrics)
-        assert (
-            "run_in_executor" in src
-        ), "#1179 Fix E: render must run off the event loop"
-        assert (
-            "asyncio.wait_for" in src
-        ), "#1179 Fix E: render must be bounded by a timeout"
+        assert "run_in_executor" in src, (
+            "#1179 Fix E: render must run off the event loop"
+        )
+        assert "asyncio.wait_for" in src, (
+            "#1179 Fix E: render must be bounded by a timeout"
+        )
 
     def test_slow_render_returns_503(self, monkeypatch):
         m = _import_metrics()
