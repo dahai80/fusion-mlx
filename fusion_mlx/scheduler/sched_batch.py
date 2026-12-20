@@ -38,6 +38,7 @@ from .helpers import (
     make_model_prompt_cache,
 )
 from .monkeypatches import _register_uid_rows
+from .sched_boundary import _discard_prefill_boundary_state
 
 # Module-level alias so Scheduler.__init__ can fall back to mlx-lm's default
 # stream when no per-engine stream is provided.
@@ -1330,6 +1331,10 @@ def _advance_chunked_prefills(
             continue
         except RuntimeError as e:
             self._prefill_states.pop(rid, None)
+            # Issue #2021: a long-prefill request's fallback deepcopy
+            # snapshots can hold tens of GB — drop them here or the next
+            # request in this process starts from the inflated baseline.
+            _discard_prefill_boundary_state(self, rid)
             if _requeue_prefill_after_metal_kill(self, request, e):
                 continue
             logger.error("Chunked prefill failed for %s: %s", rid, e)
@@ -1361,6 +1366,8 @@ def _advance_chunked_prefills(
             # scheduling loop.
             logger.error("Chunked prefill capacity-exceeded for %s: %s", rid, e)
             self._prefill_states.pop(rid, None)
+            # Issue #2021: drop fallback deepcopy snapshots with the state.
+            _discard_prefill_boundary_state(self, rid)
             self._release_paged_cache_for_request(rid)
             self.requests.pop(rid, None)
             get_prefill_tracker().remove(rid)
