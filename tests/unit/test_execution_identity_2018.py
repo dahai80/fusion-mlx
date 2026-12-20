@@ -927,3 +927,99 @@ async def test_symlinked_adapter_path_captures_derived_identity(
     # derived entry under the same normalized spelling.
     await pool.release_engine("base", adapter_path=str(link_dir))
     assert pool.get_entry(derived_key).in_use == 0
+
+
+@pytest.mark.asyncio
+async def test_admin_load_malformed_digest_is_422(pool, monkeypatch):
+    # M1 (#2018 review): a syntactically invalid digest is a malformed
+    # request, not an identity conflict. Pydantic pattern validation must
+    # reject it with 422 before the pool ever sees it.
+    import fusion_mlx.admin.adapter_pool_route as route_mod
+
+    called = {"pool": False}
+
+    class _GuardPool:
+        def load_adapter_with_identity(self, *args, **kwargs):
+            called["pool"] = True
+            raise AssertionError("pool must not be reached for malformed input")
+
+    monkeypatch.setattr(route_mod, "_get_engine_pool", lambda: _GuardPool())
+    client = _load_route_app(monkeypatch, _GuardPool())
+    response = client.post(
+        "/api/adapters/load",
+        json={
+            "base_model_id": "base",
+            "adapter_path": "/tmp/adapter",
+            "expected_adapter_sha256": "not-hex",
+        },
+    )
+    assert response.status_code == 422
+    assert called["pool"] is False
+
+
+@pytest.mark.asyncio
+async def test_verified_load_pre_swap_hash_runs_off_event_loop(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    # M2 (#2018 review): the full-file sha256 before a verified reload is
+    # blocking I/O+CPU on potentially large adapters; it must run in a
+    # worker thread, not on the event loop. The FIRST adapter_sha256 call
+    # in the flow is the pre-swap digest check, so its thread is the
+    # observable.
+    import threading
+
+    import fusion_mlx.pool.engine_pool as pool_mod
+
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    real_hash = pool_mod.adapter_sha256
+    first_flags = []
+
+    def _spy(path):
+        first_flags.append(threading.current_thread() is threading.main_thread())
+        return real_hash(path)
+
+    monkeypatch.setattr(pool_mod, "adapter_sha256", _spy)
+    payload = b"offloop-payload"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    digest = hashlib.sha256(payload).hexdigest()
+    await pool.load_adapter_with_identity("base", adapter_dir, digest, reload=True)
+    assert first_flags, "pre-swap digest check never ran"
+    assert first_flags[0] is False
+
+
+@pytest.mark.asyncio
+async def test_verified_load_resident_hit_captures_under_swap_lock(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    # M3 (#2018 review): the resident-cache early return captured identity
+    # OUTSIDE the swap lock, so a concurrent reload for the same base could
+    # interleave between the resident check and the capture. The capture on
+    # the early-return path must observe the swap lock held.
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"resident-hit-payload"
+    adapter_dir = _adapter_dir(tmp_path, payload)
+    pool._adapter_delta_pool = adapter_pool
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "config.json").write_text("{}")
+    pool.register_engine("base", _mock_engine(), model_path=str(model_dir))
+    await adapter_pool.get_adapter("base", adapter_dir)
+    digest = hashlib.sha256(payload).hexdigest()
+    real_capture = pool.capture_execution_identity
+    lock_states = []
+
+    def _spy_capture(*args, **kwargs):
+        lock_states.append(pool._swap_lock("base").locked())
+        return real_capture(*args, **kwargs)
+
+    pool.capture_execution_identity = _spy_capture
+    identity = await pool.load_adapter_with_identity(
+        "base", adapter_dir, digest, reload=True
+    )
+    assert identity.adapter_sha256 == digest
+    assert lock_states == [True]

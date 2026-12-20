@@ -2803,7 +2803,10 @@ class EnginePool:
                 ),
             )
         adapter_path = self._validate_adapter_path(adapter_path)
-        actual_digest = adapter_sha256(adapter_path)
+        # M2 (#2018 review): hashing a full adapter file is blocking I/O +
+        # CPU; keep it off the event loop so concurrent requests are not
+        # stalled by a large verified reload.
+        actual_digest = await asyncio.to_thread(adapter_sha256, adapter_path)
         if actual_digest != expected_adapter_sha256:
             logger.info(
                 "verified adapter load rejected: base=%s path=%s expected=%s actual=%s",
@@ -2836,23 +2839,27 @@ class EnginePool:
                     "an active lease; verified reload requires an idle base"
                 ),
             )
-        staged = self._adapter_delta_pool
-        resident = staged.get(base_model_id, adapter_path) if staged else None
-        if resident is not None and resident.adapter_sha256 == actual_digest:
-            identity = self.capture_execution_identity(
-                requested_model_id=base_model_id, adapter_path=adapter_path
-            )
-            return identity
-        if not reload:
-            raise ExecutionIdentityMismatch(
-                field="adapter_sha256",
-                reason=(
-                    "stale or absent resident adapter and reload=false; no "
-                    "silent replacement is performed"
-                ),
-            )
         lock = self._swap_lock(base_model_id)
         async with lock:
+            # M3 (#2018 review): the resident-cache hit previously captured
+            # identity OUTSIDE the swap lock, so a concurrent verified
+            # reload for the same base could interleave between the
+            # resident check and the capture. Hold the lock across both.
+            staged = self._adapter_delta_pool
+            resident = staged.get(base_model_id, adapter_path) if staged else None
+            if resident is not None and resident.adapter_sha256 == actual_digest:
+                identity = self.capture_execution_identity(
+                    requested_model_id=base_model_id, adapter_path=adapter_path
+                )
+                return identity
+            if not reload:
+                raise ExecutionIdentityMismatch(
+                    field="adapter_sha256",
+                    reason=(
+                        "stale or absent resident adapter and reload=false; no "
+                        "silent replacement is performed"
+                    ),
+                )
             recheck = self.get_entry(base_model_id)
             if recheck is None or recheck.engine is None:
                 raise ExecutionIdentityMismatch(

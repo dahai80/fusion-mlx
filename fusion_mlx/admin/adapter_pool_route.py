@@ -22,7 +22,10 @@ class AdapterPrefetchRequest(BaseModel):
 class AdapterLoadRequest(BaseModel):
     base_model_id: str = Field(min_length=1)
     adapter_path: str = Field(min_length=1)
-    expected_adapter_sha256: str = Field(min_length=1)
+    # M1 (#2018 review): a malformed digest is a bad request (422 via
+    # pydantic), not an identity conflict; the pool-level check stays as
+    # defense-in-depth for non-HTTP callers.
+    expected_adapter_sha256: str = Field(min_length=1, pattern=r"[0-9a-f]{64}")
     reload: bool = True
 
 
