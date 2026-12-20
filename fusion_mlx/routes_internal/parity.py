@@ -101,12 +101,17 @@ async def props(_auth: bool = Depends(verify_api_key)):
 
     mtp_chain_k = int(os.environ.get("FUSION_MLX_MTP_CHAIN_K", "2"))
     loaded = pool.get_loaded_model_ids() if pool else []
+    # #2018: execution-identity descriptors for resident engines. Model IDs
+    # alone cannot prove which bytes a request would use; these carry the
+    # resolved path, snapshot revision, and opaque load generation.
+    loaded_engines = pool.get_loaded_engine_descriptors() if pool else []
     settings = {
         "version": _safe_version(),
         "host": getattr(cfg, "bind_host", "127.0.0.1"),
         "port": getattr(cfg, "bind_port", 11434),
         "loaded_models": loaded,
         "loaded_model_count": len(loaded),
+        "loaded_engines": loaded_engines,
         "memory_tier": (
             getattr(mem, "tier", None).value if getattr(mem, "tier", None) else None
         ),

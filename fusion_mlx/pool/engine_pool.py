@@ -204,6 +204,13 @@ class EngineEntry:
     runtime_settings_signature: tuple[tuple[str, str], ...] | None = None
     adapter_path: str | None = None  # LoRA adapter path for derived adapter entries
     base_model_id: str | None = None  # Base model_id for derived adapter entries
+    # #2018: fail-closed execution identity. load_generation is an opaque
+    # per-entry counter bumped on every successful engine attach, so callers
+    # can tell "the same model_id reloaded from different bytes/path" apart.
+    load_generation: int = 0
+    resolved_model_path: str = ""  # realpath of model_path at attach time
+    snapshot_revision: str | None = None  # HF snapshot rev when path is in a cache
+    adapter_sha256: str | None = None  # content SHA-256 of entry.adapter_path
 
 
 @dataclass
@@ -914,6 +921,76 @@ class EnginePool:
     def get_model_ids(self) -> list[str]:
         """Get list of all discovered model IDs."""
         return list(self._entries.keys())
+
+    @staticmethod
+    def _snapshot_revision_from_path(resolved_path: str) -> str | None:
+        # #2018: HF cache layout <repo>/snapshots/<revision>/... → the
+        # revision component. Plain directories have no revision.
+        parts = resolved_path.split(os.sep)
+        if "snapshots" in parts:
+            idx = parts.index("snapshots")
+            if idx + 1 < len(parts) and parts[idx + 1]:
+                return parts[idx + 1]
+        return None
+
+    def _refresh_engine_identity(self, entry: EngineEntry) -> None:
+        # #2018: called on every successful engine attach. Bumps the opaque
+        # load generation and re-derives the content-adjacent identity fields
+        # from the current model path, so a same-id reload from another
+        # snapshot/path produces a different descriptor.
+        entry.load_generation += 1
+        try:
+            entry.resolved_model_path = os.path.realpath(entry.model_path)
+        except OSError:
+            entry.resolved_model_path = entry.model_path
+        entry.snapshot_revision = self._snapshot_revision_from_path(
+            entry.resolved_model_path
+        )
+        if entry.adapter_path:
+            try:
+                from ..adapter.identity import adapter_content_identity
+
+                info = adapter_content_identity(entry.adapter_path)
+                entry.adapter_sha256 = info["sha256"] if info else None
+            except Exception:
+                logger.warning(
+                    "adapter identity derivation failed: %s",
+                    entry.adapter_path,
+                    exc_info=True,
+                )
+                entry.adapter_sha256 = None
+        else:
+            entry.adapter_sha256 = None
+        logger.info(
+            "engine identity refreshed: model=%s generation=%d revision=%s",
+            entry.model_id,
+            entry.load_generation,
+            entry.snapshot_revision,
+        )
+
+    def get_loaded_engine_descriptors(self) -> list[dict]:
+        """#2018: execution-identity descriptors for RESIDENT engines only.
+
+        A registered-but-unloaded entry can never satisfy an identity check
+        because it is simply absent here. Alias entries are skipped for the
+        same reason as get_loaded_model_ids (#1592)."""
+        descriptors = []
+        for _mid, entry in self.get_entries_snapshot():
+            if entry.engine is None or entry.alias_of:
+                continue
+            descriptors.append(
+                {
+                    "model_id": entry.model_id,
+                    "model_path": entry.model_path,
+                    "resolved_model_path": entry.resolved_model_path,
+                    "snapshot_revision": entry.snapshot_revision,
+                    "engine_generation": entry.load_generation,
+                    "loaded_at": entry.loaded_at,
+                    "adapter_path": entry.adapter_path,
+                    "adapter_sha256": entry.adapter_sha256,
+                }
+            )
+        return descriptors
 
     def get_loaded_model_ids(self) -> list[str]:
         """Get list of currently loaded model IDs.
@@ -2548,8 +2625,20 @@ class EnginePool:
             entry.alias_of = alias_of
         if engine is not None:
             entry.engine = engine
+            # #2018: a same-id re-registration from another path is a reload
+            # from different bytes — the stale path would make the refreshed
+            # identity describe the old snapshot.
+            if entry.model_path != model_path:
+                logger.info(
+                    "model path changed on re-registration: %s '%s' -> '%s'",
+                    model_id,
+                    entry.model_path,
+                    model_path,
+                )
+                entry.model_path = model_path
             entry.last_access = time.time()
             entry.loaded_at = entry.last_access
+            self._refresh_engine_identity(entry)
             self._current_model_memory += entry.estimated_size
             _mark_pool_shared_if_multi(self._entries)
         logger.info(
@@ -4225,6 +4314,7 @@ class EnginePool:
             entry.engine = engine
             entry.last_access = time.time()
             entry.loaded_at = entry.last_access
+            self._refresh_engine_identity(entry)
             _mark_pool_shared_if_multi(self._entries)
             # P2-5: defer the memory-counter increment + enforcer update until
             # AFTER the post-load clear_cache below. The counter drives the
