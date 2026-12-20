@@ -249,6 +249,15 @@ class TestCloseTeardownFreshThread:
                 executor_submits.append(fn)
                 raise RuntimeError("executor is shut down")
 
+            # EngineCore.close() calls shutdown(wait=True) on the
+            # compile-cache path when the libmlx clear symbol resolves
+            # (env-conditional, see #2029); the stub must match the
+            # ThreadPoolExecutor surface close() actually uses. No
+            # assertion on it: on machines where the symbol does not
+            # resolve, close() pins the executor immortal instead.
+            def shutdown(self, wait=True):
+                pass
+
         class StubSched:
             paged_ssd_cache_manager = None
             shutdown = staticmethod(_record("shutdown"))
