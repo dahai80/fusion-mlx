@@ -329,6 +329,9 @@ class ChatCompletionRequest(BaseModel):
     # request is routed to a derived engine entry keyed by (model, adapter)
     # so each adapter gets its own loaded model instance.
     adapters: str | None = None
+    # #2018: expected SHA-256 of adapters.safetensors. When set, the engine
+    # pool verifies the on-disk bytes before serving; a mismatch is a 400.
+    adapter_sha256: str | None = None
     # D-ANTHRO-VALIDATION F11 parity: messages=[] must 400, not 500.
     messages: list[Message] = Field(min_length=1)
     temperature: float | None = Field(None, ge=0.0, le=2.0)
@@ -685,6 +688,19 @@ class Usage(BaseUsage):
     generation_tokens_per_second: float | None = None
 
 
+class EngineIdentityEcho(BaseModel):
+    """#2018: execution identity of the engine that actually served a request.
+    Callers match this against /props loaded_engines and their expected model
+    and adapter identities to reject silent artifact swaps."""
+
+    model_id: str
+    resolved_model_path: str
+    snapshot_revision: str | None = None
+    engine_generation: int
+    adapter_path: str | None = None
+    adapter_sha256: str | None = None
+
+
 class ChatCompletionResponse(BaseModel):
     """Response for chat completion."""
 
@@ -698,6 +714,9 @@ class ChatCompletionResponse(BaseModel):
     # when the request sent no speculative field. Verification of the
     # actual effect is via the spec-decode counters on /stats and /metrics.
     speculative: SpeculativeParams | None = None
+    # #2018: execution identity echo. Present when the request pinned an
+    # adapter identity (adapter_sha256) so the caller can audit what ran.
+    engine_identity: EngineIdentityEcho | None = None
 
 
 # =============================================================================

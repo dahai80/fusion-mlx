@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request
 
 from ...exceptions import (
+    AdapterIdentityMismatchError,
     AdapterPathError,
     InsufficientMemoryError,
     ModelBusyError,
@@ -56,8 +57,10 @@ def _tenant_for_request(http_request: Any) -> str | None:
 
 from ._common import (
     _adapter,
+    _attach_engine_identity,
     _build_sampling_params,
     _detect_prefix_cache_boundary,
+    _engine_identity,
     _get_settings,
     _inject_web_search,
     _messages_for_engine,
@@ -268,11 +271,16 @@ async def _run_chat(
     _start = time.perf_counter()
     model_name, profile_overrides = resolve_model_with_profile(request.model)
     adapter_path = getattr(request, "adapters", None)
+    expected_adapter_sha256 = getattr(request, "adapter_sha256", None)
 
     async def _release() -> None:
         await _release_engine(model_name, adapter_path=adapter_path)
 
-    engine = await _resolve_engine(model_name, adapter_path=adapter_path)
+    engine = await _resolve_engine(
+        model_name,
+        adapter_path=adapter_path,
+        expected_adapter_sha256=expected_adapter_sha256,
+    )
     if engine is None:
         await _release()
         # #1087: echo the resolved model id in the error so clients can tell
@@ -766,6 +774,7 @@ async def _run_chat(
 
             _resp_dict = resp.model_dump() if hasattr(resp, "model_dump") else resp
             _attach_kv_quant_signal(_resp_dict, _ctx_budget_headers, gen)
+            _attach_engine_identity(_resp_dict, model_name, adapter_path)
             return JSONResponse(content=_resp_dict, headers=_ctx_budget_headers)
 
         # #1890: per-request TurboQuant KV quantization signal — header plus
@@ -778,11 +787,23 @@ async def _run_chat(
             _resp_dict = resp.model_dump() if hasattr(resp, "model_dump") else resp
             _kv_headers = {"x-fusion-kv-quantized": str(_kv_bits)}
             _attach_kv_quant_signal(_resp_dict, _kv_headers, gen)
+            _attach_engine_identity(_resp_dict, model_name, adapter_path)
             return JSONResponse(content=_resp_dict, headers=_kv_headers)
 
+        # #2018: default JSON path — inject the execution-identity echo when
+        # the request pinned an adapter identity, wrapping into a response
+        # object only if the caller returned a model already.
+        if expected_adapter_sha256 or adapter_path:
+            if hasattr(resp, "model_dump"):
+                resp.engine_identity = _engine_identity(model_name, adapter_path)
+            else:
+                _attach_engine_identity(resp, model_name, adapter_path)
         return resp
     except HTTPException:
         raise
+    except AdapterIdentityMismatchError as exc:
+        # #2018: fail closed — expected adapter content identity not matched.
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except AdapterPathError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ModelNotFoundError as exc:

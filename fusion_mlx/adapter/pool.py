@@ -2,6 +2,7 @@
 # #1982: bounded resident LoRA-delta cache with non-blocking prefetch.
 import asyncio
 import logging
+import os
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,12 @@ class LoRAAdapter:
     weights: dict
     memory_bytes: int
     last_used: int = 0
+    # #2018: content identity of adapters.safetensors at load time plus the
+    # exact stat tuple (size, mtime_ns, inode). The resident hit path
+    # re-stats the file and refuses the entry when either changed, so an
+    # in-place rewrite is reloaded instead of served stale.
+    sha256: str | None = None
+    stat_key: tuple | None = None
 
 
 @dataclass
@@ -68,10 +75,31 @@ class AdapterPool:
             return None
         adapter = state.adapters.get(adapter_path)
         if adapter is not None:
+            if self._stale(adapter):
+                state.adapters.pop(adapter_path, None)
+                logger.warning(
+                    "adapter bytes changed on disk, evicting resident entry: "
+                    "base=%s path=%s",
+                    base_model_id,
+                    adapter_path,
+                )
+                return None
             state.tick += 1
             adapter.last_used = state.tick
             state.adapters.move_to_end(adapter_path)
         return adapter
+
+    @staticmethod
+    def _stale(adapter: LoRAAdapter) -> bool:
+        # #2018: path-only residency is insufficient. Compare the exact stat
+        # tuple captured at load time; missing file counts as stale too.
+        if adapter.stat_key is None:
+            return False
+        try:
+            st = os.stat(str(Path(adapter.path) / "adapters.safetensors"))
+        except OSError:
+            return True
+        return (st.st_size, st.st_mtime_ns, st.st_ino) != adapter.stat_key
 
     async def get_adapter(self, base_model_id: str, adapter_path: str) -> LoRAAdapter:
         adapter = self.get(base_model_id, adapter_path)
@@ -156,8 +184,21 @@ class AdapterPool:
         weights = mx.load(str(Path(path) / "adapters.safetensors"))
         mx.eval(*weights.values())
         size = sum(value.nbytes for value in weights.values())
+        sha256 = None
+        stat_key = None
+        try:
+            from .identity import adapter_content_identity
+
+            info = adapter_content_identity(path)
+            if info is not None:
+                sha256 = info["sha256"]
+                stat_key = info["stat_key"]
+        except Exception:
+            logger.warning(
+                "adapter identity unavailable at load: %s", path, exc_info=True
+            )
         logger.info("adapter delta loaded: path=%s bytes=%d", path, size)
-        return LoRAAdapter(path, path, weights, size)
+        return LoRAAdapter(path, path, weights, size, sha256=sha256, stat_key=stat_key)
 
 
 __all__ = ["AdapterPool", "LoRAAdapter"]

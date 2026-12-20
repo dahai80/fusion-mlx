@@ -10,9 +10,16 @@ import logging
 log = logging.getLogger(__name__)
 
 
-async def resolve_engine(model_name: str, pool, adapter_path=None):
+async def resolve_engine(
+    model_name: str, pool, adapter_path=None, expected_adapter_sha256=None
+):
     if pool is not None:
-        return await pool.get_engine(model_name, _lease=True, adapter_path=adapter_path)
+        return await pool.get_engine(
+            model_name,
+            _lease=True,
+            adapter_path=adapter_path,
+            expected_adapter_sha256=expected_adapter_sha256,
+        )
     from ..service.helpers import get_engine
 
     log.debug("pool None, falling back to cfg.engine for %s", model_name)

@@ -285,8 +285,36 @@ def set_openai_context(pool: EnginePool, req_router: RequestRouter) -> None:
         logger.debug("request semaphore init deferred", exc_info=True)
 
 
-async def _resolve_engine(model_name: str, adapter_path=None):
-    return await _shared_resolve(model_name, _pool, adapter_path=adapter_path)
+async def _resolve_engine(
+    model_name: str, adapter_path=None, expected_adapter_sha256=None
+):
+    return await _shared_resolve(
+        model_name,
+        _pool,
+        adapter_path=adapter_path,
+        expected_adapter_sha256=expected_adapter_sha256,
+    )
+
+
+def _engine_identity(model_name: str, adapter_path=None):
+    """#2018: execution identity of the engine that served this request.
+    None when no pool or the model is not resident."""
+    if _pool is None:
+        return None
+    try:
+        return _pool.get_engine_identity(model_name, adapter_path)
+    except Exception:
+        logger.debug("engine identity lookup failed: %s", model_name, exc_info=True)
+        return None
+
+
+def _attach_engine_identity(resp_dict, model_name: str, adapter_path=None) -> None:
+    """#2018: inject the engine_identity echo into a response dict when the
+    engine that served the request is resident. Missing identity is left
+    absent rather than zero-filled (absence means unknown, #2018 contract)."""
+    identity = _engine_identity(model_name, adapter_path)
+    if identity is not None and isinstance(resp_dict, dict):
+        resp_dict["engine_identity"] = identity
 
 
 async def _release_engine(model_name: str, adapter_path=None):

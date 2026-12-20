@@ -1009,6 +1009,34 @@ class EnginePool:
         """Get entry for a specific model, or None if not found."""
         return self._entries.get(model_id)
 
+    def get_engine_identity(
+        self, model_id: str, adapter_path: str | None = None
+    ) -> dict | None:
+        """#2018: execution identity of the RESIDENT engine for model_id.
+
+        Returns None for unknown or unloaded models, so callers can never
+        echo an identity that was not actually serving traffic. With
+        adapter_path, the derived (model::lora::path) entry is preferred."""
+        if adapter_path:
+            entry = self._entries.get(self._adapter_key(model_id, adapter_path))
+            if entry is not None and entry.engine is not None:
+                return self._identity_from_entry(entry)
+        entry = self._entries.get(model_id)
+        if entry is None or entry.engine is None:
+            return None
+        return self._identity_from_entry(entry)
+
+    @staticmethod
+    def _identity_from_entry(entry: EngineEntry) -> dict:
+        return {
+            "model_id": entry.model_id,
+            "resolved_model_path": entry.resolved_model_path,
+            "snapshot_revision": entry.snapshot_revision,
+            "engine_generation": entry.load_generation,
+            "adapter_path": entry.adapter_path,
+            "adapter_sha256": entry.adapter_sha256,
+        }
+
     async def remove_entry(self, model_id: str) -> EngineEntry | None:
         # AS-6 (#0907 audit): admin modules (hf_download, fine_tune) reached
         # into `engine_pool._entries.pop()` without the asyncio.Lock, racing
@@ -2048,6 +2076,7 @@ class EnginePool:
         _lease: bool = False,
         runtime_settings: object | None = None,
         adapter_path: str | None = None,
+        expected_adapter_sha256: str | None = None,
     ) -> (
         BaseEngine
         | EmbeddingEngine
@@ -2090,6 +2119,13 @@ class EnginePool:
         # Canonicalizes to realpath and enforces the allow-list (default-deny).
         if adapter_path:
             adapter_path = self._validate_adapter_path(adapter_path)
+        # #2018: fail-closed content pin. When the caller supplies an expected
+        # adapter SHA-256, verify the on-disk bytes BEFORE any load or cache
+        # reuse; a mismatch must never fall back to stale resident weights.
+        if adapter_path and expected_adapter_sha256:
+            from ..adapter.identity import verify_adapter_sha256
+
+            verify_adapter_sha256(adapter_path, expected_adapter_sha256)
         # Issue #372: normalize HF repo ids (e.g. "mlx-community/X") to the
         # registry short name before lookup so all routes accept either form.
         # #1316: a local directory that appeared after startup (e.g. a merged

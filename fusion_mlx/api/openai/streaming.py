@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 from ...exceptions import (
+    AdapterIdentityMismatchError,
     AdapterPathError,
     InsufficientMemoryError,
     ModelBusyError,
@@ -963,6 +964,10 @@ async def _stream_chat_generator(
         if engine:
             handle_disconnect(request_id, engine)
         raise
+    except AdapterIdentityMismatchError as exc:
+        # #2018: fail closed — expected adapter content identity not matched.
+        yield _sse_error_frame(str(exc), 400)
+        yield _SSE_DONE
     except AdapterPathError as exc:
         yield _sse_error_frame(str(exc), 400)
         yield _SSE_DONE
@@ -1031,9 +1036,14 @@ async def _stream_chat(
 
     model_name, profile_overrides = resolve_model_with_profile(request.model)
     adapter_path = getattr(request, "adapters", None)
+    expected_adapter_sha256 = getattr(request, "adapter_sha256", None)
 
     # Resolve engine first — exceptions propagate to route handler
-    engine = await _resolve_engine(model_name, adapter_path=adapter_path)
+    engine = await _resolve_engine(
+        model_name,
+        adapter_path=adapter_path,
+        expected_adapter_sha256=expected_adapter_sha256,
+    )
     if engine is None:
         await _release_engine(model_name, adapter_path=adapter_path)
         # #1087: echo resolved model id (see _run_chat for rationale).
