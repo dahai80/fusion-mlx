@@ -547,6 +547,30 @@ class AdapterPathError(EnginePoolError):
         super().__init__(message)
 
 
+class AdapterIdentityMismatchError(EnginePoolError):
+    """Raised when adapter bytes on disk do not match the caller's expected
+    SHA-256, or the expected hash cannot be established (#2018). Maps to
+    HTTP 400 like AdapterPathError: serving would silently use weights the
+    caller did not authorize."""
+
+    def __init__(self, path: str, expected_sha256: str, actual_sha256: str | None):
+        self.path = path
+        self.expected_sha256 = expected_sha256
+        self.actual_sha256 = actual_sha256
+        if actual_sha256 is None:
+            message = (
+                f"Adapter '{path}' has no readable adapters.safetensors, so the "
+                f"expected content identity {expected_sha256[:12]}... cannot be verified."
+            )
+        else:
+            message = (
+                f"Adapter '{path}' content SHA-256 {actual_sha256[:12]}... does not "
+                f"match expected {expected_sha256[:12]}...; refusing to serve "
+                f"unverified weights (#2018)."
+            )
+        super().__init__(message)
+
+
 class ModelBusyError(EnginePoolError):
     """Raised when an operation would unload a model that is currently in use."""
 
