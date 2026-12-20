@@ -290,9 +290,19 @@ class TestCloseTeardownFreshThread:
                 f"#1179 Fix C: {name} must run on a throwaway thread, got "
                 f"{thread_name}"
             )
-        assert executor_submits == [], (
-            "#1179 Fix C: no submits may go to the abandoned executor when "
-            "the engine is dead"
+        # The compile-cache cleanup path submits clear_thread_compile_cache
+        # to the executor when the libmlx clear symbol resolves
+        # (env-conditional, see #2029). Only scheduler teardown work is
+        # forbidden on the abandoned executor; where the symbol does not
+        # resolve, no submit happens at all and this passes trivially.
+        from fusion_mlx.utils.compile_cache import clear_thread_compile_cache
+
+        stray = [
+            fn for fn in executor_submits if fn is not clear_thread_compile_cache
+        ]
+        assert stray == [], (
+            "#1179 Fix C: no teardown work may go to the abandoned executor "
+            "when the engine is dead"
         )
 
 
