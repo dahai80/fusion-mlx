@@ -127,6 +127,40 @@ def _pad_ring(array: mx.array, capacity: int, axis: int, fill: int = 0) -> mx.ar
     return mx.concatenate([array, pad], axis=axis)
 
 
+def _write_ring_rows(
+    ring: mx.array,
+    batch_idx: Sequence[int],
+    values: mx.array,
+    bases: Sequence[int],
+    lengths: Sequence[int],
+    capacity: int,
+) -> None:
+    """Write per-row context blocks into a ring buffer at ``(base + j) % capacity``.
+
+    Uses basic slicing only. An advanced-index target like
+    ``ring[idx, :, slots, :]`` reports the advanced dim first, and mlx
+    0.33.0 tightened __setitem__ to reject the previously accepted
+    (heads, n, dim) RHS, so the write must not go through array indexing.
+    Later tokens overwrite earlier ones at the same slot (multi-wrap).
+    """
+    for idx, base, n in zip(batch_idx, bases, lengths):
+        n = int(n)
+        if n <= 0:
+            continue
+        row = values[idx]
+        pos_i = int(base) % capacity
+        written = 0
+        while written < n:
+            take = min(n - written, capacity - pos_i)
+            if take <= 0:
+                raise ValueError(
+                    f"ring write stalled: slot {pos_i} capacity {capacity} written {written}/{n}"
+                )
+            ring[idx, :, pos_i : pos_i + take, :] = row[:, written : written + take, :]
+            written += take
+            pos_i = 0
+
+
 def _concat_captured(captured: Sequence[mx.array]) -> mx.array:
     if len(captured) == 1:
         return captured[0]
@@ -641,10 +675,22 @@ class Inkling2BlockDrafter:
 
             ring_k = mx.stop_gradient(cohort.keys[li])
             ring_v = mx.stop_gradient(cohort.values[li])
-            for idx, (n, slots_b) in enumerate(zip(lengths, write_slots)):
-                if n:
-                    ring_k[idx, :, slots_b, :] = ctx_k[idx, :, :n, :]
-                    ring_v[idx, :, slots_b, :] = ctx_v[idx, :, :n, :]
+            _write_ring_rows(
+                ring_k,
+                range(batch),
+                ctx_k,
+                bases,
+                lengths,
+                capacity,
+            )
+            _write_ring_rows(
+                ring_v,
+                range(batch),
+                ctx_v,
+                bases,
+                lengths,
+                capacity,
+            )
             new_keys.append(ring_k)
             new_values.append(ring_v)
 
