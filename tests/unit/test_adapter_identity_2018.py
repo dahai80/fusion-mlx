@@ -28,9 +28,9 @@ def test_sha256_file_matches_hashlib_reference(tmp_path):
     payload = b"x" * (1024 * 1024 + 77)
     weight = tmp_path / "adapters.safetensors"
     weight.write_bytes(payload)
-    assert adapter_identity.sha256_file(str(weight)) == hashlib.sha256(
-        payload
-    ).hexdigest()
+    assert (
+        adapter_identity.sha256_file(str(weight)) == hashlib.sha256(payload).hexdigest()
+    )
 
 
 def test_content_identity_returns_sha256(tmp_path):
@@ -89,9 +89,7 @@ def test_verify_accepts_matching_sha256(tmp_path):
 def test_verify_rejects_mismatched_sha256(tmp_path):
     adapter_dir = _make_adapter(tmp_path, b"real")
     with pytest.raises(AdapterIdentityMismatchError) as exc:
-        adapter_identity.verify_adapter_sha256(
-            str(adapter_dir), "0" * 64
-        )
+        adapter_identity.verify_adapter_sha256(str(adapter_dir), "0" * 64)
     assert str(adapter_dir) in str(exc.value)
 
 

@@ -1117,7 +1117,8 @@ class FineTuneService:
                 )
             except Exception:
                 logger.warning(
-                    "base engine identity capture failed: %s", model_id,
+                    "base engine identity capture failed: %s",
+                    model_id,
                     exc_info=True,
                 )
         if job_id:
