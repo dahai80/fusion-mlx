@@ -24,6 +24,20 @@ fusion-mlx exposes OpenAI-compatible, Anthropic-compatible, audio, image, MCP, a
 
 Generate a chat completion. Supports streaming, tool calling, structured output, and thinking/reasoning mode.
 
+**Execution identity pinning (#2018):** add any of `expected_model_path`,
+`expected_snapshot_revision`, `expected_engine_generation`, or
+`expected_adapter_sha256` (the last requires `adapters`) to pin the
+execution. Supplying `adapters` alone also returns identity evidence
+without pinning. Any mismatch — including a stale engine generation or
+adapter bytes that no longer match the pinned digest — fails with HTTP 409
+`execution_identity_mismatch` before generation. Pinned and
+adapter-bearing requests bypass the response cache (`only-if-cached` +
+pinning returns 504 `execution_identity_uncacheable`). Non-streaming
+responses carry `execution_identity`; streaming responses carry the
+`X-Fusion-Execution-Identity` header and the identity on the terminal
+chunk. Fan-out (`n > 1`) children must agree on identity. Full contract:
+[execution-identity.md](execution-identity.md).
+
 **Request:**
 ```json
 {

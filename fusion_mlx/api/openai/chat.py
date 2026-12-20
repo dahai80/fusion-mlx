@@ -63,6 +63,7 @@ from ._common import (
     _messages_for_engine,
     _release_engine,
     _resolve_engine,
+    _resolve_engine_with_identity,
     logger,
     router,
 )
@@ -217,6 +218,27 @@ async def _fan_out_chat_choices(
                 }
             },
         )
+    # #2018: fan-out children must agree on execution identity. Conflicting
+    # evidence is never merged; a pinned request with a disagreeing child
+    # fails 409.
+    child_identities = [d.get("execution_identity") for d in dicts]
+    if any(i is not None for i in child_identities):
+        if any(i is None for i in child_identities) or any(
+            i != child_identities[0] for i in child_identities
+        ):
+            raise HTTPException(
+                409,
+                {
+                    "error": {
+                        "message": (
+                            f"n={n} fan-out children report conflicting "
+                            "execution identities"
+                        ),
+                        "type": "execution_identity_mismatch",
+                        "code": "execution_identity_mismatch",
+                    }
+                },
+            )
     merged = dicts[0]
     all_choices = []
     for child_res in dicts:
@@ -272,7 +294,33 @@ async def _run_chat(
     async def _release() -> None:
         await _release_engine(model_name, adapter_path=adapter_path)
 
-    engine = await _resolve_engine(model_name, adapter_path=adapter_path)
+    # #2018: identity-pinned or adapter-bearing requests resolve through
+    # the identity-returning wrapper; legacy bare requests keep the
+    # original resolver. Mismatches fail closed as HTTP 409.
+    from ...pool.execution_identity import ExecutionIdentityMismatch
+    from .._engine_helpers import expected_from_request
+
+    identity = None
+    try:
+        expected = expected_from_request(request)
+    except ExecutionIdentityMismatch as exc:
+        raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    if expected is not None or adapter_path:
+        try:
+            engine, identity = await _resolve_engine_with_identity(
+                model_name,
+                adapter_path=adapter_path,
+                expected=expected,
+            )
+        except ExecutionIdentityMismatch as exc:
+            # No release here: get_engine_with_identity owns release
+            # semantics. Pre-check mismatches raise before any lease is
+            # taken and capture failures release exactly once internally,
+            # so releasing again would decrement a concurrent request's
+            # lease (review C1).
+            raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    else:
+        engine = await _resolve_engine(model_name, adapter_path=adapter_path)
     if engine is None:
         await _release()
         # #1087: echo the resolved model id in the error so clients can tell
@@ -686,6 +734,10 @@ async def _run_chat(
         except Exception:
             logger.debug("telemetry request emit failed", exc_info=True)
         resp = _adapter.format_response(internal, request)
+        # #2018: attach execution identity evidence for pinned or
+        # adapter-bearing requests; legacy bare responses stay untouched.
+        if identity is not None:
+            resp.execution_identity = identity.to_dict()
 
         # #1915 RFC-012 stage 1a: per-request compute evidence — split
         # reasoning tokens out of completion (never double counted) and
@@ -921,7 +973,42 @@ async def chat_completions(
     _cache_status = "MISS"
     _cache_key = None
     _cache_policy = None
-    if not request.stream:
+    # #2018: identity-pinned or adapter-bearing requests bypass the
+    # response cache entirely — a cached body carries no proof of which
+    # engine/adapter bytes produced it. only-if-cached + pinned fails
+    # explicitly rather than executing fresh generation.
+    _identity_pinned = bool(getattr(request, "adapters", None)) or any(
+        getattr(request, f, None)
+        for f in (
+            "expected_model_path",
+            "expected_snapshot_revision",
+            "expected_engine_generation",
+            "expected_adapter_sha256",
+        )
+    )
+    if _identity_pinned and not request.stream:
+        from ...cache.response_cache import CachePolicy, get_response_cache
+
+        _pin_cache = get_response_cache()
+        _pin_policy = _pin_cache.resolve_policy(
+            request.temperature, dict(http_request.headers)
+        )
+        if _pin_policy == CachePolicy.ONLY_IF_CACHED:
+            return JSONResponse(
+                content={
+                    "error": {
+                        "message": (
+                            "only-if-cached policy cannot be satisfied for an "
+                            "identity-pinned or adapter-bearing request"
+                        ),
+                        "type": "cache_miss",
+                        "code": "execution_identity_uncacheable",
+                    }
+                },
+                status_code=504,
+                headers={"X-Cache": "BYPASS"},
+            )
+    if not request.stream and not _identity_pinned:
         from ...cache.response_cache import CachePolicy, get_response_cache
 
         cache = get_response_cache()

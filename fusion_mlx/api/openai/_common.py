@@ -289,6 +289,22 @@ async def _resolve_engine(model_name: str, adapter_path=None):
     return await _shared_resolve(model_name, _pool, adapter_path=adapter_path)
 
 
+async def _resolve_engine_with_identity(
+    model_name: str,
+    adapter_path=None,
+    expected=None,
+):
+    """#2018: resolve a leased engine plus its execution identity."""
+    from .._engine_helpers import resolve_engine_with_identity
+
+    return await resolve_engine_with_identity(
+        model_name,
+        _pool,
+        adapter_path=adapter_path,
+        expected=expected,
+    )
+
+
 async def _release_engine(model_name: str, adapter_path=None):
     await _shared_release(model_name, _pool, adapter_path=adapter_path)
 

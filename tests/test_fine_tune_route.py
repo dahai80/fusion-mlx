@@ -41,6 +41,11 @@ def mock_pool():
     # AS-6: route reads via `await pool.iter_entries()`, not `_entries` directly
     pool.iter_entries = AsyncMock(return_value=[])
     pool._entries = {}
+    # #2018: create_fine_tune_job resolves the registry key before the
+    # entry lookup; a bare MagicMock would return a MagicMock for it and
+    # the job would record a non-string model_id. Mirror the real pool's
+    # fast-path contract: already-canonical ids pass through unchanged.
+    pool.resolve_registry_key = MagicMock(side_effect=lambda model_id: model_id)
     return pool
 
 

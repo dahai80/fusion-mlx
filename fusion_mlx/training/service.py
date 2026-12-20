@@ -26,6 +26,7 @@ import io
 import json
 import logging
 import os
+import re
 import threading
 import time
 import traceback
@@ -162,6 +163,15 @@ class FineTuneConfig:
     # Validation rows stay unweighted. Incompatible with pack_sequences and
     # chunked_ce_loss (all three override the training loss).
     sample_weight_key: str = ""
+    # #2018: identity-pinned warm-start expectations. Any nonempty field
+    # activates pinned execution: the live resident base engine and the
+    # parent adapter bytes are validated immediately before eviction/spawn,
+    # and the child revalidates the parent digest file-only. All default to
+    # "" = legacy unpinned warm start (behavior unchanged).
+    expected_model_path: str = ""
+    expected_snapshot_revision: str = ""
+    expected_engine_generation: str = ""
+    expected_init_adapter_sha256: str = ""
 
     def to_mlx_args(self, adapter_path: str, data_path: str, model_path: str):
         lora_params = {
@@ -316,6 +326,33 @@ class FineTuneConfig:
             raise ValueError(
                 f"memory_limit_gb must be >= 0 (0 = auto), got {self.memory_limit_gb}"
             )
+        # #2018: identity-pinned warm-start contract (pure config checks,
+        # no digest/network I/O — the bytes are verified at execution time).
+        if any(
+            (
+                self.expected_model_path,
+                self.expected_snapshot_revision,
+                self.expected_engine_generation,
+                self.expected_init_adapter_sha256,
+            )
+        ):
+            if not self.init_adapter_path:
+                raise ValueError(
+                    "identity-pinned warm start requires init_adapter_path "
+                    "(expected_* fields pin the parent adapter and the "
+                    "resident base engine)"
+                )
+            if not self.expected_init_adapter_sha256:
+                raise ValueError(
+                    "identity-pinned warm start requires "
+                    "expected_init_adapter_sha256 (parent adapter bytes "
+                    "must be pinned)"
+                )
+            if not re.fullmatch(r"[0-9a-f]{64}", self.expected_init_adapter_sha256):
+                raise ValueError(
+                    "expected_init_adapter_sha256 must be 64 lowercase hex "
+                    f"chars, got {self.expected_init_adapter_sha256!r}"
+                )
 
 
 @dataclass
@@ -364,6 +401,14 @@ class FineTuneJob:
     #   nodes: submitter-side copy of [{host, port, dataset}] for status
     # None = local single-node job (previous behavior, untouched paths).
     distributed: dict | None = None
+    # #2018: execution evidence. source_execution_identity is captured from
+    # the live resident base (engine generation + parent adapter digest)
+    # immediately before eviction; child_adapter_identity is the verified
+    # canonical path/digest of the produced adapter at completion. Both are
+    # optional dicts serialized through to_dict() and restored by tolerant
+    # persisted-job recovery.
+    source_execution_identity: dict | None = None
+    child_adapter_identity: dict | None = None
     cond: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     def to_dict(self) -> dict:
@@ -382,6 +427,8 @@ class FineTuneJob:
             "error": self.error,
             "attempts": self.attempts,
             "distributed": self.distributed,
+            "source_execution_identity": self.source_execution_identity,
+            "child_adapter_identity": self.child_adapter_identity,
         }
 
 
@@ -574,12 +621,31 @@ def _apply_progress_event(job: FineTuneJob, event: dict):
     job.events.append(event)
 
 
+def _ensure_distinct_parent_output(cfg: FineTuneConfig, output_adapter_path) -> None:
+    # #2018: resuming warm-start weights from the output directory would let
+    # the trainer's first checkpoint save overwrite the parent checkpoint
+    # the run is reading from. Previously a warning; now a hard error raised
+    # by the shared guard called from process, thread, and the child-resume
+    # path — before any eviction, spawn, or weight load.
+    if not cfg.init_adapter_path:
+        return
+    parent = Path(cfg.init_adapter_path).resolve()
+    output = Path(output_adapter_path).resolve()
+    if parent == output:
+        raise ValueError(
+            f"init_adapter_path ({parent}) equals the output adapter_path "
+            f"({output}) — the trainer would overwrite the resumed parent "
+            "checkpoint at the first save; use a distinct output directory "
+            "(#1182/#2018)"
+        )
+
+
 def _resume_adapter_weights(model, cfg: FineTuneConfig, adapter_path: Path):
     # #1182: load a saved adapter checkpoint into the freshly-built LoRA
     # layers. Must run AFTER linear_to_lora_layers (needs the adapter
-    # modules to exist) and BEFORE train(). Warn when resuming in-place —
-    # the trainer's first checkpoint save overwrites adapters.safetensors
-    # in the same dir.
+    # modules to exist) and BEFORE train(). #2018: parent/output alias is a
+    # hard error and, when a parent digest is pinned, the actual file bytes
+    # are rehashed immediately before load (check/use race protection).
     if not cfg.init_adapter_path:
         return model
     resume_file = Path(cfg.init_adapter_path) / "adapters.safetensors"
@@ -588,13 +654,22 @@ def _resume_adapter_weights(model, cfg: FineTuneConfig, adapter_path: Path):
             f"init_adapter_path has no adapters.safetensors: "
             f"{resume_file} (issue #1182)"
         )
-    if str(Path(cfg.init_adapter_path).resolve()) == str(adapter_path.resolve()):
-        logger.warning(
-            "init_adapter_path equals the output adapter_path — the "
-            "trainer will overwrite the resumed checkpoint at the "
-            "first save (step %d)",
-            cfg.steps_per_save,
-        )
+    _ensure_distinct_parent_output(cfg, adapter_path)
+    if cfg.expected_init_adapter_sha256:
+        from ..pool.execution_identity import adapter_sha256
+
+        actual = adapter_sha256(Path(cfg.init_adapter_path))
+        if actual != cfg.expected_init_adapter_sha256:
+            from ..pool.execution_identity import ExecutionIdentityMismatch
+
+            raise ExecutionIdentityMismatch(
+                field="adapter_sha256",
+                reason=(
+                    "parent adapter bytes changed before child load: "
+                    f"expected {cfg.expected_init_adapter_sha256[:12]}..., "
+                    f"got {str(actual)[:12]}... (#2018)"
+                ),
+            )
     # Not the mlx-lm tuner-utils loader: it re-applies
     # linear_to_lora_layers from the saved adapter_config.json,
     # double-applying on our already-built LoRA tree ("Can't convert layer
@@ -1261,6 +1336,42 @@ class FineTuneService:
             self._current_job_id = None
             self._process_queue()
 
+    def _validate_warm_start_identity(self, job: FineTuneJob) -> dict | None:
+        """#2018: validate pinned warm-start identity immediately before
+        eviction/spawn. Resolves the LIVE resident entry through the engine
+        pool — registered metadata cannot satisfy pinned execution — and
+        returns the captured source identity dict, or None for legacy
+        unpinned warm starts. Raises ExecutionIdentityMismatch on any
+        mismatch (job ends FAILED with retryable identity evidence).
+        """
+        cfg = job.config
+        from ..pool.execution_identity import ExpectedExecutionIdentity
+
+        expected = ExpectedExecutionIdentity(
+            expected_model_path=cfg.expected_model_path or None,
+            expected_snapshot_revision=cfg.expected_snapshot_revision or None,
+            expected_engine_generation=cfg.expected_engine_generation or None,
+            expected_adapter_sha256=cfg.expected_init_adapter_sha256 or None,
+        )
+        if not expected.is_pinned():
+            return None
+        if self._engine_pool is None:
+            from ..pool.execution_identity import ExecutionIdentityMismatch
+
+            raise ExecutionIdentityMismatch(
+                field="engine_generation",
+                reason=(
+                    "identity-pinned warm start requires a live engine pool; "
+                    "no resident base evidence is available"
+                ),
+            )
+        identity = self._engine_pool.capture_execution_identity(
+            job.model_id,
+            adapter_path=cfg.init_adapter_path,
+            expected=expected,
+        )
+        return identity.to_dict()
+
     async def _run_job_in_process(self, job: FineTuneJob):
         # #1186: spawn train() into a child process with its own Metal
         # memory budget; progress streams back over a pipe. The serving
@@ -1269,6 +1380,12 @@ class FineTuneService:
 
         cfg = job.config
         cfg.validate()
+        # #2018: validate pinned identity and the parent/output alias guard
+        # BEFORE eviction — a mismatch must leave the resident base and the
+        # spawn count untouched.
+        source_identity = self._validate_warm_start_identity(job)
+        _ensure_distinct_parent_output(cfg, job.adapter_path)
+        job.source_execution_identity = source_identity
         model_path = self._resolve_model_path(job.model_id)
         if model_path is None:
             raise ValueError(f"Model not found: {job.model_id}")
@@ -1282,6 +1399,7 @@ class FineTuneService:
             "dataset": job.dataset,
             "adapter_path": job.adapter_path,
             "entrypoint": "fusion_mlx.training.service:execute_training_spec",
+            "source_execution_identity": source_identity,
         }
 
         def _on_event(event: dict):
@@ -1321,6 +1439,24 @@ class FineTuneService:
             restore_dist_env(saved_env)
 
     def _mark_job_completed(self, job: FineTuneJob):
+        # #2018: a completion claim requires a verifiable child artifact.
+        # Hash the canonical adapters.safetensors BEFORE marking COMPLETED;
+        # a missing output or hash I/O failure propagates to the caller and
+        # follows the existing failed-job path (no completed event, no
+        # fabricated child identity). Child identity carries only the
+        # canonical path/digest — no resident engine generation.
+        from ..pool.execution_identity import adapter_sha256
+
+        child_digest = adapter_sha256(Path(job.adapter_path))
+        job.child_adapter_identity = {
+            "adapter_path": str(Path(job.adapter_path).resolve()),
+            "adapter_sha256": child_digest,
+        }
+        logger.info(
+            "Fine-tune job %s child adapter verified: %s",
+            job.job_id,
+            child_digest[:12],
+        )
         job.status = JobStatus.COMPLETED
         job.terminal = True
         job.finished_at = time.time()
@@ -1386,6 +1522,11 @@ class FineTuneService:
 
     def _run_training_thread(self, job: FineTuneJob):
         cfg = job.config
+        # #2018: same identity validation the process path performs — the
+        # guard runs BEFORE eviction in both modes.
+        source_identity = self._validate_warm_start_identity(job)
+        _ensure_distinct_parent_output(cfg, job.adapter_path)
+        job.source_execution_identity = source_identity
         model_path = self._resolve_model_path(job.model_id)
         if model_path is None:
             raise ValueError(f"Model not found: {job.model_id}")
@@ -1665,6 +1806,10 @@ class FineTuneService:
                     adapter_name=item.get("adapter_name", ""),
                     distributed=item.get("distributed"),
                     error=error,
+                    # #2018: identity evidence survives restarts; absent on
+                    # older records (defaults keep legacy entries loadable).
+                    source_execution_identity=item.get("source_execution_identity"),
+                    child_adapter_identity=item.get("child_adapter_identity"),
                     terminal=status
                     in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED),
                 )

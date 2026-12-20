@@ -51,6 +51,7 @@ from ._common import (
     _messages_for_engine,
     _release_engine,
     _resolve_engine,
+    _resolve_engine_with_identity,
     logger,
 )
 from .grammar import _compile_grammar_for_request
@@ -328,6 +329,7 @@ async def _stream_chat_generator(
     request_id: str | None = None,
     preflight: tuple[list, int] | None = None,
     tenant_id: str | None = None,
+    execution_identity: dict | None = None,
 ) -> AsyncIterator[str]:
     """Generate SSE events for a streaming chat completion.
 
@@ -892,6 +894,8 @@ async def _stream_chat_generator(
             prefix_cache_hit=(cached_prefix_tokens > 0 if request.prefix_id else None),
             cached_prefix_tokens=(cached_prefix_tokens if request.prefix_id else None),
             prefix_id=request.prefix_id,
+            # #2018: identity rides the terminal chunk only.
+            execution_identity=execution_identity,
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)
@@ -1032,8 +1036,35 @@ async def _stream_chat(
     model_name, profile_overrides = resolve_model_with_profile(request.model)
     adapter_path = getattr(request, "adapters", None)
 
-    # Resolve engine first — exceptions propagate to route handler
-    engine = await _resolve_engine(model_name, adapter_path=adapter_path)
+    # #2018: identity-pinned or adapter-bearing requests resolve through
+    # the identity-returning wrapper; mismatches fail closed as 409 BEFORE
+    # the StreamingResponse is constructed (after that, errors degrade into
+    # SSE frames the client may never parse).
+    from ...pool.execution_identity import ExecutionIdentityMismatch
+    from .._engine_helpers import expected_from_request
+
+    identity = None
+    try:
+        expected = expected_from_request(request)
+    except ExecutionIdentityMismatch as exc:
+        raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    if expected is not None or adapter_path:
+        try:
+            engine, identity = await _resolve_engine_with_identity(
+                model_name,
+                adapter_path=adapter_path,
+                expected=expected,
+            )
+        except ExecutionIdentityMismatch as exc:
+            # No release here: get_engine_with_identity owns release
+            # semantics. Pre-check mismatches raise before any lease is
+            # taken and capture failures release exactly once internally,
+            # so releasing again would decrement a concurrent request's
+            # lease (review C1).
+            raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    else:
+        # Resolve engine first — exceptions propagate to route handler
+        engine = await _resolve_engine(model_name, adapter_path=adapter_path)
     if engine is None:
         await _release_engine(model_name, adapter_path=adapter_path)
         # #1087: echo resolved model id (see _run_chat for rationale).
@@ -1113,6 +1144,13 @@ async def _stream_chat(
     }
     _stream_headers.update(_context_budget_headers(engine, preflight[1]))
 
+    # #2018: execution identity as a compact JSON response header so pinning
+    # clients can verify provenance without parsing the SSE body.
+    if identity is not None:
+        _stream_headers["X-Fusion-Execution-Identity"] = json.dumps(
+            identity.to_dict(), separators=(",", ":")
+        )
+
     return StreamingResponse(
         concurrency_guarded(
             _stream_chat_generator(
@@ -1127,6 +1165,9 @@ async def _stream_chat(
                 resume_cached_tokens=resume_cached_tokens,
                 preflight=preflight,
                 tenant_id=tenant_id,
+                execution_identity=(
+                    identity.to_dict() if identity is not None else None
+                ),
             )
         ),
         media_type="text/event-stream",
