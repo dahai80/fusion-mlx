@@ -12,7 +12,6 @@ in-place warns that the first save overwrites the source checkpoint.
 from __future__ import annotations
 
 import inspect
-import logging
 from pathlib import Path
 
 import pytest
@@ -94,19 +93,18 @@ class TestResumeHelper:
                 tmp_path / "out",
             )
 
-    def test_in_place_resume_warns(self, tmp_path, caplog):
+    def test_in_place_resume_raises(self, tmp_path):
+        # #2018: in-place warm-start was downgraded from warning to hard
+        # error — the first checkpoint save overwrites the parent adapter.
         ckpt = tmp_path / "run1"
         ckpt.mkdir()
         (ckpt / "adapters.safetensors").write_bytes(b"stub")
-        with caplog.at_level(logging.WARNING, logger="fusion_mlx.training.service"):
+        with pytest.raises(ValueError, match="would overwrite"):
             _resume_adapter_weights(
                 _StubModel(),
                 FineTuneConfig(init_adapter_path=str(ckpt), steps_per_save=100),
                 ckpt,
             )
-        assert any(
-            "overwrite the resumed checkpoint" in r.message for r in caplog.records
-        )
 
 
 class TestExecuteWiring:

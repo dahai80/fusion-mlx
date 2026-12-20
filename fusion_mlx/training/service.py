@@ -364,6 +364,9 @@ class FineTuneJob:
     #   nodes: submitter-side copy of [{host, port, dataset}] for status
     # None = local single-node job (previous behavior, untouched paths).
     distributed: dict | None = None
+    # #2018: execution identity of the resident base engine captured at job
+    # creation (None when the model was not resident or no pool is wired).
+    base_engine_identity: dict | None = None
     cond: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     def to_dict(self) -> dict:
@@ -382,6 +385,7 @@ class FineTuneJob:
             "error": self.error,
             "attempts": self.attempts,
             "distributed": self.distributed,
+            "base_engine_identity": self.base_engine_identity,
         }
 
 
@@ -589,11 +593,12 @@ def _resume_adapter_weights(model, cfg: FineTuneConfig, adapter_path: Path):
             f"{resume_file} (issue #1182)"
         )
     if str(Path(cfg.init_adapter_path).resolve()) == str(adapter_path.resolve()):
-        logger.warning(
-            "init_adapter_path equals the output adapter_path — the "
-            "trainer will overwrite the resumed checkpoint at the "
-            "first save (step %d)",
-            cfg.steps_per_save,
+        # #2018: hard block. The trainer's first checkpoint save would
+        # overwrite the resumed parent checkpoint (previously only a warning).
+        raise ValueError(
+            f"init_adapter_path '{cfg.init_adapter_path}' equals the output "
+            f"adapter path '{adapter_path}'; resuming in place would "
+            f"overwrite the parent adapter (#2018)."
         )
     # Not the mlx-lm tuner-utils loader: it re-applies
     # linear_to_lora_layers from the saved adapter_config.json,
@@ -606,6 +611,20 @@ def _resume_adapter_weights(model, cfg: FineTuneConfig, adapter_path: Path):
     # convention as the mlx-lm tuner loader. Resuming with a different
     # rank/layers cfg than the source run is the caller's responsibility.
     model.load_weights(str(resume_file), strict=False)
+    # #2018: audit the parent adapter content identity actually resumed.
+    try:
+        from ..adapter.identity import adapter_content_identity
+
+        info = adapter_content_identity(str(Path(cfg.init_adapter_path)))
+        if info is not None:
+            logger.info(
+                "Resumed adapter weights from %s (#1182) parent_sha256=%s",
+                cfg.init_adapter_path,
+                info["sha256"],
+            )
+            return model
+    except Exception:
+        logger.warning("parent adapter identity unavailable", exc_info=True)
     logger.info("Resumed adapter weights from %s (#1182)", cfg.init_adapter_path)
     return model
 
@@ -1061,6 +1080,25 @@ class FineTuneService:
         adapter_name = adapter_name or f"lora-{uuid.uuid4().hex[:6]}"
         adapter_path = str(ADAPTER_BASE_DIR / model_id / adapter_name)
 
+        # #2018: the parent adapter a warm-start resumes from must never be
+        # the child job's output path — the first checkpoint save would
+        # overwrite the parent bytes. Fail closed instead of warning.
+        if cfg.init_adapter_path:
+            if str(Path(cfg.init_adapter_path).resolve()) == str(
+                Path(adapter_path).resolve()
+            ):
+                raise ValueError(
+                    f"init_adapter_path '{cfg.init_adapter_path}' equals the "
+                    f"output adapter path '{adapter_path}'; a warm-start "
+                    f"child job would overwrite its parent adapter (#2018). "
+                    f"Choose a different adapter_name."
+                )
+            logger.info(
+                "warm-start parent adapter: %s -> child output %s (#2018)",
+                cfg.init_adapter_path,
+                adapter_path,
+            )
+
         job = FineTuneJob(
             model_id=model_id,
             dataset=dataset,
@@ -1069,6 +1107,19 @@ class FineTuneService:
             adapter_name=adapter_name,
             distributed=distributed,
         )
+        # #2018: capture the base engine execution identity while the model
+        # is resident, so the job record can be matched against /props
+        # loaded_engines during paired promotion audits.
+        if self._engine_pool is not None:
+            try:
+                job.base_engine_identity = self._engine_pool.get_engine_identity(
+                    model_id
+                )
+            except Exception:
+                logger.warning(
+                    "base engine identity capture failed: %s", model_id,
+                    exc_info=True,
+                )
         if job_id:
             # #1566: distributed workers share the submitter's job id so the
             # trainer can poll any node and get the same record shape.
