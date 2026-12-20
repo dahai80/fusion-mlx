@@ -14,11 +14,14 @@ async def resolve_engine(
     model_name: str, pool, adapter_path=None, expected_adapter_sha256=None
 ):
     if pool is not None:
+        kwargs = {}
+        if expected_adapter_sha256:
+            kwargs["expected_adapter_sha256"] = expected_adapter_sha256
         return await pool.get_engine(
             model_name,
             _lease=True,
             adapter_path=adapter_path,
-            expected_adapter_sha256=expected_adapter_sha256,
+            **kwargs,
         )
     from ..service.helpers import get_engine
 

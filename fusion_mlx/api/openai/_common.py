@@ -288,11 +288,14 @@ def set_openai_context(pool: EnginePool, req_router: RequestRouter) -> None:
 async def _resolve_engine(
     model_name: str, adapter_path=None, expected_adapter_sha256=None
 ):
+    kwargs = {}
+    if expected_adapter_sha256:
+        kwargs["expected_adapter_sha256"] = expected_adapter_sha256
     return await _shared_resolve(
         model_name,
         _pool,
         adapter_path=adapter_path,
-        expected_adapter_sha256=expected_adapter_sha256,
+        **kwargs,
     )
 
 

@@ -1110,7 +1110,7 @@ class FineTuneService:
         # #2018: capture the base engine execution identity while the model
         # is resident, so the job record can be matched against /props
         # loaded_engines during paired promotion audits.
-        if self._engine_pool is not None:
+        if getattr(self, "_engine_pool", None) is not None:
             try:
                 job.base_engine_identity = self._engine_pool.get_engine_identity(
                     model_id

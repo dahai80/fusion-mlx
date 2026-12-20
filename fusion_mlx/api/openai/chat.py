@@ -276,10 +276,13 @@ async def _run_chat(
     async def _release() -> None:
         await _release_engine(model_name, adapter_path=adapter_path)
 
+    resolve_kwargs = {}
+    if expected_adapter_sha256:
+        resolve_kwargs["expected_adapter_sha256"] = expected_adapter_sha256
     engine = await _resolve_engine(
         model_name,
         adapter_path=adapter_path,
-        expected_adapter_sha256=expected_adapter_sha256,
+        **resolve_kwargs,
     )
     if engine is None:
         await _release()

@@ -2674,7 +2674,9 @@ class EnginePool:
                 entry.model_path = model_path
             entry.last_access = time.time()
             entry.loaded_at = entry.last_access
-            self._refresh_engine_identity(entry)
+            refresh = getattr(self, "_refresh_engine_identity", None)
+            if refresh is not None:
+                refresh(entry)
             self._current_model_memory += entry.estimated_size
             _mark_pool_shared_if_multi(self._entries)
         logger.info(

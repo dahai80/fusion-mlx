@@ -1039,10 +1039,13 @@ async def _stream_chat(
     expected_adapter_sha256 = getattr(request, "adapter_sha256", None)
 
     # Resolve engine first — exceptions propagate to route handler
+    resolve_kwargs = {}
+    if expected_adapter_sha256:
+        resolve_kwargs["expected_adapter_sha256"] = expected_adapter_sha256
     engine = await _resolve_engine(
         model_name,
         adapter_path=adapter_path,
-        expected_adapter_sha256=expected_adapter_sha256,
+        **resolve_kwargs,
     )
     if engine is None:
         await _release_engine(model_name, adapter_path=adapter_path)
