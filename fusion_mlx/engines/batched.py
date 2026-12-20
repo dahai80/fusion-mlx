@@ -1830,6 +1830,7 @@ class BatchedEngine(BaseEngine):
             **priority_kwargs,
             **resume_kwargs,
             prefix_id=kwargs.pop("prefix_id", None),
+            tenant_id=kwargs.pop("tenant_id", None),
         )
         finished_normally = False
         _t0 = time.perf_counter()
@@ -2084,6 +2085,7 @@ class BatchedEngine(BaseEngine):
                 sampling_params=sampling_params,
                 request_id=kwargs.pop("request_id", None),
                 prefix_id=kwargs.pop("prefix_id", None),
+                tenant_id=kwargs.pop("tenant_id", None),
             )
             self._engine.scheduler.import_kv_state(request_id, kv_handoff.kv_buffers)
             # P1-06 (#0909 audit): mirror stream_generate's abort guard —

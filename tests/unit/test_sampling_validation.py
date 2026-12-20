@@ -373,7 +373,14 @@ def _stub_chat_impl(monkeypatch) -> dict:
     the impl into ``_run_chat``); re-pointed to the live seam."""
     captured: dict = {"called": False, "request": None}
 
-    async def _impl(request, *, _skip_cap_check=False, principal=None, headers=None):
+    async def _impl(
+        request,
+        *,
+        _skip_cap_check=False,
+        principal=None,
+        headers=None,
+        tenant_id=None,
+    ):
         captured["called"] = True
         captured["request"] = request
         return {

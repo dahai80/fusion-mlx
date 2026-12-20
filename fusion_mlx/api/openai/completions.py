@@ -39,7 +39,7 @@ from ._common import (
     logger,
     router,
 )
-from .chat import _run_chat, _stream_chat
+from .chat import _run_chat, _stream_chat, _tenant_for_request
 
 
 def _legacy_logprobs_from_chat(
@@ -295,7 +295,12 @@ async def completions(
             top_logprobs=max(_lp_n, _top_n) if _want_lp else None,
         )
         if request.stream:
-            sr = await _stream_chat(chat_req, _skip_cap_check=True, principal=principal)
+            sr = await _stream_chat(
+                chat_req,
+                _skip_cap_check=True,
+                principal=principal,
+                tenant_id=_tenant_for_request(http_request),
+            )
             # G-1 (#0912): remap chat-shaped SSE → text-completion shape so
             # ``choices[0].delta.content`` surfaces as ``choices[0].text``.
             if isinstance(sr, StreamingResponse):
@@ -304,7 +309,10 @@ async def completions(
         await acquire_request_slot()
         try:
             result = await _run_chat(
-                chat_req, _skip_cap_check=True, principal=principal
+                chat_req,
+                _skip_cap_check=True,
+                principal=principal,
+                tenant_id=_tenant_for_request(http_request),
             )
         finally:
             release_request_slot()

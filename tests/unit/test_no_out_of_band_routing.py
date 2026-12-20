@@ -215,6 +215,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # not routing: it gates access to internal endpoints and never
         # changes which model loads or which parser fires.
         "FUSION_MLX_INTERNAL_KEY",
+        # #2000: per-tenant cap on salted radix-trie nodes (cache/
+        # radix_prefix_cache.py). Isolation/capacity knob, not routing: it
+        # bounds how many KV nodes one tenant may occupy and never changes
+        # which model loads or which parser fires.
+        "FUSION_MLX_TENANT_KV_NODE_QUOTA",
         "FUSION_MLX_PACE_TRAINING_RATE",
         "FUSION_MLX_PACE_TRAINING_BURST",
         # #1711: host memory reserve for the enforcer's pressure floor

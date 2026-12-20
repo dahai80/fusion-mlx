@@ -727,6 +727,7 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                     request.vlm_extra_key_token_start_for_cache,
                                     request.vlm_extra_key_ranges_for_cache,
                                     getattr(request, "prefix_id", None),
+                                    getattr(request, "tenant_id", None),
                                 )
                             except BaseException:
                                 if gate is not None:
@@ -748,6 +749,8 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                 request.vlm_extra_keys_for_cache,
                                 request.vlm_extra_key_token_start_for_cache,
                                 request.vlm_extra_key_ranges_for_cache,
+                                getattr(request, "prefix_id", None),
+                                getattr(request, "tenant_id", None),
                             )
                         logger.debug(
                             f"Submitted async store_cache for {request_id} "

@@ -23,6 +23,7 @@ from ..prefill_progress import get_prefill_tracker
 from ..request import Request, RequestOutput
 from ..speculative.vlm_mtp import VLMMTPDrafter
 from .config import SchedulingPolicy
+from .helpers import _tenant_cache_kwargs_for
 from .types import _CacheFreshnessWait, _InflightStoreInfo
 
 # Module-level alias so Scheduler.__init__ can fall back to mlx-lm's default
@@ -293,6 +294,9 @@ def add_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            **_tenant_cache_kwargs_for(
+                self.block_aware_cache, getattr(request, "tenant_id", None)
+            ),
         )
         if block_table and block_table.num_tokens > 0:
             # #1532: keep stateful exact hits from regressing (see helper).
@@ -1150,6 +1154,9 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            **_tenant_cache_kwargs_for(
+                self.block_aware_cache, getattr(request, "tenant_id", None)
+            ),
         )
         if block_table and block_table.num_tokens > 0:
             # #1532: keep stateful exact hits from regressing (see helper).
@@ -1479,6 +1486,9 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            **_tenant_cache_kwargs_for(
+                self.block_aware_cache, getattr(request, "tenant_id", None)
+            ),
         )
         request.cached_prefix_tokens = table.num_tokens if table else 0
         self.block_aware_cache.clear_request_entry(probe_id)
