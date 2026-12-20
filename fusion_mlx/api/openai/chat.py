@@ -1067,6 +1067,10 @@ async def chat_completions(
             return result
     except HTTPException:
         raise
+    except AdapterIdentityMismatchError as exc:
+        # #2018: fail closed — the pinned adapter content identity did not
+        # match the bytes on disk. Client error, not a server fault.
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ModelNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ModelLoadingError, ModelBusyError) as exc:
