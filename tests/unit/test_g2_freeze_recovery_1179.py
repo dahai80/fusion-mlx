@@ -226,9 +226,9 @@ class TestCloseTeardownFreshThread:
     def test_close_has_fresh_thread_branch(self):
         ec = _import_engine_core()
         src = inspect.getsource(ec.EngineCore.close)
-        assert "self._engine_dead" in src, (
-            "#1179 Fix C: teardown must bypass the abandoned executor for a dead engine"
-        )
+        assert (
+            "self._engine_dead" in src
+        ), "#1179 Fix C: teardown must bypass the abandoned executor for a dead engine"
         assert "threading.Thread" in src
 
     def test_dead_engine_teardown_skips_busy_executor(self):
@@ -285,9 +285,9 @@ class TestCloseTeardownFreshThread:
             "deep_reset",
         }, "#1179 Fix C: both teardown fns must run for a dead engine"
         for name, thread_name in ran_on.items():
-            assert thread_name.startswith("mlx-teardown-"), (
-                f"#1179 Fix C: {name} must run on a throwaway thread, got {thread_name}"
-            )
+            assert thread_name.startswith(
+                "mlx-teardown-"
+            ), f"#1179 Fix C: {name} must run on a throwaway thread, got {thread_name}"
         # The compile-cache cleanup path submits clear_thread_compile_cache
         # to the executor when the libmlx clear symbol resolves
         # (env-conditional, see #2029). Only scheduler teardown work is
@@ -328,12 +328,12 @@ class TestMetricsRenderOffload:
     def test_handler_uses_wait_for(self):
         m = _import_metrics()
         src = inspect.getsource(m.prometheus_metrics)
-        assert "run_in_executor" in src, (
-            "#1179 Fix E: render must run off the event loop"
-        )
-        assert "asyncio.wait_for" in src, (
-            "#1179 Fix E: render must be bounded by a timeout"
-        )
+        assert (
+            "run_in_executor" in src
+        ), "#1179 Fix E: render must run off the event loop"
+        assert (
+            "asyncio.wait_for" in src
+        ), "#1179 Fix E: render must be bounded by a timeout"
 
     def test_slow_render_returns_503(self, monkeypatch):
         m = _import_metrics()
