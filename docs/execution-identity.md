@@ -1,3 +1,24 @@
+---
+doc_id: fusion-mlx/guide-execution-identity
+product: fusion-mlx
+class: core
+entry: service
+doc_type: guide
+title:
+  zh: "推理与微调的执行身份绑定"
+  en: "Execution identity binding for inference and fine-tune"
+audience: operator
+status: draft
+version: 0.10.98
+updated: 2026-12-20
+owner: "@dahai"
+source_of_truth:
+  - fusion_mlx/pool/engine_pool.py
+  - fusion_mlx/api/openai/chat.py
+related:
+  - issue #2018
+---
+
 # Execution Identity (#2018)
 
 Execution identity answers one question per inference or warm-start SFT

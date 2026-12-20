@@ -2372,6 +2372,13 @@ class EnginePool:
                 resolved_model_id,
             )
         model_id = resolved_model_id
+        if adapter_path:
+            # Same bug class as #1351 for the adapter half: get_engine keys
+            # the derived entry by the realpath'd adapter path, so release
+            # must normalize too or a symlinked spelling releases a key
+            # that does not exist and leaks the lease. Best-effort (no
+            # allowed-dirs validation — release must never raise).
+            adapter_path = os.path.realpath(os.path.expanduser(adapter_path))
         # Issue #389: in-place swap lease path. When the flag is on and this
         # was an adapter request served from the resident base engine, restore
         # the base weights and release the per-base swap lock.
@@ -2629,6 +2636,15 @@ class EnginePool:
             # the #2018 real-model smoke on a cold HF-id request).
             model_id = await self._ensure_local_path_registered(model_id)
             model_id = self._resolve_hf_repo_id(model_id)
+        if adapter_path:
+            # Normalize before any entry keying: get_engine resolves the
+            # adapter path (realpath) when creating the derived entry, so
+            # lookups and releases here must use the same spelling or a
+            # symlinked path (macOS /tmp -> /private/tmp) keys a different
+            # entry, capture falls back to the base engine, and every
+            # adapter-bearing pinned request 409s (found in the trainer
+            # smoke on the non-inplace path).
+            adapter_path = self._validate_adapter_path(adapter_path)
         if expected is not None:
             expected.validate_syntax()
             if (

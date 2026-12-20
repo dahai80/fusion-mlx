@@ -895,3 +895,35 @@ async def test_derived_loaded_digest_refutes_ab_a_rewrite(
         )
     assert exc.value.field == "adapter_sha256"
     assert pool.get_entry(derived_key).in_use == 0
+
+
+@pytest.mark.asyncio
+async def test_symlinked_adapter_path_captures_derived_identity(
+    pool, adapter_pool, tmp_path, monkeypatch
+):
+    # Adapter paths must be normalized before entry keying. On macOS /tmp
+    # is a symlink to /private/tmp: a request spelling the symlink creates
+    # lookups under a different key than the entry get_engine created, so
+    # capture fell back to the base entry and 409'd every adapter-bearing
+    # pinned chat with "engine was replaced".
+    monkeypatch.setenv("FUSION_LORA_ALLOWED_DIRS", str(tmp_path))
+    payload = b"symlink-weights"
+    real_dir = tmp_path / "real-adapter"
+    real_dir.mkdir()
+    (real_dir / "adapters.safetensors").write_bytes(payload)
+    link_dir = tmp_path / "link-adapter"
+    link_dir.symlink_to(real_dir)
+    pool._adapter_delta_pool = adapter_pool
+    _base_engine, derived_engine, derived_key = _register_base_and_derived(
+        pool, tmp_path, real_dir, payload
+    )
+    engine, identity = await pool.get_engine_with_identity(
+        "base", adapter_path=str(link_dir)
+    )
+    assert engine is derived_engine
+    assert identity.adapter_sha256 == hashlib.sha256(payload).hexdigest()
+    assert identity.model_id == "base"
+    # Success keeps the lease for the caller; release must address the
+    # derived entry under the same normalized spelling.
+    await pool.release_engine("base", adapter_path=str(link_dir))
+    assert pool.get_entry(derived_key).in_use == 0
