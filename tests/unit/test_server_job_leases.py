@@ -293,8 +293,12 @@ async def test_eval_job_heartbeat_survives_saturated_default_executor(tmp_path):
                     return snapshots
                 await asyncio.sleep(0.01)
 
-        snapshots = await asyncio.wait_for(both_heartbeats(), timeout=5.0)
-        assert all(s["status"] == "succeeded" for s in snapshots)
+        await asyncio.wait_for(both_heartbeats(), timeout=5.0)
+        for job_id in ids:
+            final = await _wait_for_status(
+                eval_route, job_id, {"succeeded", "failed"}
+            )
+            assert final["status"] == "succeeded"
     finally:
         await service.shutdown()
         eval_jobs.set_eval_job_service(None)
