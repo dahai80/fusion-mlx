@@ -1254,6 +1254,8 @@ class PagedSSDCacheManager:
             "block_metadata": block_metadata,
             "dirty": False,
         }
+        if self._hot_cache_only:
+            hot_entry["cache_data_ref"] = cache_data
         self._hot_cache_put(block_hash, hot_entry)
 
         with self._state_lock:
@@ -1504,9 +1506,40 @@ class PagedSSDCacheManager:
             ),
         }
 
+    def _normalize_cache_data_ref(self, ref, entry):
+        layer_cache_types = entry.get("layer_cache_types") or []
+        layers = []
+        for i, layer_data in enumerate(ref):
+            is_cache_list = (
+                i < len(layer_cache_types) and layer_cache_types[i] == "CacheList"
+            )
+            if is_cache_list and isinstance(layer_data, tuple) and len(layer_data) == 2:
+                marker, sub_list = layer_data
+                if marker == "__cache_list__" and isinstance(sub_list, list):
+                    normalized = []
+                    for sub_state in sub_list:
+                        if (
+                            isinstance(sub_state, tuple)
+                            and len(sub_state) >= 3
+                            and isinstance(sub_state[0], str)
+                            and sub_state[0] == "__nstate__"
+                        ):
+                            normalized.append(sub_state)
+                        elif isinstance(sub_state, (list, tuple)):
+                            normalized.append(tuple(sub_state))
+                        else:
+                            normalized.append(sub_state)
+                    layers.append(normalized)
+                    continue
+            layers.append(layer_data)
+        return layers
+
     def _restore_from_pending(self, entry: dict) -> list | None:
         if not HAS_MLX:
             return None
+        ref = entry.get("cache_data_ref")
+        if ref is not None:
+            return self._normalize_cache_data_ref(ref, entry)
         tensors_raw = entry.get("tensors_raw", {})
         file_metadata = entry.get("file_metadata", {})
         num_layers = entry.get("num_layers", 0)
