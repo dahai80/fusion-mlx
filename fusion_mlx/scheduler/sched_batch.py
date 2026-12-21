@@ -1591,9 +1591,9 @@ def _maybe_early_tq_convert(self, state: _PrefillState) -> None:
             # runs on 4-bit KV).
             _tq_bits = float(getattr(self, "_turboquant_kv_bits", 0) or 0)
             state.request.kv_cache_quantized_bits = _tq_bits
-            getattr(self, "_tq_quantized_requests", {})[state.request.request_id] = (
-                _tq_bits
-            )
+            getattr(self, "_tq_quantized_requests", {})[
+                state.request.request_id
+            ] = _tq_bits
             logger.warning(
                 "TurboQuant: request %s KV early-converted to %s-bit after "
                 "first chunk (%d layers) — precision affected (#1890)",

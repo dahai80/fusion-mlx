@@ -26,7 +26,8 @@ def test_metric_family_delta_sums_across_engine_labels():
         'fusion_mlx_sched_decode_steps_total{engine="a"}': 100.0,
     }
     assert (
-        module._metric_family_delta(delta, "fusion_mlx_sched_mixed_merges_total") == 12.0
+        module._metric_family_delta(delta, "fusion_mlx_sched_mixed_merges_total")
+        == 12.0
     )
 
 
