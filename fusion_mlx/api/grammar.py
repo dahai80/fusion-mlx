@@ -231,8 +231,7 @@ def create_llguidance_matcher(
                 from ..exceptions import GrammarCompileError
 
                 raise GrammarCompileError(
-                    f"llguidance could not compile the requested grammar: "
-                    f"{error_text}"
+                    f"llguidance could not compile the requested grammar: {error_text}"
                 )
             return None
     except GrammarCompileError:
@@ -346,6 +345,7 @@ def _build_ll_tokenizer(hf_tokenizer, *, vocab_size: int | None = None):
     # byte-level BPE and SentencePiece alike. The hand-rolled wrapper below is
     # only a fallback for llguidance versions that predate that helper.
     import llguidance as lg
+    import llguidance.hf as lg_hf
 
     key = (id(hf_tokenizer), vocab_size)
     cached = _LL_TOKENIZER_CACHE.get(key)
@@ -353,10 +353,13 @@ def _build_ll_tokenizer(hf_tokenizer, *, vocab_size: int | None = None):
         return cached[1]
 
     ll_tokenizer = None
-    hf_bridge = getattr(lg, "hf", None)
-    if hf_bridge is not None and hasattr(hf_bridge, "from_tokenizer"):
+    # The llguidance HF bridge requires the raw fast tokenizer; mlx-lm wraps
+    # it in TokenizerWrapper, and grammars referencing wrapper special
+    # tokens fail to compile against the fallback wrapper (#2046 follow-up).
+    bridge_tokenizer = getattr(hf_tokenizer, "_tokenizer", None) or hf_tokenizer
+    if hasattr(lg_hf, "from_tokenizer"):
         try:
-            ll_tokenizer = hf_bridge.from_tokenizer(hf_tokenizer, n_vocab=vocab_size)
+            ll_tokenizer = lg_hf.from_tokenizer(bridge_tokenizer, n_vocab=vocab_size)
             logger.info(
                 "llguidance tokenizer built via llguidance.hf (vocab_size=%s)",
                 vocab_size,
