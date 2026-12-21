@@ -103,10 +103,10 @@ Splits long prompts into smaller chunks to avoid memory spikes and allow preempt
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `chunked_prefill` | `True` | Enable chunked prefill |
-| `chunked_prefill_tokens` | 512 | Tokens per chunk (0 = disabled) |
+| `chunked_prefill_tokens` | 2048 | Tokens per chunk (0 = disabled) |
 | `mid_prefill_save_interval` | 8192 | Save cache snapshot every N tokens |
 
-The 512-token default balances between prefill overhead and REALTIME request latency. At 512 tokens, a 4K prompt takes ~8 chunks, each yielding ~2ms for high-priority requests to interleave.
+The 2048-token default bounds each prefill chunk while allowing decode-prioritized mixed forwards on compatible models and caches. Actual chunk size is also capped by the remaining `max_num_batched_tokens` capacity after decode rows are reserved.
 
 ### TurboQuant KV Cache
 
@@ -429,7 +429,7 @@ ServerConfig(
     memory=MemoryConfig(tier="balanced"),
     scheduler=SchedulerConfig(
         chunked_prefill=True,
-        chunked_prefill_tokens=512,
+        chunked_prefill_tokens=2048,
         kv_cache_quant_enabled=True,
         kv_cache_quant_bits=4,
         max_num_batched_tokens=65536,

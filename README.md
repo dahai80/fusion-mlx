@@ -207,7 +207,7 @@ Point any OpenAI-compatible agent at `http://127.0.0.1:11434/v1` (Bearer = your 
 
 - **9 engine types** - LLM, VLM, Embedding, Reranker, STT, TTS, STS, ImageGen (Flux 2), VideoGen (LTX-2, Wan2, SkyReels-V3)
 - **OpenAI + Anthropic API** - one server, two API flavors, fully compatible
-- **Continuous batching** - vLLM-style scheduler with chunked prefill, preemption, priority queues
+- **Continuous batching** - vLLM-style scheduler with chunked prefill, preemption, priority queues; compatible long prefills share decode-prioritized mixed forwards by default, reserving decode capacity before prefill tokens
 - **Speculative decoding** - SuffixDecoding, DFlash, DSpark, MTP, VLM MTP, Eagle3 (2–5× faster generation). Published production routing benchmark: 45.7k real routing decisions over 61 days with per-strategy acceptance rates — [docs/benchmarks/spec-route-benchmark.md](docs/benchmarks/spec-route-benchmark.md)
 - **Inkling-2 loop-architecture serving (oMLX-layout backend)** - raw oQ checkpoint loading (no conversion pass), block-level markov-chain drafter with per-depth compiled chains (shallow cycles never pay dead draft steps), per-request state reset, row-exact verify with bit-exact proposal validation, and adaptive depth policy with a time-aware circuit breaker. See [Inkling-2 serving](#inkling-2-loop-architecture-serving)
 - **Serve robustness under memory pressure and co-tenancy** - optional wired-memory floor (`FUSION_MLX_WIRED_LIMIT_MB`) keeps weights immune to the macOS compressor across idle windows; optional GPU heartbeat (`FUSION_MLX_GPU_HEARTBEAT_S`) keeps Metal resources resident when another GPU process runs between requests; per-session spec telemetry harvest (`spec_session_summary` cycles/accept/proposed)

@@ -258,13 +258,41 @@ def _step_impl(self) -> SchedulerOutput:
         # Advance in-flight chunked prefills (one chunk per request).
         # Must run before _schedule_waiting() so that completing prefills
         # are inserted into BatchGenerator before the decode step.
+        self._fusion_mixed_step_count = 0
+        self._fusion_mixed_decode_tokens = 0
+        self._fusion_mixed_prefill_tokens = 0
+        self._fusion_mixed_wall_s = 0.0
+        mixed_forward = self._run_mixed_prefill_step
         chunked_scheduled: list[Request] = []
         chunked_rejected: list[RequestOutput] = []
-        if self.prefilling:
-            self._advance_chunked_prefills(chunked_scheduled, chunked_rejected)
+        scheduled_rejected: list[list[Request] | list[RequestOutput]] = []
 
-        # Schedule waiting requests
-        scheduled, rejected = self._schedule_waiting()
+        def schedule_prefills():
+            if self.prefilling:
+                self._advance_chunked_prefills(
+                    chunked_scheduled,
+                    chunked_rejected,
+                    mixed_forward=mixed_forward,
+                )
+            scheduled_rejected.extend(
+                self._schedule_waiting(mixed_forward=mixed_forward)
+            )
+
+        mixed_scheduling_start = time.perf_counter()
+        mixed_executed = mixed_forward(schedule_prefills)
+        mixed_wall_s = time.perf_counter() - mixed_scheduling_start
+        self._fusion_mixed_wall_s = mixed_wall_s
+        if mixed_executed is False:
+            if self.prefilling:
+                self._advance_chunked_prefills(chunked_scheduled, chunked_rejected)
+            scheduled_rejected.extend(self._schedule_waiting())
+        scheduled, rejected = scheduled_rejected
+        if self._fusion_mixed_step_count:
+            _prof = getattr(self, "_step_profile", None)
+            if _prof is not None:
+                _prof["mixed_steps"] += self._fusion_mixed_step_count
+                _prof["mixed_wall_s"] += mixed_wall_s
+                _prof["mixed_prefill_tokens"] += self._fusion_mixed_prefill_tokens
         # Merge chunked-prefill completions into the scheduled list.
         if chunked_scheduled:
             scheduled = chunked_scheduled + scheduled
@@ -340,6 +368,8 @@ def _step_impl(self) -> SchedulerOutput:
                     _step_had_prefill = False
                 else:
                     responses = list(bg.next_generated())
+                if self._fusion_mixed_step_count:
+                    _step_had_prefill = True
             else:
                 responses = []
             _decode_dt = time.perf_counter() - _decode_t0

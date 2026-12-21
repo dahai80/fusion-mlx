@@ -77,6 +77,7 @@ def _release_multimodal_tensors(request: "Request") -> None:
 
 def _schedule_waiting(
     self,
+    mixed_forward=None,
 ) -> tuple[list["Request"], list[RequestOutput]]:
     """
     Move requests from waiting queue to running.
@@ -961,7 +962,12 @@ def _schedule_waiting(
                 state.per_row_lps = per_row_lps
 
                 try:
-                    done = self._step_prefill_chunk(state)
+                    if mixed_forward is None:
+                        done = self._step_prefill_chunk(state)
+                    else:
+                        done = self._step_prefill_chunk(
+                            state, mixed_forward=mixed_forward
+                        )
                 except _PrefillAbortedError:
                     raise
                 except RuntimeError as e:
@@ -994,6 +1000,12 @@ def _schedule_waiting(
                     )
                     continue
 
+                if done and mixed_forward is not None:
+                    mixed_state = getattr(self, "_fusion_mixed_state", None)
+                    if mixed_state is not None:
+                        mixed_state["completed"].append((request, state))
+                        mixed_state["scheduled"] = scheduled
+                        continue
                 if done:
                     self._emit_final_boundary_if_needed(state)
                     _sync_and_clear_cache(self._stream)

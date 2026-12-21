@@ -582,6 +582,30 @@ def test_sched_decode_profile_renders_without_prefix_cache(metrics_client, monke
     assert "fusion_mlx_prefix_cache_hits_total" not in body
 
 
+def test_mixed_prefill_profile_renders_separately(metrics_client, monkeypatch):
+    sched = SimpleNamespace(
+        get_ssd_cache_stats=lambda: {
+            "step_profile": {
+                "decode_steps": 100,
+                "decode_wall_s": 0.75,
+                "mixed_steps": 4,
+                "mixed_wall_s": 0.2,
+                "mixed_prefill_tokens": 8192,
+                "mixed_prefill_wall_s": 0.15,
+                "mixed_decode_delay_s": 0.2,
+            },
+        }
+    )
+    _set_pool(monkeypatch, _fake_pool({"m1": _entry(_stub_engine(scheduler=sched))}))
+    body = metrics_client.client.get("/metrics").text
+
+    assert 'fusion_mlx_sched_decode_steps_total{engine="m1"} 100' in body
+    assert 'fusion_mlx_sched_mixed_steps_total{engine="m1"} 4' in body
+    assert 'fusion_mlx_sched_mixed_prefill_tokens_total{engine="m1"} 8192' in body
+    assert 'fusion_mlx_sched_mixed_prefill_wall_seconds{engine="m1"} 0.15' in body
+    assert 'fusion_mlx_sched_mixed_decode_delay_seconds{engine="m1"} 0.2' in body
+
+
 def test_sched_decode_profile_absent_when_no_steps(metrics_client, monkeypatch):
     """Zero decode steps renders nothing (avoids divide-by-zero gauge)."""
     sched = SimpleNamespace(
@@ -727,3 +751,21 @@ def test_prefill_rate_window_resets_on_counter_shrink(metrics_client, monkeypatc
         if line.startswith("fusion_mlx_estimated_prefill_tokens_per_sec ")
     )
     assert float(line.rsplit(" ", 1)[1]) >= 0.0
+
+
+def test_mixed_decline_profile_renders_without_mixed_steps(metrics_client, monkeypatch):
+    sched = SimpleNamespace(
+        get_ssd_cache_stats=lambda: {
+            "step_profile": {
+                "decode_steps": 100,
+                "decode_wall_s": 0.75,
+                "mixed_steps": 0,
+                "mixed_declines": 7,
+            },
+        }
+    )
+    _set_pool(monkeypatch, _fake_pool({"m1": _entry(_stub_engine(scheduler=sched))}))
+    body = metrics_client.client.get("/metrics").text
+
+    assert 'fusion_mlx_sched_mixed_declines_total{engine="m1"} 7' in body
+    assert "fusion_mlx_sched_mixed_steps_total" not in body

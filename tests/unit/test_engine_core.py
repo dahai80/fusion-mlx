@@ -12,8 +12,10 @@ Adaptations:
 import asyncio
 import concurrent.futures
 import os
+from collections import deque
 from unittest.mock import MagicMock, patch
 
+import mlx.core as mx
 import pytest
 
 import fusion_mlx.engine_core
@@ -1527,3 +1529,166 @@ class TestOrphanedCollectorReaping:
             finally:
                 await engine.stop()
                 engine.close()
+
+    @pytest.mark.asyncio
+    async def test_mixed_forward_failure_fails_active_request_and_cleans_up(
+        self, mock_model, mock_tokenizer
+    ):
+        from mlx_lm.generate import StopSequences
+        from mlx_lm.models.cache import KVCache
+        from mlx_lm.models.qwen3 import Model, ModelArgs
+        from mlx_lm.sample_utils import greedy_sampler
+
+        from fusion_mlx.request import Request, RequestStatus
+        from fusion_mlx.scheduler import _PrefillState
+
+        model = Model(
+            ModelArgs(
+                model_type="qwen3",
+                hidden_size=32,
+                num_hidden_layers=2,
+                intermediate_size=64,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                head_dim=8,
+                rms_norm_eps=1e-6,
+                vocab_size=128,
+                rope_theta=10000.0,
+                rope_scaling=None,
+                max_position_embeddings=1024,
+                tie_word_embeddings=True,
+            )
+        )
+        model.eval()
+
+        def cache_from_tokens(tokens):
+            cache = [KVCache() for _ in model.layers]
+            model(mx.array([tokens]), cache=cache)
+            mx.eval([cache.state for cache in cache])
+            return cache
+
+        with patch("fusion_mlx.engine_core.get_registry") as mock_registry:
+            mock_registry.return_value.acquire.return_value = True
+            config = EngineConfig(
+                step_interval=1.0,
+                scheduler_config=SchedulerConfig(
+                    max_num_seqs=4,
+                    max_num_batched_tokens=4,
+                    prefill_step_size=2,
+                    chunked_prefill=True,
+                    chunked_prefill_tokens=2,
+                    paged_cache_block_size=0,
+                    model_name="tiny-test",
+                ),
+            )
+            engine = EngineCore(model=model, tokenizer=mock_tokenizer, config=config)
+            scheduler = engine.scheduler
+            sampling = SamplingParams(max_tokens=1, temperature=0.0)
+            scheduler._ensure_batch_generator(sampling)
+            request = Request(
+                request_id="mixed-decode",
+                prompt=[2, 4, 6, 8],
+                sampling_params=sampling,
+            )
+            request.prompt_token_ids = request.prompt
+            request.num_prompt_tokens = len(request.prompt)
+            request.remaining_tokens = []
+            request.status = RequestStatus.RUNNING
+            uids = scheduler.batch_generator.insert(
+                [[8]],
+                max_tokens=[1],
+                caches=[cache_from_tokens([2, 4, 6])],
+                all_tokens=[[2, 4, 6]],
+                samplers=[greedy_sampler],
+                logits_processors=[[]],
+                stop_sequences=[StopSequences([])],
+            )
+            scheduler.batch_generator._next()
+            request.batch_uid = uids[0]
+            scheduler.running[request.request_id] = request
+            scheduler.requests[request.request_id] = request
+            scheduler.request_id_to_uid[request.request_id] = uids[0]
+            scheduler.uid_to_request_id[uids[0]] = request.request_id
+            prefill_request = Request(
+                request_id="mixed-prefill",
+                prompt=[1, 3, 5, 7, 9, 11, 13],
+                sampling_params=sampling,
+            )
+            prefill_request.prompt_token_ids = prefill_request.prompt
+            prefill_request.num_prompt_tokens = len(prefill_request.prompt)
+            prefill_request.remaining_tokens = []
+            prefill_request.status = RequestStatus.WAITING
+            state = _PrefillState(
+                request=prefill_request,
+                cache=cache_from_tokens([1, 3, 5]),
+                tokens_remaining=mx.array([[7, 9, 11]]),
+                last_token=[13],
+                tokens_processed=0,
+                base_size=3,
+                emitted_boundaries={},
+                boundary_enabled=False,
+                block_size=0,
+                total_length=7,
+                sampler=greedy_sampler,
+                sm=StopSequences([]),
+                per_row_lps=[],
+            )
+            scheduler.prefilling = deque([prefill_request])
+            scheduler._prefill_states[prefill_request.request_id] = state
+            scheduler.requests[prefill_request.request_id] = prefill_request
+            collector = RequestOutputCollector()
+            finished_event = asyncio.Event()
+            engine._active_contexts[request.request_id] = RequestContext(
+                collector=collector,
+                stream_state=RequestStreamState(),
+                finished_event=finished_event,
+            )
+            prefill_collector = RequestOutputCollector()
+            engine._active_contexts[prefill_request.request_id] = RequestContext(
+                collector=prefill_collector,
+                stream_state=RequestStreamState(),
+                finished_event=asyncio.Event(),
+            )
+            original_fail_all = scheduler.fail_all_requests
+            fail_calls = []
+
+            def fail_all():
+                fail_calls.append(True)
+                failed_ids = original_fail_all()
+                scheduler._deferred_clear_at = 1
+                return failed_ids
+
+            scheduler.fail_all_requests = fail_all
+
+            def fail_mixed_forward(*args, **kwargs):
+                raise RuntimeError("mixed forward test failure")
+
+            with patch(
+                "fusion_mlx.scheduler.sched_batch._mixed_prefill_decode_forward",
+                side_effect=fail_mixed_forward,
+            ):
+                try:
+                    await engine.start()
+                    await asyncio.wait_for(finished_event.wait(), timeout=5.0)
+                    output = await asyncio.wait_for(collector.get(), timeout=1.0)
+                    assert output.request_id == request.request_id
+                    assert output.finished is True
+                    assert output.finish_reason == "error"
+                    assert "mixed forward test failure" in output.error
+                    assert engine._degraded_reason == (
+                        "RuntimeError: mixed forward test failure"
+                    )
+                    assert fail_calls
+                    assert not scheduler.requests
+                    assert not scheduler.running
+                    assert not scheduler.prefilling
+                    assert not scheduler.waiting
+                    await asyncio.sleep(0.2)
+                    assert not engine._task.done()
+                    assert engine._engine_dead is False
+                    engine._cleanup_request(request.request_id)
+                    engine._cleanup_request(prefill_request.request_id)
+                    assert not engine._active_contexts
+                finally:
+                    await engine.stop()
+                    engine.close()

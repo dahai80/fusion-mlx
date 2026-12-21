@@ -613,6 +613,12 @@ def __init__(
     self._step_profile: dict[str, float] = {
         "decode_steps": 0,
         "decode_wall_s": 0.0,
+        "mixed_steps": 0,
+        "mixed_wall_s": 0.0,
+        "mixed_prefill_tokens": 0,
+        "mixed_prefill_wall_s": 0.0,
+        "mixed_decode_delay_s": 0.0,
+        "mixed_declines": 0,
     }
     self._contention_cv_threshold: float = 0.15
     # Best (lowest) rolling window mean seen so far. Contention is only

@@ -741,23 +741,406 @@ def _begin_prefill(
     )
 
 
-def _step_prefill_chunk(self, state: _PrefillState) -> bool:
-    """Process one prefill chunk from *state*.
+def _mixed_prefill_plan(scheduler, decode_rows: int, remaining: list[int]) -> list[int]:
+    budget = scheduler.config.max_num_batched_tokens - decode_rows
+    plan = []
+    for count in remaining:
+        chunk = min(scheduler.config.prefill_step_size, count, max(0, budget))
+        plan.append(chunk)
+        budget -= chunk
+    return plan
 
-    Runs the model on at most prefill_step_size tokens, evals the cache,
-    emits any due boundary snapshot, updates the prefill progress
-    tracker, and clears Metal intermediates.
 
-    Returns:
-        True when all tokens_remaining have been consumed (prefill done).
+def _mixed_prefill_decode_forward(
+    model,
+    decode_inputs,
+    decode_cache,
+    prefill_rows,
+    *,
+    return_decode_cache=False,
+):
+    from mlx_lm.models.cache import KVCache
 
-    Raises:
-        RuntimeError: If the hard memory limit is exceeded.
-    """
+    if not prefill_rows:
+        raise ValueError("mixed forward requires non-empty prefill rows")
+    decode_rows = (
+        decode_cache
+        if decode_cache and isinstance(decode_cache[0], list)
+        else [decode_cache]
+    )
+    if len(decode_rows) != int(decode_inputs.shape[0]):
+        raise ValueError("mixed forward requires one cache row per decode input")
+    row_caches = decode_rows + [cache for cache, _ in prefill_rows]
+    if not row_caches or not all(
+        cache and all(isinstance(c, KVCache) for c in cache) for cache in row_caches
+    ):
+        raise TypeError("mixed prefill/decode requires independent KVCache rows")
+    if len({len(cache) for cache in row_caches}) != 1:
+        raise TypeError("mixed prefill/decode requires homogeneous cache layers")
+    prefill_lengths = [int(tokens.shape[1]) for _, tokens in prefill_rows]
+    if any(length < 1 for length in prefill_lengths):
+        raise ValueError("mixed forward requires non-empty prefill rows")
+    # BatchKVCache.offset retains each row's absolute position. MLX RoPE
+    # accepts that vector directly, so unequal histories need no position
+    # reset and left-padded rows attend only to their own valid history.
+    merged = [
+        row_caches[0][i].merge([cache[i] for cache in row_caches])
+        for i in range(len(row_caches[0]))
+    ]
+    inputs = [decode_inputs[i : i + 1].tolist() for i in range(decode_inputs.shape[0])]
+    inputs.extend(tokens[0].tolist() for _, tokens in prefill_rows)
+    max_length = max(map(len, inputs))
+    right_padding = [max_length - len(tokens) for tokens in inputs]
+    padded = mx.array(
+        [tokens + [0] * pad for tokens, pad in zip(inputs, right_padding)]
+    )
+    for cache in merged:
+        cache.prepare(right_padding=right_padding)
+    from mlx_lm.models.base import create_causal_mask
+
+    mask = create_causal_mask(
+        max_length,
+        offset=merged[0]._idx,
+        right_padding=mx.array(right_padding),
+        left_padding=merged[0].left_padding,
+    )
+    original_make_masks = []
+    try:
+        for cache in merged:
+            original_make_masks.append(cache.make_mask)
+            cache.make_mask = lambda N, mask=mask, **kwargs: mask
+        logits = model(padded, cache=merged)
+    finally:
+        for cache, make_mask in zip(merged, original_make_masks):
+            cache.make_mask = make_mask
+    valid_indices = mx.array([max_length - pad - 1 for pad in right_padding])
+    logits = mx.take_along_axis(logits, valid_indices[None, :, None], axis=1)[:, 0, :]
+    mx.eval(logits, [c.state for c in merged])
+    for cache in merged:
+        cache.finalize()
+    mx.eval([c.state for c in merged])
+    for row, cache in enumerate(row_caches):
+        for target, source in zip(cache, merged):
+            extracted = source.extract(row)
+            target.keys = extracted.keys
+            target.values = extracted.values
+            target.offset = extracted.offset
+    logger.debug(
+        "mixed prefill/decode forward decode=%d prefill=%d tokens=%d",
+        decode_inputs.shape[0],
+        sum(prefill_lengths),
+        int(padded.size),
+    )
+    if return_decode_cache:
+        return logits[: decode_inputs.shape[0]], decode_cache
+    return logits[: decode_inputs.shape[0]]
+
+
+_MIXED_MERGE_MAX_WASTE_POSITIONS = 256
+
+
+def _mixed_padding_waste_positions(scheduler, decode_rows: int) -> int:
+    step_size = getattr(getattr(scheduler, "config", None), "prefill_step_size", None)
+    if not isinstance(step_size, int) or not isinstance(decode_rows, int):
+        return 0
+    max_chunk = 0
+    for request in getattr(scheduler, "prefilling", ()) or ():
+        state = scheduler._prefill_states.get(request.request_id)
+        if state is None or state.tokens_remaining is None:
+            continue
+        remaining = int(state.tokens_remaining.shape[1])
+        max_chunk = max(max_chunk, min(step_size, remaining))
+    for request in getattr(scheduler, "waiting", ()) or ():
+        first_chunk = min(step_size, int(request.num_prompt_tokens) or 0)
+        max_chunk = max(max_chunk, first_chunk)
+    return decode_rows * max(0, max_chunk - 1)
+
+
+def _mixed_decline_reason(self) -> str | None:
+    model = getattr(
+        getattr(self.batch_generator, "_generation_batch", None), "model", None
+    )
+    if getattr(model, "_uses_mrope", False):
+        return "mrope"
+    if getattr(model, "_fusion_paged_pool", None) is not None:
+        return "paged_pool"
+    if getattr(model, "_fusion_mlx_mtp_decode_enabled", False):
+        return "mtp_decode"
+    if getattr(model, "_drafter", None) is not None:
+        return "drafter"
+    if getattr(model, "_drafter_model", None) is not None:
+        return "drafter_model"
+    if getattr(model, "_fusion_mlx_mtp_chain_k", None) is not None:
+        return "mtp_chain_k"
+    if getattr(self, "_vlm_mtp_active", False):
+        return "vlm_mtp"
+    if self.config.spec_decode != "none":
+        return f"spec_decode={self.config.spec_decode}"
+    if self.config.kv_cache_turboquant:
+        return "turboquant"
+    return None
+
+
+def _log_mixed_decline(self, reason: str) -> None:
+    from .sched_schedule import _INLINE_PREFILL_TOKEN_LIMIT
+
+    counts = getattr(self, "_fusion_mixed_decline_counts", None)
+    if counts is None:
+        counts = {}
+        self._fusion_mixed_decline_counts = counts
+    counts[reason] = counts.get(reason, 0) + 1
+    n = counts[reason]
+    profile = getattr(self, "_step_profile", None)
+    if isinstance(profile, dict) and "mixed_declines" in profile:
+        profile["mixed_declines"] += 1
+    in_window = bool(self.prefilling) or any(
+        r.num_prompt_tokens > self.config.prefill_step_size + 1
+        and r.num_prompt_tokens > _INLINE_PREFILL_TOKEN_LIMIT
+        for r in self.waiting
+    )
+    if in_window or n == 1 or (n & (n - 1)) == 0:
+        logger.info("mixed prefill declined: %s (decline #%d)", reason, n)
+
+
+def _mixed_decode_rows(self):
+    from mlx_lm.models.cache import BatchKVCache, KVCache
+
+    from .monkeypatches import _realign_generation_batch_rows
+
+    if getattr(self, "_fusion_mixed_fallback", False):
+        self._log_mixed_decline("fallback latch set")
+        return None
+    bg = self.batch_generator
+    generation = getattr(bg, "_generation_batch", None)
+    if generation is None or not generation.uids:
+        uids = 0 if generation is None else len(generation.uids)
+        self._log_mixed_decline(f"no generation batch (uids={uids})")
+        return None
+    model = generation.model
+    reason = _mixed_decline_reason(self)
+    if reason is not None:
+        self._log_mixed_decline(reason)
+        return None
+    waste = _mixed_padding_waste_positions(self, len(generation.uids))
+    if waste > _MIXED_MERGE_MAX_WASTE_POSITIONS:
+        self._log_mixed_decline(
+            f"merge cost gate: padding waste {waste} positions exceeds "
+            f"{_MIXED_MERGE_MAX_WASTE_POSITIONS}"
+        )
+        return None
+    _realign_generation_batch_rows(generation)
+    caches = generation.prompt_cache
+    if not caches or not all(type(cache) is BatchKVCache for cache in caches):
+        self._log_mixed_decline(
+            "generation cache types=%s"
+            % (sorted({type(c).__name__ for c in caches}) if caches else [])
+        )
+        return None
+    independent = []
+    for row in range(len(generation.uids)):
+        extracted = [cache.extract(row) for cache in caches]
+        if not extracted or not all(type(cache) is KVCache for cache in extracted):
+            self._log_mixed_decline(
+                "extracted cache types=%s"
+                % (sorted({type(c).__name__ for c in extracted}) if extracted else [])
+            )
+            return None
+        independent.append(extracted)
+    self._fusion_mixed_generation = generation
+    self._fusion_mixed_batch_cache = independent
+    logger.info("mixed prefill selected %d decode rows", len(independent))
+    return generation._next_tokens, independent
+
+
+def _log_mixed_plan(self) -> None:
+    mixed_state = getattr(self, "_fusion_mixed_state", None)
+    if mixed_state is None:
+        return
+    rows = [
+        (
+            work["state"].request.request_id[-6:],
+            work["n"],
+            work["state"].tokens_processed,
+        )
+        for work in mixed_state.get("prefill_work", [])
+    ]
+    logger.info(
+        "mixed step plan rows=%s decode_rows=%s forward_wall=%.3f",
+        rows,
+        mixed_state.get("decode_rows"),
+        getattr(self, "_fusion_mixed_forward_wall_s", 0.0) or 0.0,
+    )
+
+
+def _commit_mixed_decode_rows(self) -> None:
+    from mlx_lm.models.cache import BatchKVCache
+
+    generation = getattr(self, "_fusion_mixed_generation", None)
+    caches = getattr(self, "_fusion_mixed_batch_cache", None)
+    if generation is not None and caches is not None:
+        generation.prompt_cache = [
+            BatchKVCache.merge([row[layer] for row in caches])
+            for layer in range(len(caches[0]))
+        ]
+        mx.eval([cache.state for cache in generation.prompt_cache])
+    self._fusion_mixed_generation = None
+    self._fusion_mixed_batch_cache = None
+
+
+def _run_mixed_prefill_step(self, execute) -> bool | None:
+    from .sched_schedule import _INLINE_PREFILL_TOKEN_LIMIT
+
+    if not self.prefilling and not any(
+        r.num_prompt_tokens > self.config.prefill_step_size + 1
+        and r.num_prompt_tokens > _INLINE_PREFILL_TOKEN_LIMIT
+        for r in self.waiting
+    ):
+        self._log_mixed_decline(
+            f"no eligible prefill (prefilling={len(self.prefilling)} "
+            f"waiting={len(self.waiting)})"
+        )
+        return False
+    from mlx_lm.models.cache import KVCache
+
+    generation = getattr(
+        getattr(self.batch_generator, "_generation_batch", None), "uids", None
+    )
+    logger.info(
+        "mixed step entry: prefilling=%d running=%d gen_uids=%s",
+        len(self.prefilling),
+        len(self.running),
+        len(generation) if generation is not None else None,
+    )
+    for request in self.prefilling:
+        state = self._prefill_states.get(request.request_id)
+        if state is not None and not all(
+            type(cache) is KVCache for cache in state.cache
+        ):
+            cache_types = sorted({type(c).__name__ for c in state.cache})
+            self._log_mixed_decline(
+                f"unsupported prefill cache req={request.request_id} "
+                f"types={cache_types}"
+            )
+            return False
+    selected = _mixed_decode_rows(self)
+    if selected is None:
+        return False
+    selected_generation = self._fusion_mixed_generation
+    decode_inputs, decode_caches = selected
+    decode_rows = len(decode_caches)
+    plan = _mixed_prefill_plan(
+        self,
+        decode_rows,
+        [
+            self._prefill_states[request.request_id].tokens_remaining.shape[1]
+            for request in self.prefilling
+            if request.request_id in self._prefill_states
+        ],
+    )
+    self._fusion_mixed_state = {
+        "decode_inputs": decode_inputs,
+        "decode_caches": decode_caches,
+        "decode_rows": decode_rows,
+        "prefill_rows": [],
+        "prefill_tokens": 0,
+        "prefill_work": [],
+        "completed": [],
+        "scheduled": [],
+        "planned_prefills": plan,
+    }
+    try:
+        execute()
+        state = self._fusion_mixed_state
+        if not state["prefill_rows"]:
+            self._log_mixed_decline(
+                f"callback produced no prefill rows (decode_rows={decode_rows})"
+            )
+            return None
+        mixed_forward_start = time.perf_counter()
+        logits = _mixed_prefill_decode_forward(
+            self.model,
+            decode_inputs,
+            decode_caches,
+            state["prefill_rows"],
+        )
+        mixed_forward_wall = time.perf_counter() - mixed_forward_start
+        profile = getattr(self, "_step_profile", None)
+        if profile is not None:
+            profile["mixed_prefill_wall_s"] += mixed_forward_wall
+            profile["mixed_decode_delay_s"] += mixed_forward_wall
+        self._fusion_mixed_forward_wall_s = mixed_forward_wall
+        self._log_mixed_plan()
+        generation = getattr(self.batch_generator, "_generation_batch", None)
+        if generation is not selected_generation:
+            raise RuntimeError(
+                "mixed decode generation batch changed before logits handoff"
+            )
+        generation._fusion_mixed_precomputed_logits = logits
+        self._fusion_mixed_step_count = getattr(self, "_fusion_mixed_step_count", 0) + 1
+        self._fusion_mixed_decode_tokens = decode_rows
+        self._fusion_mixed_prefill_tokens = state["prefill_tokens"]
+        self._commit_mixed_decode_rows()
+        for work in state["prefill_work"]:
+            self._record_chunk_transient(
+                work["n"],
+                work["pre_bytes"],
+                get_phys_footprint(),
+                request_id=work["state"].request.request_id,
+                loop_label="mixed_step",
+            )
+            _finish_prefill_chunk(self, work["state"], work["n"])
+        for request, prefill_state in state["completed"]:
+            self._prefill_states.pop(request.request_id, None)
+            self._emit_final_boundary_if_needed(prefill_state)
+            _sync_and_clear_cache(self._stream)
+            self._ensure_batch_generator(request.sampling_params)
+            if self.batch_generator is None:
+                raise RuntimeError(
+                    "BatchGenerator unavailable after successful mixed prefill"
+                )
+            get_prefill_tracker().remove(request.request_id)
+            self._insert_prefilled_request(request, prefill_state, state["scheduled"])
+        return True
+    except Exception:
+        generation = getattr(self, "_fusion_mixed_generation", None)
+        if generation is not None:
+            generation._fusion_mixed_precomputed_logits = None
+        self._fusion_mixed_fallback = True
+        logger.exception(
+            "mixed prefill/decode failed; propagating to fail-visible engine cleanup"
+        )
+        raise
+    finally:
+        self._fusion_mixed_generation = None
+        self._fusion_mixed_batch_cache = None
+        self._fusion_mixed_state = None
+
+
+def _step_prefill_chunk(
+    self, state: _PrefillState, *, n: int | None = None, mixed_forward=None
+) -> bool:
+    # A supplied callback shares this chunk with the selected decode forward.
     if state.tokens_remaining.shape[1] == 0:
         return True
 
-    n = min(self.config.prefill_step_size, state.tokens_remaining.shape[1])
+    if mixed_forward is not None:
+        mixed_state = getattr(self, "_fusion_mixed_state", None)
+        if mixed_state is None:
+            mixed_forward = None
+        else:
+            n = min(
+                self.config.prefill_step_size if n is None else n,
+                self.config.max_num_batched_tokens
+                - mixed_state["decode_rows"]
+                - mixed_state["prefill_tokens"],
+                state.tokens_remaining.shape[1],
+            )
+            if n < 1:
+                return False
+    n = min(
+        self.config.prefill_step_size if n is None else n,
+        state.tokens_remaining.shape[1],
+    )
 
     # #1259: ALIGN chunks to block boundaries (round up to a multiple of
     # block_size) instead of TRUNCATING each chunk to the next boundary.
@@ -783,93 +1166,150 @@ def _step_prefill_chunk(self, state: _PrefillState) -> bool:
         request_id=state.request.request_id,
         loop_label="chunked_step",
     )
+    if mixed_forward is not None:
+        mixed_state = getattr(self, "_fusion_mixed_state", None)
+        if mixed_state is not None:
+            remaining_budget = (
+                self.config.max_num_batched_tokens
+                - mixed_state["decode_rows"]
+                - mixed_state["prefill_tokens"]
+            )
+            n = min(n, remaining_budget, state.tokens_remaining.shape[1])
+            if n < 1:
+                return False
 
     chunk = state.tokens_remaining[:, :n]
-    state.tokens_remaining = state.tokens_remaining[:, n:]
-    drafter = _block_drafter_for(self.model)
-    prefill_start = int(getattr(state.request, "cached_tokens", 0) or state.base_size)
-    chunk_start = prefill_start + state.tokens_processed
-    chunk_kwargs: dict[str, Any] = {}
-    capture_slice = None
-    if drafter is not None:
-        if state.tokens_processed == 0:
-            _dflash_prepare_request(self, state.request, prefill_start)
-        keep_from = len(state.request.prompt_token_ids) - drafter.window
-        if (chunk_start + n) > keep_from:
-            chunk_kwargs["capture_layer_ids"] = list(drafter.target_layer_ids)
-            capture_slice = max(0, keep_from - chunk_start)
-    _throttle_pre = get_phys_footprint()
-    # O3.4 (optimization-0914 item 21-L4): OOM graceful retry. If the model
-    # call or eval hits a Metal allocation failure, clear the MLX compile
-    # cache (via the serialized executor) and retry the chunk once. The
-    # prefill_oom_retries counter caps at 1 so a persistent OOM propagates
-    # to the exception handler → 507 instead of an EXC_BAD_ACCESS crash.
-    try:
-        if _PREFILL_PROF:
-            _prof_t0 = time.perf_counter()
-        out = self.model(chunk, cache=state.cache, **chunk_kwargs)
-        eval_targets = [c.state for c in state.cache]
-        if capture_slice is not None and getattr(out, "hidden_states", None):
-            eval_targets.extend(out.hidden_states)
-        mx.eval(eval_targets)
-        if _PREFILL_PROF:
-            logger.info(
-                "prefill-prof chunk=%d model+eval=%.1fms req=%s",
+    if mixed_forward is not None:
+        mixed_state = getattr(self, "_fusion_mixed_state", None)
+        if mixed_state is not None:
+            request_id = state.request.request_id
+            uid = state.request.batch_uid
+            if uid is None:
+                uid = self.request_id_to_uid.get(request_id)
+            pending_abort_ids = getattr(self, "_pending_abort_ids", None)
+            if (
+                isinstance(pending_abort_ids, set)
+                and pending_abort_ids
+                and (
+                    request_id in pending_abort_ids
+                    or (uid is not None and self._check_pending_aborts_for_uids([uid]))
+                )
+            ):
+                logger.info(
+                    "mixed prefill interrupted before forward req=%s processed=%d",
+                    request_id,
+                    state.tokens_processed,
+                )
+                raise _PrefillAbortedError(
+                    [uid] if uid is not None else [],
+                    state.tokens_processed,
+                )
+            _throttle_pre = get_phys_footprint()
+            mixed_state["prefill_rows"].append((state.cache, chunk))
+            mixed_state["prefill_work"].append(
+                {"state": state, "n": n, "pre_bytes": _throttle_pre}
+            )
+            mixed_state["prefill_tokens"] += n
+            state.tokens_remaining = state.tokens_remaining[:, n:]
+            state.tokens_processed += n
+        else:
+            mixed_forward = None
+            logger.debug(
+                "mixed prefill/decode fallback before forward req=%s chunk=%d",
+                state.request.request_id,
                 n,
-                (time.perf_counter() - _prof_t0) * 1000,
-                state.request.request_id[:8],
             )
-    except (MemoryError, RuntimeError) as _oom_exc:
-        _oom_msg = str(_oom_exc).lower()
-        _is_oom = isinstance(_oom_exc, MemoryError) or any(
-            p in _oom_msg
-            for p in (
-                "out of memory",
-                "metal out of memory",
-                "allocation failed",
-                "device out of memory",
-            )
+    if mixed_forward is None:
+        state.tokens_remaining = state.tokens_remaining[:, n:]
+        drafter = _block_drafter_for(self.model)
+        prefill_start = int(
+            getattr(state.request, "cached_tokens", 0) or state.base_size
         )
-        if not _is_oom:
-            raise
-        if state.request.prefill_oom_retries >= 1:
-            logger.error(
-                "prefill OOM retry exhausted for %s (chunk=%d): %s",
+        chunk_start = prefill_start + state.tokens_processed
+        chunk_kwargs: dict[str, Any] = {}
+        capture_slice = None
+        if drafter is not None:
+            if state.tokens_processed == 0:
+                _dflash_prepare_request(self, state.request, prefill_start)
+            keep_from = len(state.request.prompt_token_ids) - drafter.window
+            if (chunk_start + n) > keep_from:
+                chunk_kwargs["capture_layer_ids"] = list(drafter.target_layer_ids)
+                capture_slice = max(0, keep_from - chunk_start)
+        _throttle_pre = get_phys_footprint()
+        # Retry a sequential OOM once. A mixed forward cannot be retried
+        # after consuming cache state without risking duplicate tokens.
+        try:
+            if _PREFILL_PROF:
+                _prof_t0 = time.perf_counter()
+            out = self.model(chunk, cache=state.cache, **chunk_kwargs)
+            eval_targets = [c.state for c in state.cache]
+            if capture_slice is not None and getattr(out, "hidden_states", None):
+                eval_targets.extend(out.hidden_states)
+            mx.eval(eval_targets)
+            if _PREFILL_PROF:
+                logger.info(
+                    "prefill-prof chunk=%d model+eval=%.1fms req=%s",
+                    n,
+                    (time.perf_counter() - _prof_t0) * 1000,
+                    state.request.request_id[:8],
+                )
+        except (MemoryError, RuntimeError) as _oom_exc:
+            _oom_msg = str(_oom_exc).lower()
+            _is_oom = isinstance(_oom_exc, MemoryError) or any(
+                p in _oom_msg
+                for p in (
+                    "out of memory",
+                    "metal out of memory",
+                    "allocation failed",
+                    "device out of memory",
+                )
+            )
+            if not _is_oom:
+                raise
+            if state.request.prefill_oom_retries >= 1:
+                logger.error(
+                    "prefill OOM retry exhausted for %s (chunk=%d): %s",
+                    state.request.request_id,
+                    n,
+                    _oom_exc,
+                )
+                raise
+            state.request.prefill_oom_retries += 1
+            logger.warning(
+                "prefill OOM for %s (chunk=%d) — clearing MLX cache and retrying once: %s",
                 state.request.request_id,
                 n,
                 _oom_exc,
             )
-            raise
-        state.request.prefill_oom_retries += 1
-        logger.warning(
-            "prefill OOM for %s (chunk=%d) — clearing MLX cache and retrying once: %s",
-            state.request.request_id,
+            try:
+                mx.clear_cache()
+            except Exception:
+                logger.debug("mx.clear_cache failed in OOM retry path", exc_info=True)
+            out = self.model(chunk, cache=state.cache, **chunk_kwargs)
+            eval_targets = [c.state for c in state.cache]
+            if capture_slice is not None and getattr(out, "hidden_states", None):
+                eval_targets.extend(out.hidden_states)
+            mx.eval(eval_targets)
+        if capture_slice is not None:
+            _dflash_seed_prefill(
+                self, state.request, out, capture_slice, chunk_start + capture_slice
+            )
+        _throttle_post = get_phys_footprint()
+        self._record_chunk_transient(
             n,
-            _oom_exc,
+            _throttle_pre,
+            _throttle_post,
+            request_id=state.request.request_id,
+            loop_label="chunked_step",
         )
-        try:
-            mx.clear_cache()
-        except Exception:
-            logger.debug("mx.clear_cache failed in OOM retry path", exc_info=True)
-        out = self.model(chunk, cache=state.cache, **chunk_kwargs)
-        eval_targets = [c.state for c in state.cache]
-        if capture_slice is not None and getattr(out, "hidden_states", None):
-            eval_targets.extend(out.hidden_states)
-        mx.eval(eval_targets)
-    if capture_slice is not None:
-        _dflash_seed_prefill(
-            self, state.request, out, capture_slice, chunk_start + capture_slice
-        )
-    _throttle_post = get_phys_footprint()
-    self._record_chunk_transient(
-        n,
-        _throttle_pre,
-        _throttle_post,
-        request_id=state.request.request_id,
-        loop_label="chunked_step",
-    )
-    state.tokens_processed += n
+        state.tokens_processed += n
 
+    if mixed_forward is not None:
+        return state.tokens_remaining.shape[1] == 0
+    return _finish_prefill_chunk(self, state, n)
+
+
+def _finish_prefill_chunk(self, state: _PrefillState, n: int) -> bool:
     # Early TurboQuant conversion: quantize after the FIRST chunk instead
     # of the post-prefill epilogue. During prefill the KV cache is plain
     # fp16 (64 kB/token on Qwen3.8-27B), so a 1M-token prefill held 64 GB
@@ -1259,6 +1699,7 @@ def _advance_chunked_prefills(
     self,
     scheduled: "list[Request]",
     rejected: "list[RequestOutput]",
+    mixed_forward=None,
 ) -> None:
     """Process one prefill chunk per in-flight chunked-prefill request.
 
@@ -1323,7 +1764,10 @@ def _advance_chunked_prefills(
             continue
 
         try:
-            done = self._step_prefill_chunk(state)
+            if mixed_forward is None:
+                done = self._step_prefill_chunk(state)
+            else:
+                done = self._step_prefill_chunk(state, mixed_forward=mixed_forward)
         except _PrefillAbortedError:
             # Request aborted mid-chunk. Discard state; the abort will
             # be fully processed by _process_pending_aborts() next step.
@@ -1391,6 +1835,13 @@ def _advance_chunked_prefills(
         if not done:
             still_prefilling.append(request)
             continue
+
+        if mixed_forward is not None:
+            mixed_state = getattr(self, "_fusion_mixed_state", None)
+            if mixed_state is not None:
+                mixed_state["completed"].append((request, state))
+                mixed_state["scheduled"] = scheduled
+                continue
 
         # Prefill complete — emit final boundary snapshot and insert.
         self._prefill_states.pop(rid, None)
