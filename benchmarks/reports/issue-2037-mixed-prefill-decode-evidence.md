@@ -68,3 +68,23 @@ forwards also roll their chunk/token counts into phase-1's
 `mixed_prefill_wall_s`). Bench validation (`_validate_runs`) now keys on
 `fusion_mlx_sched_mixed_merges_total`; phase-1's `mixed_steps` intentionally
 rises in the sequential control arm too, so it cannot detect merges.
+
+## Post-merge verification (branch merged with origin/main, 2026-12-22)
+
+Dir: `benchmarks/reports/issue-2037-20261222-004137-postmerge/`.
+Model/config identical to the gated run above.
+
+- Full suite after merge: 19123 passed / 0 failed.
+- Gated bench: validation passed, greedy cross-arm divergences 0.
+- Parity (medians over 3 iterations): long TTFT p99 6.30 vs 6.71 s,
+  decode ITL p99 1.52 vs 1.68 s, max stall 2.21 vs 2.39 s,
+  prompt+output tok/s 1787 vs 1597 (mixed vs sequential).
+- Cost gate declined every merge evaluation under this workload shape
+  (padding waste 2047 > 256 for full 2048-token chunks), same behavior as
+  the gated run above; `fusion_mlx_sched_mixed_merges_total` stays 0 and
+  its >0 rendering is covered by unit tests
+  (test_mixed_merges_profile_renders_separately).
+- Phase-1 counters (`fusion_mlx_sched_prefill_chunks_total`,
+  `_prefill_tokens_total`, `_prefill_wall_seconds`,
+  `_decode_delayed_wall_seconds`, `_mixed_steps_total`) render live from
+  the merged scheduler, including mixed-rolled-up chunk/token counts.
