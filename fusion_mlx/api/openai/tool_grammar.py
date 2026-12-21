@@ -159,7 +159,13 @@ def build_tool_grammar_spec(tools, tokenizer):
         return None
     if getattr(tokenizer, "tool_parser", None) is not None:
         if tokenizer.tool_parser.__module__ == QWEN_CODER_PARSER:
-            return _build_qwen_coder_grammar(entries)
+            spec = _build_qwen_coder_grammar(entries)
+            logger.info(
+                "tool grammar: qwen coder XML grammar compiled for %d tool(s): %s",
+                len(entries),
+                ", ".join(name for name, _ in entries),
+            )
+            return spec
     import llguidance as lg
 
     tags = []
