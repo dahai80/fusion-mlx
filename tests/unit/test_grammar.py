@@ -409,3 +409,51 @@ class TestQwenCoderXmlMatcherBridge:
         )
         assert matcher is not None
         assert not matcher.is_error()
+
+
+class TestBuildLlTokenizerNestedWrapper:
+    def test_double_wrapped_tokenizer_still_compiles_matcher(self):
+        """Live engines can hand create_llguidance_matcher a doubly wrapped
+        tokenizer: peeling one _tokenizer layer then yields another
+        TokenizerWrapper rather than a fast tokenizer. The bridge must keep
+        peeling; otherwise the hand-rolled fallback misses the Qwen Coder
+        start token and the matcher lands in error state."""
+        from pathlib import Path
+
+        from mlx_lm.tokenizer_utils import TokenizerWrapper, load
+        from mlx_lm.tool_parsers.qwen3_coder import parse_tool_call
+
+        from fusion_mlx.api.openai import tool_grammar as tg
+
+        snapshots = list(
+            (Path.home() / ".fusion-mlx/models").glob(
+                "models--mlx-community--Qwen3.8-27B-4bit/snapshots/*/tokenizer.json"
+            )
+        )
+        if not snapshots:
+            pytest.skip("Qwen3.8 tokenizer is not available locally")
+        fast = load(snapshots[0].parent)
+        fast._tool_parser = parse_tool_call
+        double = TokenizerWrapper(TokenizerWrapper(fast))
+
+        # Spec building runs against the engine-side tokenizer object whose
+        # tool-calling attributes are visible; only matcher creation receives
+        # the deeper wrapper. That split mirrors the live failure trace.
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}},
+                        "required": ["path"],
+                    },
+                },
+            }
+        ]
+        spec = tg.build_tool_grammar_spec(tools, fast)
+        assert spec is not None
+        matcher = create_llguidance_matcher(double, {"grammar": spec, "format": "lark"})
+        assert matcher is not None
+        assert not matcher.is_error()
