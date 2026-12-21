@@ -31,6 +31,15 @@ without a passing check recorded in this session.
 - Python publish workflow preserved; macOS DMG job added (see
   `.github/workflows/publish.yml`).
 
+## Issue/PR sweep (2026-12-21)
+
+Open PRs #2030, #2032, #2044 were CI-green (15/15) and scoped to real failing
+tests / a measured cache perf bug; all three merged to main (squash). No open
+PR remains. Remaining open issues (#2045, #2043, #2042, #2041, #2039 closed by
+#2044, #2037, #2034, #2033, #2031 closed by #2032, #2029 closed by #2030,
+#2027, #1985) are model-discovery, scheduler, keychain and lock-pin bugs
+outside this branch's app-capability scope; each already has an issue filed.
+
 ## Open items (must close before merge or be waived explicitly)
 
 1. **UI navigation smoke blocked by local toolchain.** The dedicated
