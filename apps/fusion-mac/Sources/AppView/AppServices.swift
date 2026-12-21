@@ -47,8 +47,10 @@ final class AppServices: NSObject {
     /// app-scoped store; SwiftUI needs the lifetime promoted manually.
     let throughputBench = ThroughputBenchScreenVM()
     let accuracyBench   = AccuracyBenchScreenVM()
+    let realEval        = RealEvalScreenVM()
     /// callers: AppView.swift screen(for:), FineTuneScreen; API: /admin/api/fine-tune/*
     let fineTune        = FineTuneScreenVM()
+    let agentCanvas     = AgentCanvasScreenVM()
     // callers: AppView screen(for:), MigrationWizardScreen; API: /admin/api/migrate/*
     let migration       = MigrationWizardVM()
 

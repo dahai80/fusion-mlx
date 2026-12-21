@@ -56,6 +56,7 @@ targets:
         scheme:
             testTargets:
                 - FusionTests
+                - FusionUITests
             gatherCoverageData: false
 
     FusionTests:
@@ -72,15 +73,30 @@ targets:
                 TEST_HOST: $(BUILT_PRODUCTS_DIR)/FusionMLX.app/Contents/MacOS/FusionMLX
                 BUNDLE_LOADER: $(TEST_HOST)
 
+    FusionUITests:
+        type: bundle.ui-testing
+        platform: macOS
+        sources:
+            - path: Tests/FusionUITests
+        dependencies:
+            - target: FusionMLX
+        settings:
+            base:
+                GENERATE_INFOPLIST_FILE: YES
+                PRODUCT_NAME: $(TARGET_NAME)
+                TEST_TARGET_NAME: FusionMLX
+
 schemes:
     FusionMLX:
         build:
             targets:
                 FusionMLX: all
                 FusionTests: [test]
+                FusionUITests: [test]
         run:
             config: Debug
         test:
             config: Debug
             targets:
                 - FusionTests
+                - FusionUITests

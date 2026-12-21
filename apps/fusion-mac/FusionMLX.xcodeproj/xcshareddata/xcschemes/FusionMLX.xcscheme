@@ -50,6 +50,17 @@
                ReferencedContainer = "container:FusionMLX.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BEF21D1C6D36941D4947BBC1"
+               BuildableName = "FusionUITests.xctest"
+               BlueprintName = "FusionUITests"
+               ReferencedContainer = "container:FusionMLX.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

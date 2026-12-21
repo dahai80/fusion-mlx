@@ -113,8 +113,9 @@ struct AppView: View {
         case .integrations: IntegrationsScreen()
         case .quantization: QuantizationScreen()
         case .throughputBench: ThroughputBenchScreen(vm: services.throughputBench)
-        case .accuracyBench:   AccuracyBenchScreen(vm: services.accuracyBench)
+        case .accuracyBench:   AccuracyBenchScreen(vm: services.accuracyBench, realEvalVM: services.realEval)
         case .fineTune:     FineTuneScreen(vm: services.fineTune)  // callers: AppSection.fineTune; API: /admin/api/fine-tune/*
+        case .agentCanvas: AgentCanvasScreen(vm: services.agentCanvas)
         case .migration:    MigrationWizardScreen(vm: services.migration)
         case .security:     SecurityScreen()
         case .about:        AboutScreen()
@@ -480,6 +481,7 @@ private struct SettingsSidebar: View {
             Section {
                 SidebarRow(section: .quantization)
                 SidebarRow(section: .fineTune)
+                SidebarRow(section: .agentCanvas)
                 SidebarRow(section: .throughputBench)
                 SidebarRow(section: .accuracyBench)
                 SidebarRow(section: .migration)  // callers: AppSection.migration; API: /admin/api/migrate/*

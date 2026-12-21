@@ -23,7 +23,11 @@ from .auth import require_admin
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/admin", tags=["admin-canvas"])
+# Included into the admin router (prefix "/admin") — paths here are relative
+# to it, so "/canvas" serves /admin/canvas and "/api/canvas/graphs" serves
+# /admin/api/canvas/graphs. (A previous "/admin" prefix here double-stacked
+# every canvas route under /admin/admin/.)
+router = APIRouter(tags=["admin-canvas"])
 
 # In-memory graph store (shared with agent_routes in production)
 _graphs: dict[str, dict[str, Any]] = {}
@@ -49,8 +53,9 @@ async def canvas_page(
     if _templates is None:
         return HTMLResponse("<h1>Canvas not initialized</h1>", status_code=500)
     return _templates.TemplateResponse(
+        request,
         "canvas.html",
-        {"request": request, "graphs": list(_graphs.values())},
+        {"graphs": list(_graphs.values())},
     )
 
 

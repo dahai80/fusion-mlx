@@ -674,6 +674,10 @@ final class FusionClient: ObservableObject {
         try await get(AdminAPI.memoryLimits)
     }
 
+    func listEvalQuantVariants(model: String) async throws -> EvalQuantVariantsResponse {
+        try await get(AdminAPI.evalQuantVariants, query: [URLQueryItem(name: "model", value: model)])
+    }
+
     func listEvalJobs() async throws -> [EvalJobDTO] {
         let response: EvalJobListResponse = try await get(AdminAPI.evalJobs)
         return response.jobs
@@ -716,6 +720,19 @@ final class FusionClient: ObservableObject {
         try await deleteWithBody(AdminAPI.prefixCachePins, body: body)
     }
 
+    func listCanvasGraphs() async throws -> [CanvasGraphSummary] {
+        try await get("/admin/api/canvas/graphs")
+    }
+
+    func saveCanvasGraph(data: Data) async throws -> CanvasGraphMutationResponse {
+        let response = try await requestData("POST", path: "/admin/api/canvas/graphs", body: data)
+        return try decoder.decode(CanvasGraphMutationResponse.self, from: response)
+    }
+
+    func loadCanvasGraph(id: String) async throws -> Data {
+        try await requestData("GET", path: "/admin/api/canvas/graphs/\(id)", body: nil)
+    }
+
     // MARK: - Core request
 
     // internal so MigrationClient extension can call them
@@ -746,6 +763,38 @@ final class FusionClient: ObservableObject {
     private func deleteWithBody<U: Encodable, T: Decodable>(_ path: String, body: U) async throws -> T {
         let data = try encoder.encode(body)
         return try await request("DELETE", path: path, body: data)
+    }
+
+    private func requestData(
+        _ method: String,
+        path: String,
+        body: Data?,
+        isRetry: Bool = false
+    ) async throws -> Data {
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = port
+        components.path = path
+        guard let url = components.url else { throw FusionClientError.invalidURL }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+        }
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw FusionClientError.invalidResponse }
+        if http.statusCode == 401, !isRetry {
+            guard let key = apiKey, !key.isEmpty else { throw FusionClientError.unauthenticated }
+            try await login(apiKey: key)
+            return try await requestData(method, path: path, body: body, isRetry: true)
+        }
+        guard 200..<300 ~= http.statusCode else {
+            throw FusionClientError.http(status: http.statusCode, body: String(data: data, encoding: .utf8))
+        }
+        return data
     }
 
     private func request<T: Decodable>(
