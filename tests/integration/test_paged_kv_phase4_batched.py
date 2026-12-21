@@ -127,8 +127,10 @@ def test_merge_batched_caches_shape_and_padding():
     assert mk.shape == (2, 2, 6, 4), f"unexpected merged keys shape {mk.shape}"
     assert mv.shape == (2, 2, 6, 4), f"unexpected merged values shape {mv.shape}"
     # Row 1 is c1 (3 tokens) left-aligned then zero-padded to 6.
+    # mx.count_nonzero does not exist in mlx 0.31.2 (the lock pin); a
+    # boolean sum is the same count and works on every mlx version (#2031).
     assert (
-        int(mx.count_nonzero(mk[1, :, 3:, :]).item()) == 0
+        int((mk[1, :, 3:, :] != 0).sum().item()) == 0
     ), "row 1 must be zero-padded past offset 3"
     # Batched append exercises left-padding bookkeeping: offsets [6, 3]
     # align to write position 6 → padding [0, 3].
