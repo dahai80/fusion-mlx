@@ -14,6 +14,7 @@ from fusion_mlx.api.grammar import (
     GrammarBackend,
     GrammarConstraintProcessor,
     _HfTokenizerForLlguidance,
+    create_llguidance_matcher,
     resolve_grammar_backend,
 )
 
@@ -367,3 +368,44 @@ class TestBitmaskApplication:
         logits = mx.zeros((1, vocab_size))
         result = proc(None, logits)
         assert result.shape == (1, vocab_size)
+
+
+class TestQwenCoderXmlMatcherBridge:
+    def test_qwen_coder_xml_spec_compiles_matcher(self):
+        from pathlib import Path
+
+        from mlx_lm.tokenizer_utils import load
+
+        from fusion_mlx.api.openai import tool_grammar as tg
+
+        snapshots = list(
+            (Path.home() / ".fusion-mlx/models").glob(
+                "models--mlx-community--Qwen3.8-27B-4bit/snapshots/*/tokenizer.json"
+            )
+        )
+        if not snapshots:
+            pytest.skip("Qwen3.8 tokenizer is not available locally")
+        tokenizer = load(snapshots[0].parent)
+        from mlx_lm.tool_parsers.qwen3_coder import parse_tool_call
+
+        tokenizer._tool_parser = parse_tool_call
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"city": {"type": "string"}},
+                        "required": ["city"],
+                    },
+                },
+            }
+        ]
+        spec = tg.build_tool_grammar_spec(tools, tokenizer)
+        assert spec is not None
+        matcher = create_llguidance_matcher(
+            tokenizer, {"grammar": spec, "format": "lark"}
+        )
+        assert matcher is not None
+        assert not matcher.is_error()
