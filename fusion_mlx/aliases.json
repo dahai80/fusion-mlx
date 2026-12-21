@@ -106,7 +106,7 @@
   "qwen3.8-27b-4bit": {
     "hf_path": "mlx-community/Qwen3.8-27B-4bit",
     "modality": "text",
-    "tool_call_parser": "hermes",
+    "tool_call_parser": "qwen3_coder_xml",
     "reasoning_parser": "qwen3",
     "is_hybrid": false,
     "is_hybrid_explicit": true,
@@ -844,7 +844,7 @@
   "qwen3.8-27b-8bit": {
     "hf_path": "mlx-community/Qwen3.8-27B-8bit",
     "modality": "text",
-    "tool_call_parser": "hermes",
+    "tool_call_parser": "qwen3_coder_xml",
     "reasoning_parser": "qwen3",
     "is_hybrid": false,
     "is_hybrid_explicit": true,

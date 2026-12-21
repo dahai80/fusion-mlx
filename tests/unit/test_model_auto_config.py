@@ -72,6 +72,20 @@ class TestDetectModelConfig:
             f"generic 'qwen3' regex? Got {cfg.reasoning_parser!r}."
         )
 
+    @pytest.mark.parametrize(
+        "model_path",
+        [
+            "mlx-community/Qwen3.8-27B-4bit",
+            "qwen3.8-27b-4bit",
+            "qwen3.8-27b-8bit",
+            "mlx-community/Qwen3.8-35B-A3B-4bit",
+        ],
+    )
+    def test_qwen38_uses_xml_tool_parser(self, model_path):
+        config = detect_model_config(model_path)
+        assert config is not None
+        assert config.tool_call_parser == "qwen3_coder_xml"
+
     # GLM family
     @pytest.mark.parametrize(
         "model_path",
