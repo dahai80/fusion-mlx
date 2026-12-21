@@ -40,6 +40,7 @@ struct AccuracyBenchScreen: View {
     // benchmark) survives screen unloads. Same rationale as
     // ThroughputBenchScreen — see AppServices.accuracyBench.
     @Bindable var vm: AccuracyBenchScreenVM
+    let realEvalVM: RealEvalScreenVM
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -78,6 +79,8 @@ struct AccuracyBenchScreen: View {
 
             MessageBanner(error: vm.lastError)
 
+            RealEvalSection(vm: realEvalVM)
+
             ResultsSection(
                 results: vm.results,
                 onClear: { vm.resetResults(client: services.client) }
@@ -91,7 +94,15 @@ struct AccuracyBenchScreen: View {
         // restarts the poll loop (which cancels its predecessor). The
         // poll task continues across screen unloads since AppServices
         // owns the VM, so we don't tear it down on disappear.
-        .task { await vm.start(client: services.client) }
+        .task {
+            await vm.start(client: services.client)
+            if let model = vm.models.first(where: { $0.id == realEvalVM.selectedModel }) ?? vm.models.first {
+                if realEvalVM.variants.isEmpty {
+                    await realEvalVM.loadVariants(client: services.client, model: model.id)
+                }
+            }
+            await realEvalVM.start(client: services.client)
+        }
     }
 }
 

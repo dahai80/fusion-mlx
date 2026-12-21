@@ -12,7 +12,7 @@ struct EvalJobDTO: Decodable, Identifiable, Sendable {
     let result: EvalResultDTO?
     let error: String?
     let errorCode: String?
-    let createdAt: Double
+    let createdAt: Double?
     let startedAt: Double?
     let finishedAt: Double?
     let lease: EvalLeaseDTO?
@@ -33,17 +33,38 @@ struct EvalResultDTO: Decodable, Sendable {
     let dataset: String?
     let durationSeconds: Double?
     let ppl: Double?
+    let nllPerToken: Double?
     let tokens: Int?
     let windows: Int?
+    let window: Int?
+
+    var durationS: Double? { durationSeconds }
 
     enum CodingKeys: String, CodingKey {
         case model
         case dataset
         case durationSeconds = "durationS"
         case ppl
-        case tokens
+        case nllPerToken
+        case tokens = "tokensEvaluated"
         case windows
+        case window
     }
+}
+
+struct EvalQuantVariantDTO: Decodable, Identifiable, Sendable {
+    let name: String
+    let path: String
+    let quantized: Bool
+    let bits: Int?
+    let groupSize: Int?
+
+    var id: String { path }
+}
+
+struct EvalQuantVariantsResponse: Decodable, Sendable {
+    let model: String
+    let variants: [EvalQuantVariantDTO]
 }
 
 struct EvalLeaseDTO: Decodable, Sendable {

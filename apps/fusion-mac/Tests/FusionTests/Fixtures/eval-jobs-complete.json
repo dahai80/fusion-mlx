@@ -18,7 +18,7 @@
         "dataset": "eval",
         "duration_s": 12.5,
         "ppl": 4.25,
-        "tokens": 512,
+        "tokens_evaluated": 512,
         "windows": 2
       },
       "error": "",

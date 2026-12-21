@@ -150,7 +150,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let config = AppConfig.load()
         services.updateConfig(config)
 
-        if AppConfig.hasExistingConfig {
+        if isRunningUnitTests {
+            NSLog("FusionMLX: skipping managed server bootstrap during unit tests")
+        } else if AppConfig.hasExistingConfig {
             // Returning user. AppConfig.load() picks the highest-priority
             // file (`~/.fusion-mlx/settings.json` first, Library config.json
             // second) and stamps `config.source` so future saves route to
