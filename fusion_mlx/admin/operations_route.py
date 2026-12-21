@@ -102,7 +102,9 @@ def _model_runtime_snapshot(pool, limit: int) -> list[dict]:
         records.append(
             {
                 "model": str(model)[:256],
-                "concurrency_limit": int(concurrency) if concurrency is not None else None,
+                "concurrency_limit": (
+                    int(concurrency) if concurrency is not None else None
+                ),
                 "active_requests": len(running),
                 "waiting_requests": len(waiting),
                 "prefill_tokens_per_second": sum(speeds) if speeds else None,
