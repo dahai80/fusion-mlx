@@ -36,10 +36,11 @@ final class RealEvalNavigationSmokeTests: XCTestCase {
         app.launchEnvironment["FUSION_HOST"] = "127.0.0.1"
         app.launchEnvironment["FUSION_PORT"] = "12435"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchArguments += ["-FusionMLXOpenMainOnLaunch", "YES"]
         self.app = app
         app.launch()
 
-        let accuracy = app.buttons["Accuracy"].firstMatch
+        let accuracy = app.buttons["sidebar.accuracyBench"].firstMatch
         XCTAssertTrue(accuracy.waitForExistence(timeout: 15))
         accuracy.click()
         let dataset = app.textFields["eval.dataset.path"].firstMatch
@@ -48,10 +49,12 @@ final class RealEvalNavigationSmokeTests: XCTestCase {
         dataset.typeText("/tmp/navigation-smoke.jsonl")
         XCTAssertEqual(dataset.value as? String, "/tmp/navigation-smoke.jsonl")
 
-        let fineTune = app.buttons["Fine-Tune"].firstMatch
+        let fineTune = app.buttons["sidebar.fineTune"].firstMatch
         XCTAssertTrue(fineTune.waitForExistence(timeout: 15))
         fineTune.click()
-        XCTAssertTrue(fineTune.waitForNonExistence(timeout: 15))
+        // Sidebar rows persist across navigation; the Accuracy detail
+        // (dataset field) is what leaves the screen on Fine-Tune nav.
+        XCTAssertTrue(dataset.waitForNonExistence(timeout: 15))
 
         accuracy.click()
         XCTAssertTrue(dataset.waitForExistence(timeout: 15))

@@ -513,6 +513,9 @@ private struct SidebarRow: View {
         NavigationLink(value: section) {
             Label(section.title, systemImage: section.symbol)
         }
+        // Locale-independent accessibility handle for UI tests and assistive
+        // tech; the visible label stays localized.
+        .accessibilityIdentifier("sidebar.\(section.rawValue)")
     }
 }
 
