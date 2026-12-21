@@ -21,9 +21,15 @@ def test_timeout_scales_with_max_tokens(monkeypatch):
 
     from fusion_mlx.engine_core import EngineCore
 
-    src = inspect.getsource(EngineCore.generate)
+    # GW-003: the deadline policy moved to the shared _request_timeout helper
+    # (generate, prefill, and decode_with_handoff must all use it).
+    src = inspect.getsource(EngineCore._request_timeout)
     assert "max(_gen_timeout" in src, "per-request scaling missing"
     assert "/ 5.0" in src
+    for user in (EngineCore.generate, EngineCore.prefill, EngineCore.decode_with_handoff):
+        assert "_request_timeout(" in inspect.getsource(user), (
+            f"{user.__qualname__} must derive its deadline from _request_timeout"
+        )
 
 
 def test_zero_env_disables_scaling(monkeypatch):
@@ -32,7 +38,7 @@ def test_zero_env_disables_scaling(monkeypatch):
 
     from fusion_mlx.engine_core import EngineCore
 
-    src = inspect.getsource(EngineCore.generate)
+    src = inspect.getsource(EngineCore._request_timeout)
     assert "_gen_timeout > 0 and sampling_params" in src
 
 

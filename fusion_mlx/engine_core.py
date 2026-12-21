@@ -3051,17 +3051,7 @@ class EngineCore:
         # the event is never set and generate() hangs forever. The timeout
         # is generous (default 600s) and turns a silent hang into a 503.
         # Override via FUSION_MLX_GENERATE_TIMEOUT_S; 0 = unbounded.
-        # #1680: scale with the request's own output budget — 600s cannot
-        # cover an 8192-token non-stream completion on a 27B-class model
-        # (~12 tok/s), so the floor is max_tokens / 5 tok/s (a
-        # deliberately conservative decode rate). An explicit
-        # FUSION_MLX_GENERATE_TIMEOUT_S still acts as the base for short
-        # requests, and 0 stays unbounded.
-        _gen_timeout = float(os.getenv("FUSION_MLX_GENERATE_TIMEOUT_S", "600"))
-        if _gen_timeout > 0 and sampling_params is not None:
-            _mt = getattr(sampling_params, "max_tokens", None)
-            if _mt and int(_mt) > 0:
-                _gen_timeout = max(_gen_timeout, float(int(_mt)) / 5.0)
+        _gen_timeout = self._request_timeout(sampling_params)
         try:
             if _gen_timeout > 0:
                 await asyncio.wait_for(ctx.finished_event.wait(), timeout=_gen_timeout)
@@ -3131,6 +3121,25 @@ class EngineCore:
                 )
         return outputs
 
+    def _request_timeout(self, sampling_params) -> float:
+        # GW-003 (audit 2026-12-20): the per-request deadline policy shared by
+        # generate(), prefill(), and decode_with_handoff() — previously only
+        # generate() had it, so a stalled prefill executor call or a missing
+        # decode terminal event retained request/KV resources indefinitely.
+        # Override via FUSION_MLX_GENERATE_TIMEOUT_S; 0 = unbounded.
+        # #1680: scale with the request's own output budget — 600s cannot
+        # cover an 8192-token non-stream completion on a 27B-class model
+        # (~12 tok/s), so the floor is max_tokens / 5 tok/s (a
+        # deliberately conservative decode rate). An explicit
+        # FUSION_MLX_GENERATE_TIMEOUT_S still acts as the base for short
+        # requests, and 0 stays unbounded.
+        _gen_timeout = float(os.getenv("FUSION_MLX_GENERATE_TIMEOUT_S", "600"))
+        if _gen_timeout > 0 and sampling_params is not None:
+            _mt = getattr(sampling_params, "max_tokens", None)
+            if _mt and int(_mt) > 0:
+                _gen_timeout = max(_gen_timeout, float(int(_mt)) / 5.0)
+        return _gen_timeout
+
     async def prefill(
         self,
         prompt: str | list[int],
@@ -3163,16 +3172,26 @@ class EngineCore:
                 if len(remaining) == 0:
                     break
 
-        try:
+        async def _prefill_executor_phase():
+            # GW-003: both executor awaits share one per-request deadline —
+            # a stalled executor worker used to retain the request and its
+            # KV blocks indefinitely.
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(self._mlx_executor, _prefill_loop)
             # P2-01 (#0909 audit): export_kv_state mutates scheduler
             # internals (removes request from running set). Running it
             # on the event loop thread races with scheduler.step() on
             # the MLX executor. Route through the same executor.
-            kv_state = await loop.run_in_executor(
+            return await loop.run_in_executor(
                 self._mlx_executor, sched.export_kv_state, request_id
             )
+
+        _timeout = self._request_timeout(sampling_params)
+        try:
+            if _timeout > 0:
+                kv_state = await asyncio.wait_for(_prefill_executor_phase(), timeout=_timeout)
+            else:
+                kv_state = await _prefill_executor_phase()
             if kv_state is None:
                 # P2-05 (#0909 audit): a None return means the request
                 # was not found or prefill is incomplete (e.g. super long
@@ -3202,6 +3221,35 @@ class EngineCore:
                 "output": final_output,
                 "kv_state": kv_state or {},
             }
+        except asyncio.CancelledError:
+            # GW-003: CancelledError is a BaseException — the generic handler
+            # below never saw it, so a cancelled prefill leaked the queued
+            # request and its KV references.
+            logger.info("prefill %s cancelled, aborting", request_id)
+            try:
+                sched.abort_request(request_id)
+            except Exception:
+                logger.debug("prefill abort failed for %s", request_id, exc_info=True)
+            self._cleanup_request(request_id)
+            raise
+        except TimeoutError:
+            # GW-003: the executor phase exceeded the per-request deadline.
+            # wait_for already cancelled the inner await; release scheduler
+            # state and surface the same error generate() raises.
+            logger.error(
+                "prefill %s timed out after %.0fs (executor phase never "
+                "completed). Aborting and releasing KV blocks.",
+                request_id,
+                _timeout,
+            )
+            try:
+                sched.abort_request(request_id)
+            except Exception:
+                logger.debug("prefill abort failed for %s", request_id, exc_info=True)
+            self._cleanup_request(request_id)
+            from .exceptions import GenerationTimeoutError
+
+            raise GenerationTimeoutError(request_id, _timeout) from None
         except Exception:
             # P1-03 (#0910 audit): on prefill exception, abort the request
             # and clean up scheduler state. Without this the request stays
@@ -3241,13 +3289,33 @@ class EngineCore:
             self._cleanup_request(request_id)
             raise RuntimeError(f"No event for request {request_id}")
         collector = ctx.collector
+        # GW-003: the handoff decode used to await finished_event with only a
+        # CancelledError handler — a missing terminal event retained the
+        # request and the imported KV references indefinitely. Same per-request
+        # deadline as generate().
+        _timeout = self._request_timeout(sampling_params)
         try:
-            await ctx.finished_event.wait()
+            if _timeout > 0:
+                await asyncio.wait_for(ctx.finished_event.wait(), timeout=_timeout)
+            else:
+                await ctx.finished_event.wait()
         except asyncio.CancelledError:
             logger.info("Request %s cancelled, aborting", request_id)
             await self.abort_request(request_id)
             self._cleanup_request(request_id)
             raise
+        except TimeoutError:
+            logger.error(
+                "Handoff decode request %s timed out after %.0fs (finished_event "
+                "never set). Aborting and releasing imported KV references.",
+                request_id,
+                _timeout,
+            )
+            await self.abort_request(request_id)
+            self._cleanup_request(request_id)
+            from .exceptions import GenerationTimeoutError
+
+            raise GenerationTimeoutError(request_id, _timeout) from None
         final_output = None
         while True:
             output = collector.get_nowait()

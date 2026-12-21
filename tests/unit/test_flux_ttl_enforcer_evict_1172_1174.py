@@ -192,9 +192,12 @@ class TestAbortAllRequestsOffEventLoop:
 
 
 class TestGenerateWatchdogTimeout:
-    def _generate_method_ast(self):
+    def _generate_method_ast(self, method="generate"):
+        # GW-003: generate() keeps its wait_for + TimeoutError handling; only
+        # the env-var read moved into the shared _request_timeout helper.
         ec = _import_engine_core()
-        src = textwrap.dedent(inspect.getsource(ec.EngineCore.generate))
+        target = getattr(ec.EngineCore, method)
+        src = textwrap.dedent(inspect.getsource(target))
         mod = ast.parse(src)
         return mod.body[0]
 
@@ -214,7 +217,7 @@ class TestGenerateWatchdogTimeout:
         )
 
     def test_reads_timeout_from_env(self):
-        func = self._generate_method_ast()
+        func = self._generate_method_ast("_request_timeout")
         src = ast.unparse(func) if hasattr(ast, "unparse") else ""
         assert "FUSION_MLX_GENERATE_TIMEOUT_S" in src, (
             "#1174 Bug 1b: generate() must read timeout from "
