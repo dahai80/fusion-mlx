@@ -54,7 +54,7 @@ async def run_ppl_worker(job, lease):
                 except Exception:
                     logger.debug("ppl-eval cache cleanup failed", exc_info=True)
 
-    worker_future = loop.run_in_executor(None, execute)
+    worker_future = loop.run_in_executor(lease.service.worker_executor(), execute)
     try:
         result = await asyncio.shield(worker_future)
     except asyncio.CancelledError:

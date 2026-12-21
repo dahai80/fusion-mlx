@@ -245,6 +245,61 @@ async def test_eval_job_cancel_returns_promptly_without_awaiting_worker(tmp_path
         eval_jobs.set_eval_job_service(None)
 
 
+async def test_eval_job_heartbeat_survives_saturated_default_executor(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fusion_mlx.admin import eval_jobs, eval_route
+
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=2))
+
+    def worker(job, lease):
+        async def _worker(job, lease):
+            worker_loop = asyncio.get_running_loop()
+
+            def execute():
+                future = asyncio.run_coroutine_threadsafe(
+                    lease.heartbeat(1), worker_loop
+                )
+                future.result(timeout=10)
+
+            await worker_loop.run_in_executor(
+                lease.service.worker_executor(), execute
+            )
+            return {"ok": True}
+
+        return _worker(job, lease)
+
+    manager = MemoryLeaseManager(free_headroom_fn=lambda: 64 * _GB)
+    service = _eval_service(tmp_path, worker, manager)
+    eval_jobs.set_eval_job_service(service)
+    try:
+        ids = []
+        for model in ("starve-1", "starve-2"):
+            created = await eval_route.create_eval_job(
+                eval_route.EvalJobRequest(model=model, lease_gb=1, min_lease_gb=0),
+                is_admin=True,
+            )
+            ids.append(created["job_id"])
+
+        async def both_heartbeats():
+            while True:
+                snapshots = [
+                    await eval_route.get_eval_job(i, is_admin=True) for i in ids
+                ]
+                if all(
+                    (s.get("lease") or {}).get("step") == 1 for s in snapshots
+                ):
+                    return snapshots
+                await asyncio.sleep(0.01)
+
+        snapshots = await asyncio.wait_for(both_heartbeats(), timeout=5.0)
+        assert all(s["status"] == "succeeded" for s in snapshots)
+    finally:
+        await service.shutdown()
+        eval_jobs.set_eval_job_service(None)
+
+
 async def test_eval_job_cancel_cooperatively_cleans_task_and_lease(tmp_path):
     from fusion_mlx.admin import eval_jobs, eval_route
 

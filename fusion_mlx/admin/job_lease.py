@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import os
@@ -113,7 +114,16 @@ class ServerJobService:
         self.jobs = OrderedDict()
         self._tasks = {}
         self._http_errors = {}
+        self._worker_executor = None
         self._load()
+
+    def worker_executor(self):
+        if self._worker_executor is None:
+            self._worker_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(32, (os.cpu_count() or 1) + 4),
+                thread_name_prefix="fusionmlx-server-job",
+            )
+        return self._worker_executor
 
     async def _default_heartbeat(self, lease_id, step):
         return await asyncio.to_thread(self.manager.heartbeat, lease_id, step)
@@ -317,3 +327,6 @@ class ServerJobService:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self._worker_executor is not None:
+            self._worker_executor.shutdown(wait=False)
+            self._worker_executor = None
