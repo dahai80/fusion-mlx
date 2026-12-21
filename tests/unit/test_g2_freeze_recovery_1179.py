@@ -232,8 +232,13 @@ class TestCloseTeardownFreshThread:
         )
         assert "threading.Thread" in src
 
-    def test_dead_engine_teardown_skips_busy_executor(self):
+    def test_dead_engine_teardown_skips_busy_executor(self, monkeypatch):
         ec = _import_engine_core()
+        # Real MLX resolves the compile-cache clear symbol; on this path
+        # close() would submit to the abandoned executor. The behavior under
+        # test (#1179 Fix C) is the teardown routing, so pin the symbol off
+        # like a headless environment.
+        monkeypatch.setattr(ec, "compile_cache_clear_available", lambda: False)
         ran_on = {}
 
         def _record(name):

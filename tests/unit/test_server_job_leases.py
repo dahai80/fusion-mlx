@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -396,7 +397,14 @@ async def test_eval_job_expired_lease_fails_without_second_window(
         )
         from unittest.mock import patch
 
-        with patch("mlx_lm.load", return_value=(_Model(), _Tokenizer())):
+        def slow_load(*_a, **_kw):
+            # Model load outlives lease_ttl_s so the first heartbeat entry
+            # deterministically finds the lease expired (deadline is set at
+            # job start and the load happens before any heartbeat refresh).
+            time.sleep(0.05)
+            return _Model(), _Tokenizer()
+
+        with patch("mlx_lm.load", side_effect=slow_load):
             final = await _wait_for_status(eval_route, created["job_id"], {"failed"})
         assert final["error_code"] == "lease_expired"
         assert service.snapshot(created["job_id"])["lease"]["step"] == 0

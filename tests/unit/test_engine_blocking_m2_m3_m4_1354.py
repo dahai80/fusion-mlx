@@ -138,6 +138,7 @@ class _FakeBlockAwareCache:
         extra_keys=None,
         extra_key_token_start=None,
         extra_key_ranges=None,
+        cache_namespace="default",
     ):
         return self.block_table, list(tokens)
 

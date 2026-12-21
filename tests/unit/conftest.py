@@ -1258,3 +1258,38 @@ _add_round3_stubs()
 
 # LSA test helpers live in a plain module beside the tests; make it importable.
 sys.path.insert(0, str(Path(__file__).parent))
+
+
+# Auth-state isolation: several suites touch the auth singletons (config-layer
+# api_key, admin-layer global-settings getter, server module key globals).
+# A test that leaves one set makes every later TestClient request 401. Reset
+# the known auth state carriers after each test so suites stay order-independent.
+@pytest.fixture(autouse=True)
+def _reset_auth_state_between_tests():
+    yield
+    try:
+        from fusion_mlx.config import reset_config
+
+        reset_config()
+    except Exception:
+        pass
+    try:
+        from fusion_mlx.admin import helpers as _admin_helpers
+
+        _admin_helpers._admin_getters["global_settings"] = None
+    except Exception:
+        pass
+    try:
+        from fusion_mlx.server import _api_key as _srv_key  # noqa: F401
+
+        import fusion_mlx.server as _srv
+
+        _srv._api_key = None
+    except Exception:
+        pass
+    try:
+        from fusion_mlx.admin import auth_routes as _auth_routes
+
+        _auth_routes.set_api_key("")
+    except Exception:
+        pass
