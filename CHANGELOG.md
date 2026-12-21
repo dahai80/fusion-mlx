@@ -16,6 +16,25 @@ source_of_truth:
 
 ## [Unreleased]
 
+## [0.10.97] - 2026-12-21 — native macOS app capability catch-up + Agent Canvas route fix
+
+(0.10.89 through 0.10.96 sections below also ship in this release; they were
+changelogged per-version but never tagged or published — PyPI max is 0.10.88.)
+
+
+### Added
+- Native macOS app (apps/fusion-mac) surfaces durable real-weight evaluation: the Accuracy screen starts PPL jobs through the server-owned eval contract (POST /admin/api/eval/jobs), polls job snapshots at 2s active / 8s idle cadence, renders lease status, and persists only sanitized results (PPL, NLL/token, token and window counts, job ID) — model/dataset paths and lease data never leave the job snapshot.
+- Fine-tune screen renders server-owned lease snapshots read-only (lease ID, granted memory, step, directive, heartbeat age); the client never synthesizes heartbeats, fencing tokens or lease policy.
+- Agent Canvas routed in the app's Tools sidebar: the WebKit view loads the configured client endpoint with the shared persistent cookie store (admin session cookie reuse; no API key in JavaScript or URLs), and native Save/Load drive the real canvas contract — Save reads `getGraphData()` over the JavaScript bridge and POSTs /admin/api/canvas/graphs, Load fetches the selected graph and calls `loadGraphData()` — with bilingual loading, failure and empty states.
+
+### Fixed
+- Canvas routes were double-prefixed under `/admin/admin/...` (canvas router carried its own `/admin` prefix while mounted inside the admin router) and GET /admin/canvas returned 500 (`unhashable type: 'dict'`) because the page used the removed `TemplateResponse(name, context)` signature. Routes now mount at `/admin/canvas` and `/admin/api/canvas/graphs*`, and the page uses `TemplateResponse(request, name, context)`. Covered by tests/unit/test_admin_canvas_routes.py.
+
+### Changed
+- Eval DTO maps the production `tokens_evaluated` result key; the app skips managed-server bootstrap under XCTest so test runs never touch production settings.
+
+
+
 ### Added
 - Per-request prefix-cache hit usage on OpenAI-compatible chat responses (issue #1981): non-streaming and streaming `usage` now include `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` plus `prefix_cache_hit` / `cached_prefix_tokens`. Counts come from scheduler KV prefix accounting (also reflected in `prompt_tokens_details.cached_tokens`); hit and miss partition the prompt and are never added to `total_tokens`. Each completed request emits a `request-cache:` log with request ID, model, cache source, and hit ratio for gateway/caller measurement.
 - Scheduler concurrency gauges on /metrics (issue #1973): `fusion_mlx_running_batch_size` / `fusion_mlx_max_batch_size` (batch-slot occupancy vs the pool admission cap, 0 = unset) and `fusion_mlx_waiting_queue_len` (explicit alias of `fusion_mlx_requests_waiting` under the name the gateway collector parses) render from the existing pool walk; `fusion_mlx_estimated_prefill_tokens_per_sec` is a renderer-side sliding-window rate over the scheduler's monotonic `total_prompt_tokens` counter (60s window, same two-sample pattern as the swap rate) and is omitted until two samples >=1s apart exist — never a fake zero — and the window resets when the counter shrinks (engine reload).

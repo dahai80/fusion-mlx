@@ -77,6 +77,47 @@ jobs:
           # #804: same keyless PEP 740 attestation on the trusted-publisher path.
           attestations: true
 
+  macos-dmg:
+    needs: build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate --spec apps/fusion-mac/project.yml
+      - name: Run app unit tests
+        run: |
+          xcodebuild test \
+            -project apps/fusion-mac/FusionMLX.xcodeproj \
+            -scheme FusionMLX \
+            -destination 'platform=macOS' \
+            -only-testing:FusionTests \
+            -derivedDataPath apps/fusion-mac/build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Verify embedded version matches tag
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          FILE_VERSION=$(grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' fusion_mlx/_version.py | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
+            echo "::error::tag $TAG_VERSION != fusion_mlx/_version.py $FILE_VERSION"
+            exit 1
+          fi
+          echo "version $FILE_VERSION verified"
+      - name: Build and package DMG
+        run: apps/fusion-mac/Scripts/package_dmg.sh --build
+      - name: Attach DMG and checksum to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dmg=$(ls apps/fusion-mac/build/dist/*.dmg | head -1)
+          base=$(basename "$dmg")
+          dir=$(dirname "$dmg")
+          (cd "$dir" && shasum -a 256 "$base" > "$base.sha256")
+          gh release upload "$GITHUB_REF_NAME" "$dmg" "$dir/$base.sha256" --clobber
+
   update-homebrew:
     needs: build
     runs-on: macos-15
