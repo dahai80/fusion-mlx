@@ -20,9 +20,11 @@ import SwiftUI
 struct PerformanceScreen: View {
     @Environment(AppServices.self) private var services
     @State private var vm = PerformanceScreenVM()
+    @State private var operationsVM = OperationsScreenVM()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            ModelRuntimeOperationsSection(vm: operationsVM)
             SchedulerSection(vm: vm)
             MemoryLifecycleSection(vm: vm)
             CacheSection(vm: vm)
@@ -49,7 +51,11 @@ struct PerformanceScreen: View {
                     .padding(.top, 8)
             }
         }
-        .task { await vm.load(client: services.client) }
+        .task {
+            await vm.load(client: services.client)
+            operationsVM.startPolling(client: services.client)
+        }
+        .onDisappear { operationsVM.stopPolling() }
     }
 }
 

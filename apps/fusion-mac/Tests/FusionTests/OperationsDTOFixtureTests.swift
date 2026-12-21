@@ -40,6 +40,12 @@ final class OperationsDTOFixtureTests: XCTestCase {
         XCTAssertEqual(response.metrics?.prefixCache?.hits, 64)
         XCTAssertEqual(response.metrics?.prefixCache?.misses, 36)
         XCTAssertEqual(response.trainingActive, 0)
+        XCTAssertEqual(response.routing?.pressureLevel, 0)
+        XCTAssertEqual(response.routing?.queuedPromptTokens, 0)
+        XCTAssertEqual(response.routing?.maxBatch, 8)
+        XCTAssertEqual(response.models.first?.prefillTokensPerSecond, 128.5)
+        XCTAssertEqual(response.models.first?.speculativeMethod, "mtp")
+        XCTAssertEqual(response.models.first?.activeRequests, 0)
         let request = try XCTUnwrap(response.requests.first)
         XCTAssertEqual(request.requestId, "req-1")
         XCTAssertEqual(request.cacheNamespace, "tenant-a")
@@ -79,6 +85,24 @@ final class OperationsDTOFixtureTests: XCTestCase {
         XCTAssertNil(oldServer.metrics)
         XCTAssertNil(oldServer.trainingActive)
         XCTAssertNil(oldServer.availability)
+        XCTAssertNil(oldServer.routing)
+        XCTAssertTrue(oldServer.models.isEmpty)
+    }
+
+    func testMemoryLimitsDecodeExactConfiguredHeadroom() throws {
+        let response = try Self.decoder().decode(
+            MemoryLimitsDTO.self,
+            from: Data(
+                #"{"total_ram_bytes":128,"available_bytes":32,"iogpu_wired_limit_bytes":96,"effective_metal_cap_bytes":96,"engine_wired_limit_bytes":80,"fusionmlx_wired_limit_request_bytes":88,"wired_headroom_bytes":17179869184,"wired_headroom_gib":16.0}"#.utf8
+            )
+        )
+        XCTAssertEqual(response.totalRamBytes, 128)
+        XCTAssertEqual(response.iogpuWiredLimitBytes, 96)
+        XCTAssertEqual(response.effectiveMetalCapBytes, 96)
+        XCTAssertEqual(response.engineWiredLimitBytes, 80)
+        XCTAssertEqual(response.fusionmlxWiredLimitRequestBytes, 88)
+        XCTAssertEqual(response.wiredHeadroomBytes, 17179869184)
+        XCTAssertEqual(response.wiredHeadroomGib, 16.0)
     }
 
     func testOperationsZeroFixtureKeepsMissAndPartialZeroDistinct() throws {

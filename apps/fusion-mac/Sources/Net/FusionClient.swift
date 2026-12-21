@@ -85,13 +85,20 @@ final class FusionClient: ObservableObject {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
-    init(host: String = "127.0.0.1", port: Int = 11435, apiKey: String? = nil) {
+    init(
+        host: String = "127.0.0.1",
+        port: Int = 11435,
+        apiKey: String? = nil,
+        sessionConfiguration: URLSessionConfiguration? = nil
+    ) {
         self.host = host
         self.port = port
         self.apiKey = apiKey
 
-        let cfg = URLSessionConfiguration.default
-        cfg.httpCookieStorage = HTTPCookieStorage.shared
+        let cfg = sessionConfiguration ?? URLSessionConfiguration.default
+        if sessionConfiguration == nil {
+            cfg.httpCookieStorage = HTTPCookieStorage.shared
+        }
         cfg.httpShouldSetCookies = true
         cfg.httpCookieAcceptPolicy = .always
         cfg.timeoutIntervalForRequest = 15
@@ -661,6 +668,10 @@ final class FusionClient: ObservableObject {
         try await get(AdminAPI.operations, query: [
             URLQueryItem(name: "limit", value: String(limit)),
         ])
+    }
+
+    func getMemoryLimits() async throws -> MemoryLimitsDTO {
+        try await get(AdminAPI.memoryLimits)
     }
 
     func listEvalJobs() async throws -> [EvalJobDTO] {

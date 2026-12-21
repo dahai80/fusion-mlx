@@ -58,6 +58,8 @@ final class LocalizationSmokeTests: XCTestCase {
         "bench.throughput.header.title", "bench.throughput.section.configuration",
         // Settings + helpers
         "settings.section.basic", "settings.advanced.experimental.section",
+        "operations.section.overview", "operations.section.model_runtime",
+        "model.section.cache", "model.section.adapters",
         // Menubar + updates
         "menubar.item.quit", "menubar.stats.session_section",
         "menubar.item.settings", "menubar.item.web_dashboard",

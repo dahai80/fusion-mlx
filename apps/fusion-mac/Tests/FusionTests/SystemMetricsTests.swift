@@ -46,40 +46,29 @@ final class SystemMetricsTests: XCTestCase {
         XCTAssertEqual(SystemMetricsPoller.label(for: .critical), "Critical")
     }
 
-    // MARK: - GPU utilization clamp
+    // MARK: - Operational formatting
 
-    @MainActor
-    func testGpuUtilizationClampedTo100WhenActiveExceedsMax() {
-        let vm = StatusScreenVM()
-        vm.maxConcurrent = 8
-        vm.stats = makeStats(active: 20)
-        XCTAssertEqual(vm.gpuUtilizationPercent, 100.0, accuracy: 0.001)
+    func testOperationalFormattingKeepsZeroDistinctFromMissing() {
+        XCTAssertEqual(OperationsFormatting.percentage(0), "0.0%")
+        XCTAssertEqual(OperationsFormatting.integer(0), "0")
+        XCTAssertEqual(OperationsFormatting.percentage(nil), "—")
+        XCTAssertEqual(OperationsFormatting.tokensPerSecond(nil), "—")
     }
 
-    @MainActor
-    func testGpuUtilizationZeroWhenActiveZero() {
-        let vm = StatusScreenVM()
-        vm.maxConcurrent = 8
-        vm.stats = makeStats(active: 0)
-        XCTAssertEqual(vm.gpuUtilizationPercent, 0.0, accuracy: 0.001)
-    }
-
-    @MainActor
-    func testGpuUtilizationLinearInRange() {
-        let vm = StatusScreenVM()
-        vm.maxConcurrent = 8
-        vm.stats = makeStats(active: 4)
-        XCTAssertEqual(vm.gpuUtilizationPercent, 50.0, accuracy: 0.001)
-    }
-
-    @MainActor
-    func testGpuUtilizationHandlesZeroMaxByFloorOfOne() {
-        // The VM's max is 0 only transiently (between init and the
-        // settings load). The divisor floor of 1 prevents NaN.
-        let vm = StatusScreenVM()
-        vm.maxConcurrent = 0
-        vm.stats = makeStats(active: 0)
-        XCTAssertEqual(vm.gpuUtilizationPercent, 0.0, accuracy: 0.001)
+    func testStatusSourceDoesNotSynthesizeGpuUtilization() throws {
+        let status = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/AppView")
+        let files = [
+            status.appendingPathComponent("ViewModels/StatusScreenVM.swift"),
+            status.appendingPathComponent("Screens/StatusScreen.swift"),
+        ]
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertFalse(source.contains("gpuUtilization"), file.lastPathComponent)
+        }
     }
 
     // MARK: - Bytes → GB formatter
@@ -104,31 +93,4 @@ final class SystemMetricsTests: XCTestCase {
                       "Unexpected rounding output: \(out)")
     }
 
-    // MARK: - Helpers
-
-    private func makeStats(active: Int) -> StatsDTO {
-        StatsDTO(
-            totalTokensServed: 0,
-            totalCachedTokens: 0,
-            cacheEfficiency: 0,
-            totalPromptTokens: 0,
-            totalCompletionTokens: 0,
-            totalRequests: 0,
-            avgPrefillTps: 0,
-            avgGenerationTps: 0,
-            uptimeSeconds: 0,
-            host: nil,
-            port: nil,
-            apiKey: nil,
-            cliPrefix: nil,
-            activeModels: StatsDTO.ActiveModelsDTO(
-                models: [],
-                modelMemoryUsed: nil,
-                modelMemoryMax: nil,
-                totalActiveRequests: active,
-                totalWaitingRequests: 0
-            ),
-            runtimeCache: nil
-        )
-    }
 }

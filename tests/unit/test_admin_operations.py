@@ -110,6 +110,78 @@ def test_operations_exposes_zone_accounting_from_radix_delegate(monkeypatch):
     assert "secret-prefix" not in json.dumps(payload)
 
 
+def test_operations_exposes_real_routing_and_model_runtime(monkeypatch):
+    request = SimpleNamespace(_active_spec_method="mtp")
+    scheduler = SimpleNamespace(
+        block_aware_cache=None,
+        snapshot_for_admin=lambda: {"running_by_id": {"req-1": request}, "waiting": []},
+        config=SimpleNamespace(max_concurrent_requests=7),
+    )
+    engine = SimpleNamespace(scheduler=scheduler, _engine=None)
+    pool = SimpleNamespace(_entries={"m1": SimpleNamespace(engine=engine)})
+    routing = {
+        "pressure_level": 0,
+        "headroom_bytes": 0,
+        "prefix_cache_hit_ratio": 0.0,
+        "kv_hot_blocks_free": 0,
+        "kv_cold_tier_bytes": 0,
+        "running_batch": 0,
+        "max_batch": 0,
+        "waiting_queue_len": 0,
+        "queued_prompt_tokens": 0,
+        "hol_wait_p50_ms": 0.0,
+        "hol_wait_p95_ms": 0.0,
+    }
+    monkeypatch.setattr(
+        "fusion_mlx.routes_internal.route_snapshot.collect_snapshot", lambda: routing
+    )
+    monkeypatch.setattr(
+        "fusion_mlx.prefill_progress.get_prefill_tracker",
+        lambda: SimpleNamespace(
+            get_model_progress=lambda model: [{"speed": 128.0}]
+            if model == "m1"
+            else []
+        ),
+    )
+    response = _app(monkeypatch, pool=pool).get("/api/operations")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["routing"] == routing
+    assert payload["models"] == [
+        {
+            "model": "m1",
+            "concurrency_limit": 7,
+            "active_requests": 1,
+            "waiting_requests": 0,
+            "prefill_tokens_per_second": 128.0,
+            "speculative_method": "mtp",
+        }
+    ]
+
+
+def test_operations_unavailable_routing_and_idle_model_stay_explicit(monkeypatch):
+    def unavailable():
+        raise RuntimeError("no routing source")
+
+    monkeypatch.setattr(
+        "fusion_mlx.routes_internal.route_snapshot.collect_snapshot", unavailable
+    )
+    scheduler = SimpleNamespace(
+        block_aware_cache=None,
+        snapshot_for_admin=lambda: {"running_by_id": {}, "waiting": []},
+    )
+    engine = SimpleNamespace(scheduler=scheduler, _engine=None)
+    pool = SimpleNamespace(_entries={"m1": SimpleNamespace(engine=engine)})
+    response = _app(monkeypatch, pool=pool).get("/api/operations")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["routing"] is None
+    assert payload["availability"]["routing"] == "unavailable"
+    assert payload["models"][0]["speculative_method"] is None
+    assert payload["models"][0]["prefill_tokens_per_second"] is None
+    assert payload["models"][0]["active_requests"] == 0
+
+
 def _app(monkeypatch, pool=None, leases=None, metrics=None, training=None):
     import fusion_mlx.server as server_mod
     from fusion_mlx.admin import operations_route as route_mod

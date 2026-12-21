@@ -8,6 +8,8 @@ struct OperationsDTO: Decodable, Sendable {
     let trainingActive: Int?
     let requests: [RequestEvidenceDTO]
     let availability: OperationsAvailabilityDTO?
+    let routing: RoutingSnapshotDTO?
+    let models: [ModelRuntimeDTO]
 
     enum CodingKeys: String, CodingKey {
         case leases
@@ -17,6 +19,8 @@ struct OperationsDTO: Decodable, Sendable {
         case trainingActive
         case requests
         case availability
+        case routing
+        case models
     }
 
     init(from decoder: Decoder) throws {
@@ -31,7 +35,80 @@ struct OperationsDTO: Decodable, Sendable {
             OperationsAvailabilityDTO.self,
             forKey: .availability
         )
+        routing = try container.decodeIfPresent(RoutingSnapshotDTO.self, forKey: .routing)
+        models = try container.decodeIfPresent([ModelRuntimeDTO].self, forKey: .models) ?? []
     }
+
+    func replacing(prefixes: [PrefixPinDTO]) -> OperationsDTO {
+        OperationsDTO(
+            leases: leases,
+            prefixes: prefixes,
+            zones: zones,
+            metrics: metrics,
+            trainingActive: trainingActive,
+            requests: requests,
+            availability: availability,
+            routing: routing,
+            models: models
+        )
+    }
+
+    private init(
+        leases: [MemoryLeaseDTO],
+        prefixes: [PrefixPinDTO],
+        zones: [CacheZoneDTO],
+        metrics: CacheMetricsDTO?,
+        trainingActive: Int?,
+        requests: [RequestEvidenceDTO],
+        availability: OperationsAvailabilityDTO?,
+        routing: RoutingSnapshotDTO?,
+        models: [ModelRuntimeDTO]
+    ) {
+        self.leases = leases
+        self.prefixes = prefixes
+        self.zones = zones
+        self.metrics = metrics
+        self.trainingActive = trainingActive
+        self.requests = requests
+        self.availability = availability
+        self.routing = routing
+        self.models = models
+    }
+}
+
+struct RoutingSnapshotDTO: Decodable, Sendable {
+    let pressureLevel: Int?
+    let headroomBytes: Int64?
+    let prefixCacheHitRatio: Double?
+    let kvHotBlocksFree: Int?
+    let kvColdTierBytes: Int64?
+    let runningBatch: Int?
+    let maxBatch: Int?
+    let waitingQueueLen: Int?
+    let queuedPromptTokens: Int?
+    let holWaitP50Ms: Double?
+    let holWaitP95Ms: Double?
+}
+
+struct ModelRuntimeDTO: Decodable, Identifiable, Sendable {
+    let model: String
+    let concurrencyLimit: Int?
+    let activeRequests: Int?
+    let waitingRequests: Int?
+    let prefillTokensPerSecond: Double?
+    let speculativeMethod: String?
+    var id: String { model }
+}
+
+struct MemoryLimitsDTO: Decodable, Sendable {
+    let totalRamBytes: Int64?
+    let availableBytes: Int64?
+    let iogpuWiredLimitBytes: Int64?
+    let effectiveMetalCapBytes: Int64?
+    let engineWiredLimitBytes: Int64?
+    let fusionmlxWiredLimitRequestBytes: Int64?
+    let wiredHeadroomBytes: Int64?
+    let wiredHeadroomGib: Double?
 }
 
 struct MemoryLeaseDTO: Decodable, Identifiable, Sendable {
@@ -82,6 +159,7 @@ struct OperationsAvailabilityDTO: Decodable, Sendable {
     let metrics: String?
     let training: String?
     let requests: String?
+    let routing: String?
 }
 
 struct RequestEvidenceDTO: Decodable, Identifiable, Sendable {

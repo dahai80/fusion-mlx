@@ -72,6 +72,46 @@ def _zone_snapshot(pool, limit: int) -> list[dict]:
     return records[:limit]
 
 
+def _model_runtime_snapshot(pool, limit: int) -> list[dict]:
+    from ..prefill_progress import get_prefill_tracker
+
+    tracker = get_prefill_tracker()
+    records = []
+    for model, engine in _loaded_pool_entries(pool):
+        scheduler = _scheduler(engine)
+        snapshot = (
+            scheduler.snapshot_for_admin()
+            if callable(getattr(scheduler, "snapshot_for_admin", None))
+            else {"running_by_id": {}, "waiting": []}
+        )
+        running = snapshot.get("running_by_id", {})
+        waiting = snapshot.get("waiting", [])
+        methods = {
+            method
+            for request in running.values()
+            if (method := getattr(request, "_active_spec_method", None))
+        }
+        progress = tracker.get_model_progress(model)
+        speeds = [
+            float(item["speed"])
+            for item in progress
+            if isinstance(item, dict) and item.get("speed") is not None
+        ]
+        config = getattr(scheduler, "config", None)
+        concurrency = getattr(config, "max_concurrent_requests", None)
+        records.append(
+            {
+                "model": str(model)[:256],
+                "concurrency_limit": int(concurrency) if concurrency is not None else None,
+                "active_requests": len(running),
+                "waiting_requests": len(waiting),
+                "prefill_tokens_per_second": sum(speeds) if speeds else None,
+                "speculative_method": sorted(methods)[0] if len(methods) == 1 else None,
+            }
+        )
+    return records[:limit]
+
+
 @router.get("/operations")
 def operations_snapshot(
     limit: int = Query(default=100, ge=1, le=256),
@@ -114,12 +154,22 @@ def operations_snapshot(
     except Exception:
         logger.warning("operations training snapshot unavailable", exc_info=True)
         training_active = None
+    try:
+        from ..routes_internal.route_snapshot import collect_snapshot
+
+        routing = collect_snapshot()
+    except Exception:
+        logger.warning("operations routing snapshot unavailable", exc_info=True)
+        routing = None
+    models = _model_runtime_snapshot(pool, limit) if pool is not None else []
     return {
         "leases": leases,
         "prefixes": prefixes,
         "zones": zones,
         "metrics": metrics,
         "training_active": training_active,
+        "routing": routing,
+        "models": models,
         "requests": request_evidence_snapshot(limit=limit),
         "availability": {
             "prefixes": (
@@ -128,6 +178,7 @@ def operations_snapshot(
             "leases": "available" if leases else "empty",
             "metrics": "available" if metrics_available else "unavailable",
             "training": "available" if training_active is not None else "unavailable",
+            "routing": "available" if routing is not None else "unavailable",
             "requests": "available" if request_evidence_snapshot(limit=1) else "empty",
         },
     }

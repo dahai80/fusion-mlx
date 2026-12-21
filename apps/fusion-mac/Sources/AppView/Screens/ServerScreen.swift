@@ -94,6 +94,8 @@ struct ServerScreen: View {
             .id(ServerAnchor.defaultProfile.rawValue)
             ServerDefaultProfileEditor(vm: vm)
 
+            ServerOperationsSection(client: services.client)
+
             SectionHeader(String(localized: "server.section.startup",
                                   defaultValue: "Server Startup",
                                   bundle: .l10n,
