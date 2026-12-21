@@ -70,6 +70,14 @@ def fail_all_requests(self) -> list[str]:
         failed_ids.append(request_id)
         req = self.requests.pop(request_id, None)
         if req is not None:
+            try:
+                self._free_paged_pool_cache(req)
+            except Exception:
+                logger.warning(
+                    "fail_all_requests: paged pool release failed for %s",
+                    request_id,
+                    exc_info=True,
+                )
             req._extracted_cache = None
             req.prompt_cache = None
     self.running.clear()
@@ -77,6 +85,14 @@ def fail_all_requests(self) -> list[str]:
         failed_ids.append(request.request_id)
         req = self.requests.pop(request.request_id, None)
         if req is not None:
+            try:
+                self._free_paged_pool_cache(req)
+            except Exception:
+                logger.warning(
+                    "fail_all_requests: paged pool release failed for %s",
+                    request.request_id,
+                    exc_info=True,
+                )
             req._extracted_cache = None
             req.prompt_cache = None
     self.prefilling.clear()
@@ -85,6 +101,14 @@ def fail_all_requests(self) -> list[str]:
         failed_ids.append(request.request_id)
         req = self.requests.pop(request.request_id, None)
         if req is not None:
+            try:
+                self._free_paged_pool_cache(req)
+            except Exception:
+                logger.warning(
+                    "fail_all_requests: paged pool release failed for %s",
+                    request.request_id,
+                    exc_info=True,
+                )
             req._extracted_cache = None
             req.prompt_cache = None
     self.waiting.clear()
@@ -110,6 +134,14 @@ def fail_all_requests(self) -> list[str]:
         failed_ids.append(request_id)
         req = self.requests.pop(request_id, None)
         if req is not None:
+            try:
+                self._free_paged_pool_cache(req)
+            except Exception:
+                logger.warning(
+                    "fail_all_requests: paged pool release failed for %s",
+                    request_id,
+                    exc_info=True,
+                )
             req._extracted_cache = None
             req.prompt_cache = None
     # Clear stale uid mappings for every failed id. Running requests hold

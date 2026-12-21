@@ -1212,6 +1212,9 @@ def _insert_prefilled_request(
             _pc_rid = getattr(state.cache[0], "request_id", None)
             if _pc_rid is not None:
                 request._fusion_pool_id = _pc_rid
+                request._fusion_pool_generation = getattr(
+                    state.cache[0], "_registry_generation", None
+                )
 
         # CoW donor registration: record this request's prefilled prefix
         # chain-hash -> per-layer GPU phys block ids so a later same-prefix

@@ -180,6 +180,11 @@ def _try_cow_donate(self, request: Request) -> bool:
         return False
     handles, n_donated = result
     request.prompt_cache = handles
+    if handles:
+        request._fusion_pool_id = getattr(handles[0], "request_id", None)
+        request._fusion_pool_generation = getattr(
+            handles[0], "_registry_generation", None
+        )
     request.cached_tokens = n_donated
     request.block_table = None
     request.shared_prefix_blocks = (n_donated // bs) if bs else 0

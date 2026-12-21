@@ -1228,6 +1228,9 @@ def _schedule_waiting(
                 _pc_rid = getattr(cache_to_use[0], "request_id", None)
                 if _pc_rid is not None:
                     request._fusion_pool_id = _pc_rid
+                    request._fusion_pool_generation = getattr(
+                        cache_to_use[0], "_registry_generation", None
+                    )
 
             # CoW donor registration (mirror of _insert_prefilled_request):
             # record prefix chain-hash -> per-layer GPU phys blocks for

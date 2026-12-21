@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import weakref
 from typing import Any
 
 import mlx.core as mx
@@ -29,6 +30,8 @@ _BINDER_ATTR = "_fusion_paged_binder"
 # make_cache + evict -> dict race. RLock: invalidate_request reads while
 # evict_request_by_id pops (reentrant not required, but harmless).
 _GLOBAL_CACHE_REGISTRY: dict = {}
+_SCOPED_CACHE_REGISTRY: dict = {}
+_POOL_REFERENCES: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _REGISTRY_LOCK = threading.RLock()
 
 
@@ -152,7 +155,11 @@ def install_paged_kv(model: nn.Module, config: Any) -> None:
                         for _ in range(num_layers)
                     ]
                 with _REGISTRY_LOCK:
-                    _GLOBAL_CACHE_REGISTRY[request_id] = handles
+                    generation = pool_obj.note_request_registered(request_id)
+                    _POOL_REFERENCES[id(pool_obj)] = pool_obj
+                    for handle in handles:
+                        handle._registry_generation = generation
+                    _SCOPED_CACHE_REGISTRY[(id(pool_obj), request_id)] = handles
                 logger.info(
                     "install_paged_kv: pool make_cache request_id=%s layers=%d cow=%s",
                     request_id,
@@ -259,7 +266,17 @@ def register_donor_prefix(
         layer_pages.append(list(bt[:n_full_blocks]))
     if not layer_pages or not layer_pages[0]:
         return
-    binder.register_prefix(h, layer_pages)
+    donor_id = getattr(cache_list[0], "request_id", None)
+    generation = getattr(cache_list[0], "_registry_generation", None)
+    if donor_id is None or generation is None:
+        logger.debug("register_donor_prefix: donor registration missing")
+        return
+    binder.register_prefix(
+        h,
+        layer_pages,
+        request_id=donor_id,
+        generation=generation,
+    )
     logger.debug(
         "register_donor_prefix: hash=%s layers=%d blocks/layer=%d",
         h.hex()[:16] if isinstance(h, bytes) else str(h),
@@ -287,10 +304,10 @@ def try_donate_prefix(
     h = _compute_pool_prefix_hash(tokens, block_size, model_name, extra_keys)
     if h is None:
         return None
-    donated = binder.donate(h, request_id)
+    handles = model.make_cache()
+    donated = binder.donate(h, request_id, handles)
     if not donated:
         return None
-    handles = model.make_cache()
     if len(handles) != len(donated):
         logger.warning(
             "try_donate_prefix: layer mismatch handles=%d donated=%d (skip)",
@@ -298,8 +315,6 @@ def try_donate_prefix(
             len(donated),
         )
         return None
-    for handle, layer_pages in zip(handles, donated):
-        handle.adopt_donated(layer_pages)
     n_donated_tokens = len(donated[0]) * block_size
     logger.info(
         "try_donate_prefix: donated %d layers / %d tokens to request=%s",
@@ -326,108 +341,501 @@ def uninstall_paged_kv(model: nn.Module) -> None:
 
 def register_cache(model: nn.Module, request_id: str, caches: list) -> None:
     reg = getattr(model, _CACHE_REGISTRY_ATTR, None)
-    if reg is None:
-        return
-    reg[request_id] = caches
+    pool = caches[0].pool if caches and hasattr(caches[0], "pool") else None
     with _REGISTRY_LOCK:
-        _GLOBAL_CACHE_REGISTRY[request_id] = caches
+        if reg is not None:
+            reg[request_id] = caches
+        if pool is not None:
+            generation = pool.note_request_registered(request_id)
+            _POOL_REFERENCES[id(pool)] = pool
+            for handle in caches:
+                handle._registry_generation = generation
+            _SCOPED_CACHE_REGISTRY[(id(pool), request_id)] = caches
+        else:
+            _GLOBAL_CACHE_REGISTRY[request_id] = caches
+
+
+def registry_handles(pool: FusionPagedKVPool, request_id: str) -> list | None:
+    with _REGISTRY_LOCK:
+        return _SCOPED_CACHE_REGISTRY.get((id(pool), request_id))
+
+
+def sweep_active_pool(active_request_ids: set[str], pool: FusionPagedKVPool) -> int:
+    epoch = pool.registration_epoch()
+    with _REGISTRY_LOCK:
+        frozen = {
+            (pool_id, request_id): handles
+            for (pool_id, request_id), handles in _SCOPED_CACHE_REGISTRY.items()
+            if pool_id == id(pool)
+            and any(getattr(handle, "block_table", []) for handle in handles)
+        }
+        registered = {request_id for (_, request_id) in frozen}
+    with pool.sweep_eviction_fence(registered):
+        reclaimed = sweep_registry(
+            active_request_ids,
+            pool=pool,
+            defer_eviction=True,
+            frozen_handles=frozen,
+        )
+        if pool.registration_epoch() != epoch:
+            logger.debug(
+                "paged_kv deferred sweep retained registrations during final pass"
+            )
+        return reclaimed
 
 
 def evict_request(model: nn.Module, request_id: str) -> int:
     reg = getattr(model, _CACHE_REGISTRY_ATTR, None)
-    caches = None
-    if reg is not None:
-        caches = reg.pop(request_id, None)
-    if caches is None:
-        with _REGISTRY_LOCK:
-            caches = _GLOBAL_CACHE_REGISTRY.pop(request_id, None)
+    pool = getattr(model, _POOL_ATTR, None)
+    with _REGISTRY_LOCK:
+        caches = reg.get(request_id) if reg is not None else None
+        if pool is not None:
+            scoped = _SCOPED_CACHE_REGISTRY.get((id(pool), request_id))
+            if caches is None:
+                caches = scoped
+        else:
+            caches = _GLOBAL_CACHE_REGISTRY.pop(request_id, caches)
     if not caches:
         return 0
+    if pool is not None:
+        freed = release_pool_request(
+            pool,
+            request_id,
+            expected_handles=caches,
+            expected_generation=getattr(caches[0], "_registry_generation", None),
+        )
+        with _REGISTRY_LOCK:
+            if reg is not None and reg.get(request_id) is caches:
+                reg.pop(request_id, None)
+        logger.info("evict_request: freed %d blocks for %s", freed, request_id)
+        return freed
     freed = 0
     for c in caches:
         try:
             freed += c.free_all()
-        except Exception as e:  # D15 (audit): log, don't swallow silently
+        except Exception as e:
             logger.warning("evict_request: free_all failed for %s: %s", request_id, e)
+    with _REGISTRY_LOCK:
+        if reg is not None and reg.get(request_id) is caches:
+            reg.pop(request_id, None)
     logger.info("evict_request: freed %d blocks for %s", freed, request_id)
     return freed
 
 
 def evict_request_by_id(request_id: str) -> int:
     with _REGISTRY_LOCK:
-        caches = _GLOBAL_CACHE_REGISTRY.pop(request_id, None)
-    if not caches:
-        logger.debug("evict_request_by_id: no caches for %s", request_id)
-        return 0
+        targets = [
+            (key[0], key[1], handles)
+            for key, handles in _SCOPED_CACHE_REGISTRY.items()
+            if key[1] == request_id
+        ]
+        legacy = _GLOBAL_CACHE_REGISTRY.pop(request_id, None)
+        pools = dict(_POOL_REFERENCES)
     freed = 0
-    for c in caches:
-        try:
-            freed += c.free_all()
-        except Exception as e:  # D15 (audit): log, don't swallow silently
+    for pool_id, rid, caches in targets:
+        pool = pools.get(pool_id)
+        if pool is None:
             logger.warning(
-                "evict_request_by_id: free_all failed for %s: %s", request_id, e
+                "evict_request_by_id: pool context unavailable for %s; "
+                "retaining scoped registration",
+                rid,
             )
+            continue
+        freed += release_pool_request(
+            pool,
+            rid,
+            expected_handles=caches,
+            expected_generation=getattr(caches[0], "_registry_generation", None),
+        )
+    if legacy:
+        for c in legacy:
+            try:
+                freed += c.free_all()
+            except Exception as e:
+                logger.warning(
+                    "evict_request_by_id: free_all failed for %s: %s", request_id, e
+                )
+    if not targets and not legacy:
+        logger.debug("evict_request_by_id: no caches for %s", request_id)
     logger.info("evict_request_by_id: freed %d blocks for %s", freed, request_id)
     return freed
 
 
-def sweep_registry(active_request_ids: set[str]) -> int:
-    # D2 (audit): the registry leaks permanently when a request aborts
-    # without an explicit evict (crash, exception path, forgotten cleanup)
-    # — its cache handles + pool blocks never free. No TTL/weakref existed.
-    # Called periodically by the scheduler step sync with the set of
-    # currently-active request ids; drops registry entries whose request is
-    # no longer active, freeing their blocks back to the pool. Returns the
-    # number of stale entries reclaimed.
-    if not active_request_ids:
-        return 0
-    stale: list[str] = []
+def _release_stale_handle_blocks(
+    pool: FusionPagedKVPool,
+    request_id: str,
+    stale_handles: list,
+    replacement_handles: list,
+    expected_generation: int | None,
+) -> int:
+    replacement_blocks = {
+        block
+        for handle in replacement_handles
+        for block in getattr(handle, "block_table", [])
+    }
+    stale_blocks = {
+        block
+        for handle in stale_handles
+        for block in getattr(handle, "block_table", [])
+    }
+    freed = 0
+    for block in sorted(stale_blocks):
+        released = (
+            pool.release_shared_reference(block, request_id)
+            if block in replacement_blocks
+            else pool.free_block(block, request_id)
+        )
+        if released:
+            freed += 1
+    if expected_generation is not None:
+        with _REGISTRY_LOCK:
+            registered = _SCOPED_CACHE_REGISTRY.get((id(pool), request_id))
+            pool.release_registration_generation(
+                request_id,
+                expected_generation,
+                retire_current=registered is None,
+            )
+    for handle in stale_handles:
+        handle.block_table = []
+        handle.offset = 0
+        handle._flat_keys = None
+        handle._flat_values = None
+    logger.info(
+        "paged_kv released stale handle ownership request=%s blocks=%d",
+        request_id,
+        freed,
+    )
+    return freed
+
+
+def release_pool_request(
+    pool: FusionPagedKVPool,
+    request_id: str,
+    *,
+    expected_generation: int | None = None,
+    expected_handles: list | None = None,
+    stale_handles: list | None = None,
+) -> int:
+    key = (id(pool), request_id)
     with _REGISTRY_LOCK:
-        stale = [rid for rid in _GLOBAL_CACHE_REGISTRY if rid not in active_request_ids]
+        registered = _SCOPED_CACHE_REGISTRY.get(key)
+        if expected_handles is not None and registered is not expected_handles:
+            logger.info(
+                "paged_kv retained replacement registration request=%s",
+                request_id,
+            )
+            if stale_handles is None:
+                stale_handles = expected_handles
+            elif registered is None:
+                return 0
+        handles = registered if registered is not None else []
+        if expected_handles is None:
+            expected_handles = handles
+        if expected_generation is None:
+            generation_handles = (
+                stale_handles
+                if stale_handles is not None and registered is not stale_handles
+                else handles
+            )
+            generations = {
+                getattr(handle, "_registry_generation", None)
+                for handle in generation_handles
+            }
+            if len(generations) == 1 and None not in generations:
+                expected_generation = generations.pop()
+            else:
+                logger.warning(
+                    "paged_kv refuse generation-less/mixed stale release "
+                    "request=%s generations=%s",
+                    request_id,
+                    sorted(generations, key=lambda g: (g is None, g)),
+                )
+                return 0
+    def release_current_generation() -> int:
+        return pool.free_request(request_id, expected_generation=expected_generation)
+
+    registered_generations = {
+        getattr(handle, "_registry_generation", None) for handle in registered or []
+    }
+    same_generation_aliases = (
+        stale_handles is not None
+        and expected_generation is not None
+        and registered_generations == {expected_generation}
+        and pool.current_generation(request_id) == expected_generation
+    )
+    if same_generation_aliases:
+        logger.info(
+            "paged_kv releasing same-generation aliases request=%s generation=%s",
+            request_id,
+            expected_generation,
+        )
+        freed = release_current_generation()
+        current = registry_handles(pool, request_id)
+        current_generations = {
+            getattr(handle, "_registry_generation", None) for handle in current or []
+        }
+        replacement_during_release = (
+            current is not registered
+            and current_generations != {expected_generation}
+        )
+        if not replacement_during_release:
+            for handle in registered or []:
+                handle.block_table = []
+                handle.offset = 0
+                handle._flat_keys = None
+                handle._flat_values = None
+        freed += _release_stale_handle_blocks(
+            pool,
+            request_id,
+            stale_handles,
+            current if replacement_during_release else [],
+            expected_generation,
+        )
+        with _REGISTRY_LOCK:
+            if (
+                _SCOPED_CACHE_REGISTRY.get(key) is registered
+                and pool.current_generation(request_id) == expected_generation
+            ):
+                _SCOPED_CACHE_REGISTRY.pop(key, None)
+                pool.release_registration_generation(
+                    request_id, expected_generation, retire_current=True
+                )
+        return freed
+    stale_release = (
+        stale_handles is not None
+        and registered is not None
+        and registered is not stale_handles
+    )
+    if stale_release:
+        return _release_stale_handle_blocks(
+            pool,
+            request_id,
+            stale_handles,
+            registered,
+            expected_generation,
+        )
+    freed = release_current_generation()
+    if expected_generation is not None:
+        with pool._lock:
+            pool._released_generations.setdefault(request_id, set()).add(
+                expected_generation
+            )
+    with _REGISTRY_LOCK:
+        current = _SCOPED_CACHE_REGISTRY.get(key)
+        if (
+            expected_generation is not None
+            and pool.current_generation(request_id) != expected_generation
+        ):
+            logger.info(
+                "paged_kv retained newer registration request=%s generation=%s",
+                request_id,
+                expected_generation,
+            )
+            cleanup_source = (
+                stale_handles if stale_handles is not None else expected_handles
+            )
+            if cleanup_source and current is not cleanup_source:
+                stale_cleanup = (
+                    cleanup_source,
+                    list(current) if current is not None else [],
+                )
+            else:
+                pool.release_registration_generation(
+                    request_id, expected_generation, retire_current=current is None
+                )
+                return 0
+        else:
+            stale_cleanup = None
+            if current is expected_handles:
+                _SCOPED_CACHE_REGISTRY.pop(key, None)
+                pool.release_registration_generation(
+                    request_id, expected_generation, retire_current=True
+                )
+                for handle in expected_handles:
+                    if getattr(handle, "request_id", None) != request_id:
+                        continue
+                    handle.block_table = []
+                    handle.offset = 0
+                    handle._flat_keys = None
+                    handle._flat_values = None
+            elif freed:
+                logger.info(
+                    "paged_kv retained replacement registration request=%s",
+                    request_id,
+                )
+    if stale_cleanup is not None:
+        freed += _release_stale_handle_blocks(
+            pool,
+            request_id,
+            *stale_cleanup,
+            expected_generation,
+        )
+    if freed:
+        logger.info(
+            "paged_kv released request ownership request=%s blocks=%d",
+            request_id,
+            freed,
+        )
+    return freed
+
+
+def sweep_registry(
+    active_request_ids: set[str],
+    pool: Any = None,
+    *,
+    defer_eviction: bool = False,
+    frozen_handles: dict | None = None,
+) -> int:
+    if not active_request_ids and pool is None:
+        return 0
+    with _REGISTRY_LOCK:
+        if pool is not None:
+            stale = [
+                (key[1], handles)
+                for key, handles in _SCOPED_CACHE_REGISTRY.items()
+                if key[0] == id(pool) and key[1] not in active_request_ids
+            ]
+        else:
+            stale = [
+                rid
+                for rid in _GLOBAL_CACHE_REGISTRY
+                if rid not in active_request_ids
+            ]
+            stale_handles = [
+                _GLOBAL_CACHE_REGISTRY.pop(rid, []) for rid in stale
+            ]
     if not stale:
         return 0
     reclaimed = 0
-    for rid in stale:
-        reclaimed += evict_request_by_id(rid)
-    if reclaimed:
+    reclaimed_requests = 0
+    if pool is not None:
+        for request_id, handles in stale:
+            if frozen_handles is not None:
+                frozen = frozen_handles.get((id(pool), request_id))
+                if frozen is not handles:
+                    logger.debug(
+                        "paged_kv retained registration created after snapshot "
+                        "request=%s",
+                        request_id,
+                    )
+                    continue
+            if (
+                defer_eviction
+                and request_id in getattr(
+                    pool, "_sweep_deferred_registration_ids", set()
+                )
+            ):
+                logger.debug(
+                    "paged_kv retained deferred sweep registration request=%s",
+                    request_id,
+                )
+                continue
+            generations = {
+                getattr(handle, "_registry_generation", None)
+                for handle in handles
+            }
+            generation = (
+                generations.pop()
+                if len(generations) == 1
+                else pool.current_generation(request_id)
+            )
+            if generation is not None and pool.generation_released(
+                request_id, generation
+            ):
+                if all(
+                    not getattr(handle, "block_table", []) for handle in handles
+                ):
+                    with _REGISTRY_LOCK:
+                        if (
+                            _SCOPED_CACHE_REGISTRY.get((id(pool), request_id))
+                            is handles
+                        ):
+                            _SCOPED_CACHE_REGISTRY.pop((id(pool), request_id), None)
+                    pool.release_registration_generation(request_id, generation)
+                    reclaimed_requests += 1
+                    logger.info(
+                        "paged_kv retired evicted registration request=%s generation=%s",
+                        request_id,
+                        generation,
+                    )
+                continue
+            if generation is not None and pool.has_unreleased_predecessor(
+                request_id, generation
+            ):
+                logger.info(
+                    "paged_kv retained replacement with unreleased predecessor "
+                    "request=%s generation=%s",
+                    request_id,
+                    generation,
+                )
+                continue
+            reclaimed += release_pool_request(
+                pool,
+                request_id,
+                expected_generation=generation,
+                expected_handles=handles,
+            )
+            reclaimed_requests += 1
+    else:
+        for handles in stale_handles:
+            for handle in handles:
+                try:
+                    reclaimed += handle.free_all()
+                except Exception as e:
+                    logger.warning(
+                        "sweep_registry: legacy free_all failed: %s",
+                        e,
+                    )
+            reclaimed_requests += 1
+    if reclaimed_requests:
         logger.warning(
             "sweep_registry: reclaimed %d stale request(s) from paged-KV "
             "registry (leak guard): %s",
-            len(stale),
+            reclaimed_requests,
             stale,
         )
-    return len(stale)
+    return reclaimed_requests
 
 
-def invalidate_request(request_id: str) -> int:
-    """Clear a victim's cache handles WITHOUT popping the registry.
-
-    Called by the pool's evict callback when LRU reclaims a peer's blocks.
-    The blocks are already freed back to the pool free-list by
-    ``FusionPagedKVPool.free_request``; the victim's
-    ``FusionPagedRequestCache.block_table`` still points at those now-free
-    block ids (dangling). Any later fetch through that stale block_table
-    would read/write the wrong request's data — silent corruption. Clear
-    the block_table + offset so the next access fails visibly instead of
-    corrupting. The registry entry stays so the victim's eventual
-    completion/abort path still finds + frees it cleanly.
-    """
+def invalidate_request(
+    request_id: str,
+    pool: FusionPagedKVPool | None = None,
+    generation: int | None = None,
+) -> int:
     with _REGISTRY_LOCK:
-        caches = _GLOBAL_CACHE_REGISTRY.get(request_id)
-        if not caches:
-            return 0
-        caches = list(caches)
-    cleared = 0
-    for c in caches:
-        try:
-            if getattr(c, "_is_merged", False):
-                continue
-            if c.block_table:
-                c.block_table = []
-                c.offset = 0
+        if pool is not None and generation is not None:
+            if pool.current_generation(request_id) != generation:
+                logger.debug(
+                    "invalidate_request: skip stale generation request=%s generation=%s",
+                    request_id,
+                    generation,
+                )
+                return 0
+        if pool is not None:
+            caches = list(_SCOPED_CACHE_REGISTRY.get((id(pool), request_id), []))
+        else:
+            caches = []
+            for key, handles in _SCOPED_CACHE_REGISTRY.items():
+                if key[1] == request_id:
+                    caches.extend(handles)
+            if not caches:
+                caches = list(_GLOBAL_CACHE_REGISTRY.get(request_id, []))
+        cleared = 0
+        for c in caches:
+            try:
+                if getattr(c, "_is_merged", False):
+                    continue
+                if c.block_table:
+                    c.block_table = []
+                if c.offset:
+                    c.offset = 0
+                c._flat_keys = None
+                c._flat_values = None
                 cleared += 1
-        except Exception as e:
-            logger.warning("invalidate_request: %s clear failed: %s", request_id, e)
+            except Exception as e:
+                logger.warning(
+                    "invalidate_request: %s clear failed: %s", request_id, e
+                )
     if cleared:
         logger.warning(
             "invalidate_request: cleared %d dangling block_table(s) for %s",
@@ -445,6 +853,9 @@ __all__ = [
     "register_cache",
     "evict_request",
     "evict_request_by_id",
+    "registry_handles",
+    "release_pool_request",
     "sweep_registry",
+    "sweep_active_pool",
     "invalidate_request",
 ]

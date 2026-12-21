@@ -130,7 +130,11 @@ def _sync_paged_pool_active(self) -> None:
         if getattr(pool, "_evict_cb", None) is None:
             from ..custom_kernels.fusion_paged_kv import invalidate_request
 
-            pool.set_evict_callback(invalidate_request)
+            pool.set_evict_callback(
+                lambda request_id, generation, p=pool: invalidate_request(
+                    request_id, pool=p, generation=generation
+                )
+            )
         # Namespace fix (#955): the pool tags blocks with the per-request
         # pool id (pool_N from _fusion_make_cache_pool), NOT the scheduler
         # request_id (UUID). Passing UUIDs to set_active_ids left every
@@ -141,7 +145,15 @@ def _sync_paged_pool_active(self) -> None:
         # stored on each running request as _fusion_pool_id at insert
         # time (sched_schedule._schedule_waiting / sched_batch._insert).
         active_pool_ids: set[str] = set()
-        for req in self.running.values():
+        lifecycle_requests = list(self.running.values())
+        for attr in ("waiting", "prefilling"):
+            pending = getattr(self, attr, None)
+            if pending is None:
+                continue
+            lifecycle_requests.extend(
+                pending.values() if isinstance(pending, dict) else pending
+            )
+        for req in lifecycle_requests:
             _pid = getattr(req, "_fusion_pool_id", None)
             if _pid:
                 active_pool_ids.add(_pid)
@@ -152,9 +164,9 @@ def _sync_paged_pool_active(self) -> None:
         # _GLOBAL_CACHE_REGISTRY leaks cache handles + pool blocks forever
         # on any request that exits without an explicit evict. Pass the
         # full active set (running keys) so sweep drops stale entries.
-        from ..custom_kernels.fusion_paged_kv import sweep_registry
+        from ..custom_kernels.fusion_paged_kv import sweep_active_pool
 
-        sweep_registry(active_pool_ids)
+        sweep_active_pool(active_pool_ids, pool)
     except Exception as e:
         logger.debug("paged_kv pool active-sync failed: %s", e)
 

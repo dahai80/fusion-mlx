@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 from collections import deque
+from contextlib import contextmanager
 from typing import Any
 
 import mlx.core as mx
 
 logger = logging.getLogger(__name__)
+
+_UNSET = object()
 
 
 class FusionPagedKVPool:
@@ -45,11 +49,20 @@ class FusionPagedKVPool:
         # free. CoWPagedRequestCache raises refcount>1 via share_block +
         # ensure_writable copies on shared write.
         self._refcount: dict[int, int] = {}
-        self._owners: dict[int, set[str]] = {}
+        self._owners: dict[int, dict[str, int]] = {}
         self._step: int = 0
         self._last_access: dict[str, int] = {}
         self._active_ids: set[str] | None = None
+        self._eviction_suppressed_ids: set[str] = set()
+        self._sweep_deferred_registration_ids: set[str] = set()
+        self._sweep_eviction_fence_active = False
         self._evict_cb = None
+        self._evict_cb_accepts_generation = False
+        self._generation_counter = 0
+        self._registration_epoch = 0
+        self._request_generations: dict[str, int] = {}
+        self._request_generation_history: dict[str, list[int]] = {}
+        self._released_generations: dict[str, set[int]] = {}
         self._cow_enabled: bool = False
         # D1 (audit): the scheduler calls set_active_ids / set_evict_callback
         # from the asyncio event-loop thread while request executor threads
@@ -84,9 +97,163 @@ class FusionPagedKVPool:
             step = self._step
         logger.debug("paged_kv pool touch_active n=%d step=%d", n, step)
 
+    @contextmanager
+    def sweep_eviction_fence(self, request_ids):
+        with self._lock:
+            previous = self._eviction_suppressed_ids
+            previous_deferred = self._sweep_deferred_registration_ids
+            self._eviction_suppressed_ids = set(request_ids)
+            self._sweep_deferred_registration_ids = set()
+            previous_fence = self._sweep_eviction_fence_active
+            self._sweep_eviction_fence_active = True
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._eviction_suppressed_ids = previous
+                self._sweep_deferred_registration_ids = previous_deferred
+                self._sweep_eviction_fence_active = previous_fence
+
     def set_evict_callback(self, cb) -> None:
+        accepts_generation = False
+        if cb is not None:
+            try:
+                parameters = inspect.signature(cb).parameters.values()
+                accepts_generation = any(
+                    parameter.kind is inspect.Parameter.VAR_KEYWORD
+                    or (
+                        parameter.name == "generation"
+                        and parameter.kind
+                        in (
+                            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                            inspect.Parameter.KEYWORD_ONLY,
+                        )
+                    )
+                    for parameter in parameters
+                )
+            except (TypeError, ValueError):
+                logger.warning(
+                    "paged_kv pool cannot inspect evict callback; using legacy call"
+                )
         with self._lock:
             self._evict_cb = cb
+            self._evict_cb_accepts_generation = accepts_generation
+
+    def note_request_registered(self, request_id: str) -> int:
+        with self._lock:
+            self._registration_epoch += 1
+            if self._sweep_eviction_fence_active:
+                self._eviction_suppressed_ids.add(request_id)
+                self._sweep_deferred_registration_ids.add(request_id)
+            return self._advance_generation_locked(request_id)
+
+    def registration_epoch(self) -> int:
+        with self._lock:
+            return self._registration_epoch
+
+    def current_generation(self, request_id: str) -> int:
+        with self._lock:
+            return self._request_generations.get(request_id, 0)
+
+    def release_registration_generation(
+        self, request_id: str, generation: int, *, retire_current: bool = False
+    ) -> None:
+        with self._lock:
+            released = self._released_generations.setdefault(request_id, set())
+            released.add(generation)
+            owns_blocks = request_id in self.in_use.values() or any(
+                request_id in owners for owners in self._owners.values()
+            )
+            # dict keys: same check works for multiset owners
+            if retire_current and not owns_blocks:
+                history = self._request_generation_history.get(request_id, [])
+                self._request_generation_history[request_id] = [
+                    item for item in history if item not in released
+                ]
+                released.intersection_update(
+                    self._request_generation_history[request_id]
+                )
+            if (
+                retire_current
+                and self._request_generations.get(request_id) == generation
+                and all(
+                    item in released
+                    for item in self._request_generation_history[request_id]
+                )
+                and not owns_blocks
+            ):
+                self._request_generations.pop(request_id, None)
+                self._request_generation_history.pop(request_id, None)
+                self._released_generations.pop(request_id, None)
+                self._last_access.pop(request_id, None)
+                logger.debug(
+                    "paged_kv pool retired generation metadata request=%s generation=%s",
+                    request_id,
+                    generation,
+                )
+
+    def note_request_evicted(self, request_id: str, generation: int) -> None:
+        self.release_registration_generation(request_id, generation)
+
+    def generation_released(self, request_id: str, generation: int) -> bool:
+        with self._lock:
+            return generation in self._released_generations.get(request_id, set())
+
+    def has_unreleased_predecessor(self, request_id: str, generation: int) -> bool:
+        with self._lock:
+            released = self._released_generations.get(request_id, set())
+            return any(
+                earlier not in released
+                for earlier in self._request_generation_history.get(request_id, [])
+                if earlier < generation
+            )
+
+    def _advance_generation_locked(self, request_id: str) -> int:
+        self._generation_counter += 1
+        generation = self._generation_counter
+        self._request_generations[request_id] = generation
+        self._request_generation_history.setdefault(request_id, []).append(
+            generation
+        )
+        released = self._released_generations.setdefault(request_id, set())
+        history = self._request_generation_history.get(request_id, [])
+        oldest_unreleased = next(
+            (item for item in history if item not in released), generation
+        )
+        self._request_generation_history[request_id] = [
+            item for item in history if item >= oldest_unreleased
+        ]
+        released.intersection_update(
+            self._request_generation_history[request_id]
+        )
+        return generation
+
+    def _notify_evicted(
+        self,
+        request_id: str | None,
+        generation: int | None,
+        callback=_UNSET,
+        accepts_generation: bool | None = None,
+    ) -> None:
+        if request_id is None:
+            return
+        if callback is _UNSET:
+            with self._lock:
+                callback = self._evict_cb
+                accepts_generation = self._evict_cb_accepts_generation
+        if callback is None:
+            return
+        try:
+            if accepts_generation:
+                callback(request_id, generation=generation)
+            else:
+                callback(request_id)
+        except Exception as e:
+            logger.warning(
+                "paged_kv pool evict_cb failed for %s: %s",
+                request_id,
+                e,
+            )
 
     def touch(self, request_id: str) -> None:
         with self._lock:
@@ -101,32 +268,34 @@ class FusionPagedKVPool:
             self._last_access[request_id] = self._step
             if active_ids is None:
                 active_ids = self._active_ids if self._active_ids else {request_id}
+            active_ids = set(active_ids) | {request_id}
+            protected_ids = set(active_ids)
+            for owners in self._owners.values():
+                owner_keys = set(owners)
+                if owner_keys & active_ids:
+                    protected_ids.update(owner_keys)
+            victim = None
+            victim_generation = None
             if not self.free_list:
                 owners = set(self.in_use.values())
-                evictable = owners - active_ids
+                evictable = owners - protected_ids - self._eviction_suppressed_ids
                 if evictable:
                     victim = min(
                         evictable,
                         key=lambda rid: self._last_access.get(rid, 0),
                     )
                     self._free_request_locked(victim)
-                    if self._evict_cb is not None:
-                        try:
-                            self._evict_cb(victim)
-                        except Exception as e:
-                            logger.warning(
-                                "paged_kv pool evict_cb failed for %s: %s",
-                                victim,
-                                e,
-                            )
+                    victim_generation = self._advance_generation_locked(victim)
+                    self.note_request_evicted(victim, victim_generation)
                     logger.warning(
                         "paged_kv LRU evicting idle request=%s available=%d",
                         victim,
                         len(self.free_list),
                     )
-                else:
+                if not self.free_list:
                     logger.error(
-                        "paged_kv pool exhausted for request=%s (no evictable idle)",
+                        "paged_kv pool exhausted for request=%s "
+                        "(no reclaimable free slab)",
                         request_id,
                     )
                     raise RuntimeError(
@@ -136,8 +305,17 @@ class FusionPagedKVPool:
             pb = self.free_list.pop()
             self.in_use[pb] = request_id
             self._refcount[pb] = 1
-            self._owners[pb] = {request_id}
+            self._owners[pb] = {request_id: 1}
             avail = len(self.free_list)
+            evict_cb = self._evict_cb if victim is not None else None
+            evict_cb_accepts_generation = self._evict_cb_accepts_generation
+        if victim is not None:
+            self._notify_evicted(
+                victim,
+                victim_generation,
+                callback=evict_cb,
+                accepts_generation=evict_cb_accepts_generation,
+            )
         logger.debug(
             "paged_kv pool alloc block=%d request=%s available=%d",
             pb,
@@ -145,6 +323,19 @@ class FusionPagedKVPool:
             avail,
         )
         return pb
+
+    def retain_reference(self, phys: int, request_id: str | None = None) -> None:
+        with self._lock:
+            rc = self._refcount.get(phys, 0)
+            if rc <= 0:
+                raise RuntimeError(
+                    f"paged_kv pool retain_reference: phys {phys} not allocated"
+                )
+            self._refcount[phys] = rc + 1
+            if request_id is not None:
+                owners = self._owners.setdefault(phys, {})
+                owners[request_id] = owners.get(request_id, 0) + 1
+        logger.debug("paged_kv pool retain_reference phys=%d refcount=%d", phys, rc + 1)
 
     def share_block(self, request_id: str, phys: int) -> None:
         """CoW: adopt an already-allocated physical block for a second owner.
@@ -161,8 +352,8 @@ class FusionPagedKVPool:
                     f"— refusing to share a freed/foreign block (CoW D5)"
                 )
             self._refcount[phys] = rc + 1
-            owners = self._owners.setdefault(phys, set())
-            owners.add(request_id)
+            owners = self._owners.setdefault(phys, {})
+            owners[request_id] = owners.get(request_id, 0) + 1
             new_rc = self._refcount[phys]
         logger.info(
             "paged_kv pool share_block phys=%d request=%s refcount=%d",
@@ -181,30 +372,54 @@ class FusionPagedKVPool:
             rc = self._refcount.get(phys, 0)
             if rc <= 1:
                 return phys
+            victim = None
+            victim_generation = None
             if not self.free_list:
+                active_ids = self._active_ids if self._active_ids else {request_id}
+                active_ids = set(active_ids) | {request_id}
+                protected_ids = set(active_ids)
+                for owners in self._owners.values():
+                    owner_keys = set(owners)
+                    if owner_keys & active_ids:
+                        protected_ids.update(owner_keys)
                 owners = set(self.in_use.values())
-                evictable = owners - (self._active_ids or {request_id})
+                evictable = owners - protected_ids - self._eviction_suppressed_ids
                 if evictable:
                     victim = min(
                         evictable,
                         key=lambda rid: self._last_access.get(rid, 0),
                     )
                     self._free_request_locked(victim)
-                else:
+                    victim_generation = self._advance_generation_locked(victim)
+                    self.note_request_evicted(victim, victim_generation)
+                if not self.free_list:
                     raise RuntimeError(
-                        "paged_kv pool ensure_writable exhausted (no free slab "
-                        "for CoW copy)"
+                        "paged_kv pool exhausted (no free slab for CoW copy)"
                     )
             new_phys = self.free_list.pop()
             self.keys_pool[new_phys] = self.keys_pool[phys]
             self.values_pool[new_phys] = self.values_pool[phys]
             self.in_use[new_phys] = request_id
             self._refcount[new_phys] = 1
-            self._owners[new_phys] = {request_id}
+            self._owners[new_phys] = {request_id: 1}
             self._refcount[phys] = rc - 1
-            self._owners[phys].discard(request_id)
-            if not self._owners[phys]:
+            old_owners = self._owners[phys]
+            count = old_owners.get(request_id, 0)
+            if count <= 1:
+                old_owners.pop(request_id, None)
+            else:
+                old_owners[request_id] = count - 1
+            if not old_owners:
                 self._owners.pop(phys, None)
+            evict_cb = self._evict_cb if victim is not None else None
+            evict_cb_accepts_generation = self._evict_cb_accepts_generation
+        if victim is not None:
+            self._notify_evicted(
+                victim,
+                victim_generation,
+                callback=evict_cb,
+                accepts_generation=evict_cb_accepts_generation,
+            )
         logger.debug(
             "paged_kv pool CoW copy phys=%d (rc=%d) -> %d request=%s",
             phys,
@@ -214,8 +429,20 @@ class FusionPagedKVPool:
         )
         return new_phys
 
-    def free_request(self, request_id: str) -> int:
+    def free_request(
+        self, request_id: str, *, expected_generation: int | None = None
+    ) -> int:
         with self._lock:
+            if (
+                expected_generation is not None
+                and self.current_generation(request_id) != expected_generation
+            ):
+                logger.info(
+                    "paged_kv pool skip stale release request=%s generation=%s",
+                    request_id,
+                    expected_generation,
+                )
+                return 0
             return self._free_request_locked(request_id)
 
     def _free_request_locked(self, request_id: str) -> int:
@@ -229,23 +456,34 @@ class FusionPagedKVPool:
         for pb in freed:
             self.in_use.pop(pb, None)
             rc = self._refcount.pop(pb, 1)
-            owners = self._owners.pop(pb, set())
-            owners.discard(request_id)
+            owners = self._owners.pop(pb, {})
+            # Decrement one alias reference for this request_id.
+            count = owners.get(request_id, 1)
+            if count <= 1:
+                owners.pop(request_id, None)
+                rc_after = rc - 1
+            else:
+                owners[request_id] = count - 1
+                rc_after = rc - 1
             if not owners:
                 self.free_list.append(pb)
             else:
-                # still co-owned by another request: keep block live, restore
-                # bookkeeping under a remaining owner (pick any).
+                # still co-owned by another request (or same request with more aliases):
+                # keep block live, restore bookkeeping under a remaining owner.
                 remaining = next(iter(owners))
                 self.in_use[pb] = remaining
-                self._refcount[pb] = max(rc - 1, len(owners))
+                self._refcount[pb] = rc_after
                 self._owners[pb] = owners
                 shared_touched += 1
         # also release co-ownership on blocks where request_id is a secondary
         # owner (in_use tag held by a different request).
         for pb, owners in list(self._owners.items()):
             if request_id in owners and pb not in freed:
-                owners.discard(request_id)
+                count = owners.get(request_id, 1)
+                if count <= 1:
+                    owners.pop(request_id, None)
+                else:
+                    owners[request_id] = count - 1
                 rc = self._refcount.get(pb, 1)
                 if not owners:
                     self._owners.pop(pb, None)
@@ -254,7 +492,7 @@ class FusionPagedKVPool:
                     self.free_list.append(pb)
                     freed.append(pb)
                 else:
-                    self._refcount[pb] = max(rc - 1, len(owners))
+                    self._refcount[pb] = rc - 1
                 shared_touched += 1
         if freed:
             self._last_access.pop(request_id, None)
@@ -268,7 +506,38 @@ class FusionPagedKVPool:
         )
         return len(freed)
 
-    def free_block(self, pb: int, request_id: str | None = None) -> None:
+    def release_shared_reference(self, pb: int, request_id: str) -> bool:
+        with self._lock:
+            rc = self._refcount.get(pb, 0)
+            owners = self._owners.get(pb, {})
+            if rc <= 1 or request_id not in owners:
+                logger.warning(
+                    "paged_kv pool skip stale shared release phys=%d request=%s",
+                    pb,
+                    request_id,
+                )
+                return False
+            # Decrement one alias reference for this request_id.
+            count = owners.get(request_id, 0)
+            if count <= 1:
+                owners.pop(request_id, None)
+            else:
+                owners[request_id] = count - 1
+            self._refcount[pb] = rc - 1
+            if not owners:
+                self._owners.pop(pb, None)
+                self._refcount.pop(pb, None)
+                self.in_use.pop(pb, None)
+                self.free_list.append(pb)
+            logger.debug(
+                "paged_kv pool stale shared release phys=%d request=%s rc=%d",
+                pb,
+                request_id,
+                self._refcount.get(pb, 0),
+            )
+            return True
+
+    def free_block(self, pb: int, request_id: str | None = None) -> bool:
         # D6 (audit): single-block free used by FusionPagedRequestCache.trim /
         # state.setter so they no longer bypass the lock / refcount path by
         # mutating in_use + free_list directly. CoW-aware: if request_id is
@@ -279,24 +548,43 @@ class FusionPagedKVPool:
             rc = self._refcount.get(pb, 0)
             if rc <= 0:
                 logger.debug("paged_kv pool free_block phys=%d already free (skip)", pb)
-                return
-            owners = self._owners.get(pb, set())
-            if request_id is not None and owners and len(owners) > 1:
-                owners.discard(request_id)
-                self._refcount[pb] = max(rc - 1, len(owners))
-                if request_id == self.in_use.get(pb):
-                    self.in_use[pb] = next(iter(owners))
-                logger.debug(
-                    "paged_kv pool free_block phys=%d decremented rc=%d owners=%d",
+                return False
+            owners = self._owners.get(pb, {})
+            if request_id is not None and request_id not in owners:
+                logger.warning(
+                    "paged_kv pool free_block owner mismatch phys=%d request=%s owners=%s; skip",
                     pb,
-                    self._refcount[pb],
-                    len(owners),
+                    request_id,
+                    sorted(owners.keys()),
                 )
-                return
+                return False
+            if request_id is not None and owners and rc > 1:
+                # Decrement the alias count for this request_id.
+                count = owners.get(request_id, 0)
+                if count <= 1:
+                    owners.pop(request_id, None)
+                else:
+                    owners[request_id] = count - 1
+                self._refcount[pb] = rc - 1
+                if request_id not in owners and request_id == self.in_use.get(pb):
+                    self.in_use[pb] = next(iter(owners)) if owners else None
+                if not owners:
+                    self._owners.pop(pb, None)
+                    self._refcount.pop(pb, None)
+                    self.in_use.pop(pb, None)
+                    self.free_list.append(pb)
+                logger.debug(
+                    "paged_kv pool free_block phys=%d decremented rc=%d owners=%s",
+                    pb,
+                    self._refcount.get(pb, 0),
+                    list(owners.keys()),
+                )
+                return True
             self.in_use.pop(pb, None)
             self._refcount.pop(pb, None)
             self._owners.pop(pb, None)
             self.free_list.append(pb)
+            return True
 
     def available(self) -> int:
         with self._lock:
@@ -386,14 +674,27 @@ class MergedPagedCacheView:
         self._bkeys = mx.zeros((B, n_kv_heads, cap, k_head_dim), dtype=dt)
         self._bvalues = mx.zeros((B, n_kv_heads, cap, v_head_dim), dtype=dt)
         for i, c in enumerate(self.constituents):
-            if c._flat_keys is not None and c.offset > 0:
-                lp = left_padding[i]
-                self._bkeys[i : i + 1, :, lp : lp + c.offset, :] = c._flat_keys[
-                    ..., : c.offset, :
-                ]
-                self._bvalues[i : i + 1, :, lp : lp + c.offset, :] = c._flat_values[
-                    ..., : c.offset, :
-                ]
+            if c.offset <= 0:
+                continue
+            try:
+                sk, sv = c.state
+                length = sk.shape[2]
+            except Exception as e:
+                raise RuntimeError(
+                    "paged_kv merged view cannot materialize positive history "
+                    f"request={getattr(c, 'request_id', '?')} offset={c.offset}: {e}"
+                ) from e
+            if length < c.offset or sv.shape[2] < c.offset:
+                raise RuntimeError(
+                    "paged_kv merged view cannot materialize positive history "
+                    f"request={getattr(c, 'request_id', '?')} offset={c.offset} "
+                    f"state_lengths={length}/{sv.shape[2]}"
+                )
+            lp = left_padding[i]
+            self._bkeys[i : i + 1, :, lp : lp + c.offset, :] = sk[..., : c.offset, :]
+            self._bvalues[i : i + 1, :, lp : lp + c.offset, :] = sv[
+                ..., : c.offset, :
+            ]
         self._bidx = max_off
         logger.debug(
             "paged_kv _build_batched B=%d max_off=%d cap=%d left_pad=%s",
@@ -511,7 +812,12 @@ class MergedPagedCacheView:
         if not keep and self.constituents:
             self.clear()
             return
-        self.constituents = [self.constituents[i] for i in keep]
+        retained = [self.constituents[i] for i in keep]
+        retained_ids = {id(cache) for cache in retained}
+        for cache in self.constituents:
+            if id(cache) not in retained_ids:
+                cache.clear()
+        self.constituents = retained
         if self._bkeys is not None and self._left_padding is not None:
             keep_mx = mx.array(keep)
             self._bkeys = self._bkeys[keep_mx]
@@ -618,9 +924,26 @@ class MergedPagedCacheView:
 
     def _extend_single(self, other):
         max_idx = max(self._bidx, other.offset)
-        flat_k = getattr(other, "_flat_keys", None)
-        flat_v = getattr(other, "_flat_values", None)
-        other_len = flat_k.shape[2] if flat_k is not None else 0
+        if other.offset > 0:
+            try:
+                other_k, other_v = other.state
+                other_len = other_k.shape[2]
+            except Exception as e:
+                raise RuntimeError(
+                    "paged_kv extend cannot materialize positive history "
+                    f"request={getattr(other, 'request_id', '?')} "
+                    f"offset={other.offset}: {e}"
+                ) from e
+            if other_len < other.offset or other_v.shape[2] < other.offset:
+                raise RuntimeError(
+                    "paged_kv extend cannot materialize positive history "
+                    f"request={getattr(other, 'request_id', '?')} "
+                    f"offset={other.offset} "
+                    f"state_lengths={other_len}/{other_v.shape[2]}"
+                )
+        else:
+            other_k, other_v = None, None
+            other_len = 0
         L1 = self._bkeys.shape[2] if self._bkeys is not None else 0
         max_size = max(L1, max_idx, other_len)
         if self._bkeys is None:
@@ -650,10 +973,10 @@ class MergedPagedCacheView:
             right = max_size - other_len - left
             if right < 0:
                 right = 0
-            if flat_k is not None and other_len > 0:
+            if other_k is not None and other_len > 0:
                 pw = [(0, 0), (0, 0), (left, right), (0, 0)]
-                nk = mx.pad(flat_k[..., :other_len, :], pw)
-                nv = mx.pad(flat_v[..., :other_len, :], pw)
+                nk = mx.pad(other_k[..., :other_len, :], pw)
+                nv = mx.pad(other_v[..., :other_len, :], pw)
             else:
                 nk = mx.zeros((1, H, max_size, Dk), dtype=dt)
                 nv = mx.zeros((1, H, max_size, Dv), dtype=dt)
@@ -717,6 +1040,8 @@ class MergedPagedCacheView:
             c._flat_values = mx.contiguous(
                 self._bvalues[idx : idx + 1, :, lp : self._bidx, :]
             )
+            if getattr(c.pool, "_cow_enabled", False):
+                c.state = (c._flat_keys, c._flat_values)
             c.offset = self._bidx - lp
         return c
 
@@ -948,6 +1273,7 @@ class FusionPagedRequestCache:
         new = cls.__new__(cls)
         new.pool = self.pool
         new.request_id = self.request_id
+        new._registry_generation = getattr(self, "_registry_generation", None)
         new.offset = self.offset
         new._n_kv_heads = self._n_kv_heads
         new._k_head_dim = self._k_head_dim
@@ -963,6 +1289,8 @@ class FusionPagedRequestCache:
         new._flat_keys = self._flat_keys
         new._flat_values = self._flat_values
         new.block_table = list(self.block_table)
+        for block in new.block_table:
+            self.pool.share_block(self.request_id, block)
         logger.debug(
             "paged_kv __deepcopy__ share req=%s blocks=%d",
             self.request_id,
@@ -1049,45 +1377,55 @@ class FusionPagedRequestCache:
         self._k_head_dim = k_head_dim
         self._v_head_dim = v_head_dim
         self._dtype = keys.dtype
-        # D8 (audit): free the old block_table's physical blocks BEFORE
-        # resetting, so they return to the pool free-list. The prior code
-        # cleared block_table=[] and rebuilt free_list full (standalone) or
-        # leaked (pool-shared) — physical block ids were silently lost.
+        # Build replacement ownership before touching the old history. An
+        # exhausted pool must leave the caller's valid cache unchanged.
+        num_blocks_needed = (length + self.pool.block_size - 1) // self.pool.block_size
+        new_blocks: list[int] = []
+        try:
+            for _ in range(num_blocks_needed):
+                new_blocks.append(
+                    self.pool.alloc_block(
+                        self.request_id,
+                        active_ids=(self.pool._active_ids or set()) | {self.request_id},
+                    )
+                )
+            for lb, pb in enumerate(new_blocks):
+                block_start_logical = lb * self.pool.block_size
+                block_end_logical = block_start_logical + self.pool.block_size
+                s_start = max(0, block_start_logical)
+                s_end = min(length, block_end_logical)
+                n = s_end - s_start
+                if n <= 0:
+                    continue
+                pos_start = self._pos_in_block(max(0, block_start_logical))
+                self.pool.keys_pool[pb, ..., pos_start : pos_start + n, :] = keys[
+                    ..., s_start:s_end, :
+                ]
+                self.pool.values_pool[pb, ..., pos_start : pos_start + n, :] = values[
+                    ..., s_start:s_end, :
+                ]
+            # Populate flat buffer from incoming state (for fast fetch).
+            n_steps = (self._flat_step + length - 1) // self._flat_step
+            k_shape = (B, n_kv_heads, n_steps * self._flat_step, k_head_dim)
+            v_shape = (B, n_kv_heads, n_steps * self._flat_step, v_head_dim)
+            new_flat_keys = mx.zeros(k_shape, dtype=keys.dtype)
+            new_flat_values = mx.zeros(v_shape, dtype=values.dtype)
+            new_flat_keys[..., :length, :] = keys
+            new_flat_values[..., :length, :] = values
+        except Exception:
+            for pb in new_blocks:
+                self.pool.free_block(pb, self.request_id)
+            logger.warning(
+                "paged_kv state replacement rolled back request=%s length=%d",
+                self.request_id,
+                length,
+            )
+            raise
         for pb in self.block_table:
             self.pool.free_block(pb, self.request_id)
-        self.block_table = []
-        self.offset = 0
-        # Reset flat buffer and populate from the incoming state.
-        self._flat_keys = None
-        self._flat_values = None
-        num_blocks_needed = (length + self.pool.block_size - 1) // self.pool.block_size
-        for lb in range(num_blocks_needed):
-            pb = self.pool.alloc_block(self.request_id)
-            self.block_table.append(pb)
-        for lb in range(num_blocks_needed):
-            block_start_logical = lb * self.pool.block_size
-            block_end_logical = block_start_logical + self.pool.block_size
-            s_start = max(0, block_start_logical)
-            s_end = min(length, block_end_logical)
-            n = s_end - s_start
-            if n <= 0:
-                continue
-            pb = self.block_table[lb]
-            pos_start = self._pos_in_block(max(0, block_start_logical))
-            self.pool.keys_pool[pb, ..., pos_start : pos_start + n, :] = keys[
-                ..., s_start:s_end, :
-            ]
-            self.pool.values_pool[pb, ..., pos_start : pos_start + n, :] = values[
-                ..., s_start:s_end, :
-            ]
-        # Populate flat buffer from incoming state (for fast fetch).
-        n_steps = (self._flat_step + length - 1) // self._flat_step
-        k_shape = (B, n_kv_heads, n_steps * self._flat_step, k_head_dim)
-        v_shape = (B, n_kv_heads, n_steps * self._flat_step, v_head_dim)
-        self._flat_keys = mx.zeros(k_shape, dtype=keys.dtype)
-        self._flat_values = mx.zeros(v_shape, dtype=values.dtype)
-        self._flat_keys[..., :length, :] = keys
-        self._flat_values[..., :length, :] = values
+        self.block_table = new_blocks
+        self._flat_keys = new_flat_keys
+        self._flat_values = new_flat_values
         self.offset = length
 
     @property
@@ -1156,8 +1494,8 @@ class FusionPagedRequestCache:
         freed = 0
         for pb in self.block_table:
             try:
-                self.pool.free_block(pb, self.request_id)
-                freed += 1
+                if self.pool.free_block(pb, self.request_id):
+                    freed += 1
             except Exception as e:
                 logger.debug("paged_kv free_all free_block phys=%d failed: %s", pb, e)
         self.block_table = []
