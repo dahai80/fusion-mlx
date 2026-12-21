@@ -1964,3 +1964,253 @@ def test_mixed_decode_selection_merges_small_chunk_within_waste_budget():
     selected = _mixed_decode_rows(scheduler)
     assert selected is not None
     assert selected[1] and len(selected[1]) == 1
+
+
+def test_padding_waste_includes_uneven_prefill_row_padding():
+    scheduler = MagicMock()
+    scheduler.config.prefill_step_size = 2048
+    requests = []
+    for rid, remaining in (("r1", 2048), ("r2", 100)):
+        request = Request(
+            request_id=rid,
+            prompt=[1, 2, 3],
+            sampling_params=SamplingParams(max_tokens=4, temperature=0.0),
+        )
+        request.prompt_token_ids = request.prompt
+        state = _PrefillState(
+            request=request,
+            cache=[KVCache()],
+            tokens_remaining=mx.array([list(range(remaining))]),
+            last_token=[3],
+            tokens_processed=0,
+            base_size=0,
+            emitted_boundaries={},
+            boundary_enabled=False,
+            block_size=0,
+            total_length=remaining + 3,
+            sampler=None,
+            sm=None,
+            per_row_lps=[],
+        )
+        requests.append((request, state))
+    scheduler._prefill_states = {r.request_id: s for r, s in requests}
+    scheduler.prefilling = deque(r for r, _ in requests)
+    scheduler.waiting = deque()
+
+    waste = sched_batch._mixed_padding_waste_positions(scheduler, 1)
+    assert waste == (2048 - 1) + (2048 - 2048) + (2048 - 100)
+
+
+def test_padding_waste_fails_visible_on_invalid_step_size():
+    scheduler = MagicMock()
+    scheduler.config.prefill_step_size = "2048"
+    scheduler.prefilling = deque()
+    scheduler.waiting = deque()
+    assert sched_batch._mixed_padding_waste_positions(scheduler, 2) is None
+
+
+def test_run_mixed_prefill_step_abort_does_not_latch_fallback(monkeypatch):
+    from mlx_lm.models.cache import KVCache
+
+    scheduler = MagicMock()
+    scheduler.config.spec_decode = "none"
+    scheduler.config.kv_cache_turboquant = False
+    scheduler._fusion_mixed_fallback = False
+    scheduler._vlm_mtp_active = False
+    scheduler._fusion_mixed_state = None
+    scheduler._fusion_mixed_generation = None
+    request = Request(
+        request_id="abort-race",
+        prompt=[1, 2, 3],
+        sampling_params=SamplingParams(max_tokens=4, temperature=0.0),
+    )
+    request.prompt_token_ids = request.prompt
+    state = _PrefillState(
+        request=request,
+        cache=[KVCache()],
+        tokens_remaining=mx.array([[1, 2, 3]]),
+        last_token=[3],
+        tokens_processed=0,
+        base_size=0,
+        emitted_boundaries={},
+        boundary_enabled=False,
+        block_size=0,
+        total_length=6,
+        sampler=None,
+        sm=None,
+        per_row_lps=[],
+    )
+    scheduler.prefilling = deque([request])
+    scheduler._prefill_states = {request.request_id: state}
+    monkeypatch.setattr(
+        sched_batch,
+        "_mixed_decode_rows",
+        lambda self: (mx.array([[1]]), [KVCache()]),
+    )
+    monkeypatch.setattr(sched_batch, "_mixed_prefill_plan", lambda *a, **k: [])
+
+    def aborted_execute():
+        raise _PrefillAbortedError([], 0)
+
+    with pytest.raises(_PrefillAbortedError):
+        _run_mixed_prefill_step(scheduler, aborted_execute)
+    assert scheduler._fusion_mixed_fallback is False
+
+
+def test_admitted_prefill_with_unsupported_cache_declines_step(monkeypatch):
+    class FakeCache(KVCache):
+        pass
+
+    from mlx_lm.generate import StopSequences
+    from mlx_lm.sample_utils import greedy_sampler
+
+    mx.random.seed(43)
+    model = _tiny_model()
+    real = _cache_from_tokens(model, [1, 3])
+    fake = []
+    for cache in real:
+        replica = FakeCache()
+        replica.keys = cache.keys
+        replica.values = cache.values
+        replica.offset = cache.offset
+        fake.append(replica)
+    scheduler = MagicMock()
+    scheduler.config.prefill_step_size = 2048
+    scheduler.config.max_num_batched_tokens = 65536
+    scheduler.model = MagicMock(return_value=MagicMock())
+    request = Request(
+        request_id="admitted",
+        prompt=[1, 3, 5],
+        sampling_params=SamplingParams(max_tokens=8, temperature=0.0),
+    )
+    request.prompt_token_ids = request.prompt
+    state = _PrefillState(
+        request=request,
+        cache=fake,
+        tokens_remaining=mx.array([[7, 9, 11]]),
+        last_token=[5],
+        tokens_processed=0,
+        base_size=2,
+        emitted_boundaries={},
+        boundary_enabled=False,
+        block_size=0,
+        total_length=6,
+        sampler=greedy_sampler,
+        sm=StopSequences([]),
+        per_row_lps=[],
+    )
+    mixed_state = {
+        "decode_rows": 1,
+        "prefill_tokens": 0,
+        "prefill_rows": [],
+        "prefill_work": [],
+        "completed": [],
+        "scheduled": [],
+    }
+    scheduler._fusion_mixed_state = mixed_state
+    scheduler._prefill_states = {request.request_id: state}
+    scheduler._adaptive_chunk_size = lambda n, **kwargs: n
+    scheduler._memory_limit_bytes = 0
+    monkeypatch.setattr(sched_batch, "_block_drafter_for", lambda model: None)
+    monkeypatch.setattr(sched_batch, "_finish_prefill_chunk", lambda *a, **k: True)
+    scheduler._fusion_mixed_decline_counts = {}
+    scheduler._log_mixed_decline = MagicMock(
+        side_effect=lambda reason, **kw: sched_batch._log_mixed_decline(
+            scheduler, reason, **kw
+        )
+    )
+
+    assert _step_prefill_chunk(scheduler, state, mixed_forward=lambda n: None)
+    assert mixed_state["prefill_rows"] == []
+    assert any(
+        key.startswith("unsupported admitted prefill cache")
+        for key in scheduler._fusion_mixed_decline_counts
+    )
+
+
+def test_mixed_chunk_clamp_keeps_block_alignment(monkeypatch):
+    from mlx_lm.generate import StopSequences
+    from mlx_lm.sample_utils import greedy_sampler
+
+    mx.random.seed(43)
+    model = _tiny_model()
+    cache = _cache_from_tokens(model, [1, 3])
+    scheduler = MagicMock()
+    scheduler.config.prefill_step_size = 2048
+    scheduler.config.max_num_batched_tokens = 65536
+    request = Request(
+        request_id="aligned",
+        prompt=[1, 3, 5],
+        sampling_params=SamplingParams(max_tokens=8, temperature=0.0),
+    )
+    request.prompt_token_ids = request.prompt
+    state = _PrefillState(
+        request=request,
+        cache=cache,
+        tokens_remaining=mx.array([list(range(2048))]),
+        last_token=[5],
+        tokens_processed=0,
+        base_size=2,
+        emitted_boundaries={},
+        boundary_enabled=True,
+        block_size=64,
+        total_length=2051,
+        sampler=greedy_sampler,
+        sm=StopSequences([]),
+        per_row_lps=[],
+    )
+    mixed_state = {
+        "decode_rows": 1,
+        "prefill_tokens": 64000,
+        "prefill_rows": [],
+        "prefill_work": [],
+        "completed": [],
+        "scheduled": [],
+    }
+    scheduler._fusion_mixed_state = mixed_state
+    scheduler._adaptive_chunk_size = lambda n, **kwargs: n
+    scheduler._memory_limit_bytes = 0
+    monkeypatch.setattr(sched_batch, "_block_drafter_for", lambda model: None)
+
+    result = _step_prefill_chunk(scheduler, state, mixed_forward=lambda n: None)
+    assert state.tokens_processed == 1472
+    assert state.tokens_processed % 64 == 0
+    assert mixed_state["prefill_tokens"] == 64000 + 1472
+    assert len(mixed_state["prefill_rows"]) == 1
+    assert result is (state.tokens_remaining.shape[1] == 0)
+
+
+def test_make_mask_guard_rejects_window_and_mismatched_length():
+    mask = object()
+    make_mask = sched_batch._mixed_make_mask_factory(mask, 16)
+    assert make_mask(16) is mask
+    with pytest.raises(RuntimeError):
+        make_mask(8)
+    with pytest.raises(RuntimeError):
+        make_mask(16, window_size=4)
+
+
+def test_kill_switch_env_disables_mixed_decode_rows(monkeypatch):
+    scheduler = MagicMock()
+    scheduler._fusion_mixed_fallback = False
+    scheduler._log_mixed_decline = MagicMock()
+    monkeypatch.setenv("FUSION_MLX_MIXED_PREFILL_DECODE", "0")
+    assert _mixed_decode_rows(scheduler) is None
+    assert any(
+        "FUSION_MLX_MIXED_PREFILL_DECODE" in str(call.args)
+        for call in scheduler._log_mixed_decline.call_args_list
+    )
+
+
+def test_decline_without_merge_possible_is_not_counted():
+    scheduler = MagicMock()
+    scheduler._step_profile = {"mixed_declines": 0}
+    scheduler._fusion_mixed_decline_counts = {}
+    sched_batch._log_mixed_decline(
+        scheduler,
+        "no eligible prefill (prefilling=0 waiting=3)",
+        merge_possible=False,
+    )
+    assert scheduler._step_profile["mixed_declines"] == 0
+    sched_batch._log_mixed_decline(scheduler, "merge cost gate: padding waste")
+    assert scheduler._step_profile["mixed_declines"] == 1

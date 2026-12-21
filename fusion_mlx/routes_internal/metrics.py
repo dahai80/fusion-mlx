@@ -1271,7 +1271,7 @@ def _render_prefix_cache_metrics() -> list[str]:
                     )
                     for name, kind, help_text, value in mixed_metrics:
                         lines.extend(_fmt_metric(name, kind, help_text, value, labels))
-                elif isinstance(prof, dict) and prof.get("mixed_declines"):
+                if isinstance(prof, dict) and prof.get("mixed_declines"):
                     lines.extend(
                         _fmt_metric(
                             "fusion_mlx_sched_mixed_declines_total",

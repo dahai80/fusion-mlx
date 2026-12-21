@@ -808,7 +808,7 @@ def _mixed_prefill_decode_forward(
     try:
         for cache in merged:
             original_make_masks.append(cache.make_mask)
-            cache.make_mask = lambda N, mask=mask, **kwargs: mask
+            cache.make_mask = _mixed_make_mask_factory(mask, max_length)
         logits = model(padded, cache=merged)
     finally:
         for cache, make_mask in zip(merged, original_make_masks):
@@ -839,21 +839,46 @@ def _mixed_prefill_decode_forward(
 _MIXED_MERGE_MAX_WASTE_POSITIONS = 256
 
 
-def _mixed_padding_waste_positions(scheduler, decode_rows: int) -> int:
+def _mixed_make_mask_factory(mask, max_length):
+    # The merged forward precomputes one causal mask for all layers. Any
+    # layer requesting a per-layer windowed mask over a plain KVCache would
+    # silently get wrong attention — fail visibly instead.
+    def _mixed_make_mask(N, **kwargs):
+        if max_length != N:
+            raise RuntimeError(
+                f"mixed forward mask shape mismatch: requested N={N}, "
+                f"expected {max_length}"
+            )
+        if kwargs.get("window_size") is not None:
+            raise RuntimeError("mixed forward cannot honor per-layer window_size masks")
+        return mask
+
+    return _mixed_make_mask
+
+
+def _mixed_padding_waste_positions(scheduler, decode_rows: int) -> int | None:
     step_size = getattr(getattr(scheduler, "config", None), "prefill_step_size", None)
     if not isinstance(step_size, int) or not isinstance(decode_rows, int):
-        return 0
-    max_chunk = 0
+        logger.warning(
+            "mixed merge cost gate unavailable: prefill_step_size=%r "
+            "decode_rows=%r — declining merge (fail-visible)",
+            step_size,
+            decode_rows,
+        )
+        return None
+    chunk_lengths = []
     for request in getattr(scheduler, "prefilling", ()) or ():
         state = scheduler._prefill_states.get(request.request_id)
         if state is None or state.tokens_remaining is None:
             continue
-        remaining = int(state.tokens_remaining.shape[1])
-        max_chunk = max(max_chunk, min(step_size, remaining))
+        chunk_lengths.append(min(step_size, int(state.tokens_remaining.shape[1])))
     for request in getattr(scheduler, "waiting", ()) or ():
-        first_chunk = min(step_size, int(request.num_prompt_tokens) or 0)
-        max_chunk = max(max_chunk, first_chunk)
-    return decode_rows * max(0, max_chunk - 1)
+        chunk_lengths.append(min(step_size, int(request.num_prompt_tokens) or 0))
+    if not chunk_lengths:
+        return decode_rows * max(0, step_size - 1)
+    max_chunk = max(chunk_lengths)
+    prefill_padding = sum(max_chunk - length for length in chunk_lengths)
+    return decode_rows * max(0, max_chunk - 1) + prefill_padding
 
 
 def _mixed_decline_reason(self) -> str | None:
@@ -881,9 +906,15 @@ def _mixed_decline_reason(self) -> str | None:
     return None
 
 
-def _log_mixed_decline(self, reason: str) -> None:
+def _log_mixed_decline(self, reason: str, *, merge_possible: bool = True) -> None:
     from .sched_schedule import _INLINE_PREFILL_TOKEN_LIMIT
 
+    if not merge_possible:
+        # No decode rows or no eligible prefill: there was no merge decision
+        # to make. Counting these would make the counter measure scheduler
+        # steps instead of gate decisions.
+        logger.debug("mixed prefill not applicable: %s", reason)
+        return
     counts = getattr(self, "_fusion_mixed_decline_counts", None)
     if counts is None:
         counts = {}
@@ -907,6 +938,10 @@ def _mixed_decode_rows(self):
 
     from .monkeypatches import _realign_generation_batch_rows
 
+    kill_switch = os.environ.get("FUSION_MLX_MIXED_PREFILL_DECODE", "")
+    if kill_switch.strip().lower() in {"0", "false", "off", "no"}:
+        self._log_mixed_decline("disabled by FUSION_MLX_MIXED_PREFILL_DECODE")
+        return None
     if getattr(self, "_fusion_mixed_fallback", False):
         self._log_mixed_decline("fallback latch set")
         return None
@@ -914,7 +949,9 @@ def _mixed_decode_rows(self):
     generation = getattr(bg, "_generation_batch", None)
     if generation is None or not generation.uids:
         uids = 0 if generation is None else len(generation.uids)
-        self._log_mixed_decline(f"no generation batch (uids={uids})")
+        self._log_mixed_decline(
+            f"no generation batch (uids={uids})", merge_possible=False
+        )
         return None
     model = generation.model
     reason = _mixed_decline_reason(self)
@@ -922,6 +959,9 @@ def _mixed_decode_rows(self):
         self._log_mixed_decline(reason)
         return None
     waste = _mixed_padding_waste_positions(self, len(generation.uids))
+    if waste is None:
+        self._log_mixed_decline("merge cost gate unavailable: invalid scheduler config")
+        return None
     if waste > _MIXED_MERGE_MAX_WASTE_POSITIONS:
         self._log_mixed_decline(
             f"merge cost gate: padding waste {waste} positions exceeds "
@@ -997,7 +1037,8 @@ def _run_mixed_prefill_step(self, execute) -> bool | None:
     ):
         self._log_mixed_decline(
             f"no eligible prefill (prefilling={len(self.prefilling)} "
-            f"waiting={len(self.waiting)})"
+            f"waiting={len(self.waiting)})",
+            merge_possible=False,
         )
         return False
     from mlx_lm.models.cache import KVCache
@@ -1101,6 +1142,15 @@ def _run_mixed_prefill_step(self, execute) -> bool | None:
             get_prefill_tracker().remove(request.request_id)
             self._insert_prefilled_request(request, prefill_state, state["scheduled"])
         return True
+    except _PrefillAbortedError:
+        # An abort race is not a mixed-forward failure: the step-level
+        # handler owns abort cleanup. Latching fallback here would
+        # permanently disable mixed scheduling after one routine cancel.
+        generation = getattr(self, "_fusion_mixed_generation", None)
+        if generation is not None:
+            generation._fusion_mixed_precomputed_logits = None
+        logger.info("mixed prefill step aborted; no fallback latch")
+        raise
     except Exception:
         generation = getattr(self, "_fusion_mixed_generation", None)
         if generation is not None:
@@ -1175,12 +1225,42 @@ def _step_prefill_chunk(
                 - mixed_state["prefill_tokens"]
             )
             n = min(n, remaining_budget, state.tokens_remaining.shape[1])
+            # The mixed budget clamp can truncate a block-rounded chunk to a
+            # non-multiple; round DOWN so tokens_processed stays boundary-
+            # aligned and _finish_prefill_chunk's boundary snapshots keep
+            # firing for this request.
+            if state.boundary_enabled and state.block_size > 0:
+                aligned = (n // state.block_size) * state.block_size
+                if aligned >= 1:
+                    n = aligned
+                else:
+                    logger.warning(
+                        "mixed budget clamp below one block (n=%d block=%d) "
+                        "— boundary alignment deferred",
+                        n,
+                        state.block_size,
+                    )
             if n < 1:
                 return False
 
     chunk = state.tokens_remaining[:, :n]
     if mixed_forward is not None:
+        from mlx_lm.models.cache import KVCache
+
         mixed_state = getattr(self, "_fusion_mixed_state", None)
+        if mixed_state is not None and not all(
+            type(cache) is KVCache for cache in state.cache
+        ):
+            # A request admitted from the waiting queue during this execute()
+            # bypassed the gate-time cache-type check in
+            # _run_mixed_prefill_step; route it through the sequential path
+            # instead of letting an unsupported cache reach the merged
+            # forward (which would TypeError and latch fallback).
+            self._log_mixed_decline(
+                f"unsupported admitted prefill cache req={state.request.request_id} "
+                f"types={sorted({type(c).__name__ for c in state.cache})}"
+            )
+            mixed_state = None
         if mixed_state is not None:
             request_id = state.request.request_id
             uid = state.request.batch_uid

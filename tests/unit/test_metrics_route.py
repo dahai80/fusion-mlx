@@ -769,3 +769,21 @@ def test_mixed_decline_profile_renders_without_mixed_steps(metrics_client, monke
 
     assert 'fusion_mlx_sched_mixed_declines_total{engine="m1"} 7' in body
     assert "fusion_mlx_sched_mixed_steps_total" not in body
+
+
+def test_mixed_declines_render_alongside_mixed_steps(metrics_client, monkeypatch):
+    sched = SimpleNamespace(
+        get_ssd_cache_stats=lambda: {
+            "step_profile": {
+                "decode_steps": 100,
+                "decode_wall_s": 0.75,
+                "mixed_steps": 2,
+                "mixed_declines": 5,
+            },
+        }
+    )
+    _set_pool(monkeypatch, _fake_pool({"m1": _entry(_stub_engine(scheduler=sched))}))
+    body = metrics_client.client.get("/metrics").text
+
+    assert 'fusion_mlx_sched_mixed_steps_total{engine="m1"} 2' in body
+    assert 'fusion_mlx_sched_mixed_declines_total{engine="m1"} 5' in body

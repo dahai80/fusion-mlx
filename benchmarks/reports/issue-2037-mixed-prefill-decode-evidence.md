@@ -46,3 +46,7 @@ Decode requests can emit tokens beyond `max_tokens` (129/130/133 observed on a 1
 - Identical greedy sequences across chunk boundaries / prefix-cache hits / completion / abort / errors / preemption: unit-tested on tiny real models; cross-arm equality on the real model recorded as evidence.
 - Metrics: prefill chunk/token/wall-time and decode-delayed-step metrics kept separate from pure-decode metrics; new `fusion_mlx_sched_mixed_declines_total`.
 - Benchmark reports TTFT, per-token timestamps, median/p95/p99 ITL, max stall, prompt+output tok/s, effective runtime config (`mixed-effective-config.json`).
+
+## Post-review hardening (same day)
+
+Whole-branch review produced 8 fixes, all RED→GREEN: declines metric renders alongside mixed steps (was `elif`, hidden after first mixed step); an abort race no longer permanently latches fallback; waiting-admitted prefills with unsupported cache types route to the sequential path instead of reaching the merged forward; the padding-waste gate now includes uneven prefill-row padding and fails visibly on invalid config; decline counter counts gate decisions only (not decode-only steps); mixed budget clamp keeps block-boundary alignment so boundary KV-resume checkpoints keep firing; the merged-forward mask override fails visibly on per-layer `window_size`/shape mismatches; and `FUSION_MLX_MIXED_PREFILL_DECODE=0` provides an operator kill switch (documented in `docs/config-reference.md`).

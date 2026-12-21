@@ -108,6 +108,8 @@ Splits long prompts into smaller chunks to avoid memory spikes and allow preempt
 
 The 2048-token default bounds each prefill chunk while allowing decode-prioritized mixed forwards on compatible models and caches. Actual chunk size is also capped by the remaining `max_num_batched_tokens` capacity after decode rows are reserved.
 
+Mixed scheduling is default-on with a padding-waste cost gate (merges are declined when decode-row padding waste exceeds 256 positions, falling back to the sequential path). Set environment variable `FUSION_MLX_MIXED_PREFILL_DECODE=0` to disable mixed prefill/decode merging entirely. Declined merges are counted in the `fusion_mlx_sched_mixed_declines_total` metric.
+
 ### TurboQuant KV Cache
 
 4-bit KV cache quantization that reduces memory traffic ~4× for KV reads:
