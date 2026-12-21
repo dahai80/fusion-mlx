@@ -21,6 +21,14 @@ source_of_truth:
 (0.10.89 through 0.10.96 sections below also ship in this release; they were
 changelogged per-version but never tagged or published — PyPI max is 0.10.88.)
 
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| `POST /admin/api/eval/jobs/{job_id}/cancel` returns 202 with the cancelling snapshot immediately (marks the job, cancels the task) instead of blocking until the worker finishes | on | none — clients that polled job status are unaffected; only the cancel response shape/status changed |
+| `/admin/api/operations` lease entries now carry the real `MemoryLeaseManager.snapshot()` key set (`lease_id`, `pid`, `min_gb`, `granted_gb`, `step`, `heartbeat_age_s`, `age_s`); phantom keys (`kind`, `status`, `reserved_gb`, `owner`, `acquired_at`, `heartbeat_at`, `expires_at`, `updated_at`) are gone | on | none — keys were never emitted by the manager |
+| Scheduler init defaults the zone quota on when zones are configured | on | disable the zone quota in config |
+| PPL eval workers run on a dedicated service executor instead of the default thread pool, so heartbeats cannot starve under concurrent jobs | on | none |
 
 ### Added
 - Native macOS app (apps/fusion-mac) surfaces durable real-weight evaluation: the Accuracy screen starts PPL jobs through the server-owned eval contract (POST /admin/api/eval/jobs), polls job snapshots at 2s active / 8s idle cadence, renders lease status, and persists only sanitized results (PPL, NLL/token, token and window counts, job ID) — model/dataset paths and lease data never leave the job snapshot.
@@ -29,6 +37,9 @@ changelogged per-version but never tagged or published — PyPI max is 0.10.88.)
 
 ### Fixed
 - Canvas routes were double-prefixed under `/admin/admin/...` (canvas router carried its own `/admin` prefix while mounted inside the admin router) and GET /admin/canvas returned 500 (`unhashable type: 'dict'`) because the page used the removed `TemplateResponse(name, context)` signature. Routes now mount at `/admin/canvas` and `/admin/api/canvas/graphs*`, and the page uses `TemplateResponse(request, name, context)`. Covered by tests/unit/test_admin_canvas_routes.py.
+- `POST /admin/api/eval/jobs/{job_id}/cancel` awaited the worker task, so the HTTP request blocked until the whole eval finished and the worker was never actually cancelled. The endpoint now marks the job cancelling, cancels the task and returns 202 immediately; completion is observed via the job status poll.
+- PPL eval workers ran on the default thread pool while blocking that pool thread on the heartbeat future, whose coroutine schedules back onto the same pool — with enough concurrent jobs every thread was a blocked worker and heartbeats deadlocked. Workers now run on a dedicated `ServerJobService` executor.
+- `/admin/api/operations` projected a lease shape (`kind`/`status`/`reserved_gb`/`owner`/timestamps) that `MemoryLeaseManager.snapshot()` never emits; the allowlist and the Swift `MemoryLeaseDTO` now mirror the real snapshot keys (fencing token deliberately excluded).
 
 ### Changed
 - Eval DTO maps the production `tokens_evaluated` result key; the app skips managed-server bootstrap under XCTest so test runs never touch production settings.
