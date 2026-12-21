@@ -404,6 +404,8 @@ class TestQwenCoderXmlMatcherBridge:
         ]
         spec = tg.build_tool_grammar_spec(tools, tokenizer)
         assert spec is not None
-        matcher = create_llguidance_matcher(tokenizer, {"grammar": spec, "format": "lark"})
+        matcher = create_llguidance_matcher(
+            tokenizer, {"grammar": spec, "format": "lark"}
+        )
         assert matcher is not None
         assert not matcher.is_error()
