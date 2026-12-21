@@ -54,8 +54,14 @@ def test_no_key_configured_warns_once(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="fusion_mlx.middleware.internal_key"):
         client.get("/v1/chat/completions")
         client.get("/v1/chat/completions")
+    # Count only the throttled request warning: the install-time INFO
+    # line also contains "internal_key" and leaks into caplog when the
+    # root logger is at INFO (e.g. --log-level=INFO or after earlier
+    # tests reconfigure logging).
     warns = [
-        rec for rec in caplog.records if "internal_key" in rec.getMessage().lower()
+        rec
+        for rec in caplog.records
+        if rec.levelno == logging.WARNING and "internal_key" in rec.getMessage().lower()
     ]
     assert warns, "expected a transition-period warning"
     assert len(warns) == 1
