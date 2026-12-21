@@ -21,22 +21,22 @@ def _load_bench_module():
 def test_metric_family_delta_sums_across_engine_labels():
     module = _load_bench_module()
     delta = {
-        'fusion_mlx_sched_mixed_steps_total{engine="a"}': 5.0,
-        'fusion_mlx_sched_mixed_steps_total{engine="/path/a"}': 7.0,
+        'fusion_mlx_sched_mixed_merges_total{engine="a"}': 5.0,
+        'fusion_mlx_sched_mixed_merges_total{engine="/path/a"}': 7.0,
         'fusion_mlx_sched_decode_steps_total{engine="a"}': 100.0,
     }
     assert (
-        module._metric_family_delta(delta, "fusion_mlx_sched_mixed_steps_total") == 12.0
+        module._metric_family_delta(delta, "fusion_mlx_sched_mixed_merges_total") == 12.0
     )
 
 
 def test_metric_family_delta_handles_bare_and_missing_keys():
     module = _load_bench_module()
-    assert module._metric_family_delta({}, "fusion_mlx_sched_mixed_steps_total") == 0.0
+    assert module._metric_family_delta({}, "fusion_mlx_sched_mixed_merges_total") == 0.0
     assert (
         module._metric_family_delta(
-            {"fusion_mlx_sched_mixed_steps_total": 3.0},
-            "fusion_mlx_sched_mixed_steps_total",
+            {"fusion_mlx_sched_mixed_merges_total": 3.0},
+            "fusion_mlx_sched_mixed_merges_total",
         )
         == 3.0
     )
@@ -60,7 +60,7 @@ def _run_record(arm: str, mixed_delta: float) -> dict:
             "token_events": token_events,
         },
         "scheduler_metric_delta": {
-            'fusion_mlx_sched_mixed_steps_total{engine="a"}': mixed_delta,
+            'fusion_mlx_sched_mixed_merges_total{engine="a"}': mixed_delta,
         },
     }
 
@@ -77,7 +77,7 @@ def test_validate_runs_accepts_labeled_mixed_step_delta():
     module._validate_runs(records)
 
 
-def test_validate_runs_rejects_zero_mixed_step_delta():
+def test_validate_runs_rejects_zero_mixed_merge_delta():
     module = _load_bench_module()
     records = {
         "iterations": 1,
@@ -86,7 +86,7 @@ def test_validate_runs_rejects_zero_mixed_step_delta():
             _run_record("sequential", 0.0),
         ],
     }
-    with pytest.raises(RuntimeError, match="no mixed scheduler steps"):
+    with pytest.raises(RuntimeError, match="no mixed merged forwards"):
         module._validate_runs(records)
 
 
@@ -131,13 +131,13 @@ def test_validate_runs_still_rejects_structural_mismatch():
 def test_metric_family_delta_collapses_duplicate_engine_labels():
     module = _load_bench_module()
     delta = {
-        'fusion_mlx_sched_mixed_steps_total{engine="model-id"}': 5.0,
-        'fusion_mlx_sched_mixed_steps_total{engine="/path/snapshot"}': 5.0,
+        'fusion_mlx_sched_mixed_merges_total{engine="model-id"}': 5.0,
+        'fusion_mlx_sched_mixed_merges_total{engine="/path/snapshot"}': 5.0,
         'fusion_mlx_sched_decode_steps_total{engine="model-id"}': 122.0,
         'fusion_mlx_sched_decode_steps_total{engine="/path/snapshot"}': 244.0,
     }
     assert (
-        module._metric_family_delta(delta, "fusion_mlx_sched_mixed_steps_total") == 5.0
+        module._metric_family_delta(delta, "fusion_mlx_sched_mixed_merges_total") == 5.0
     )
     assert (
         module._metric_family_delta(delta, "fusion_mlx_sched_decode_steps_total")
@@ -171,7 +171,7 @@ def test_validate_runs_accepts_sequential_control_with_expected_declines():
     module._validate_runs(records)
 
 
-def test_validate_runs_rejects_sequential_control_with_mixed_steps():
+def test_validate_runs_rejects_sequential_control_with_mixed_merges():
     module = _load_bench_module()
     sequential = _run_record("sequential", 2.0)
     records = {"iterations": 1, "runs": [_run_record("mixed", 3.0), sequential]}
@@ -179,7 +179,7 @@ def test_validate_runs_rejects_sequential_control_with_mixed_steps():
         module._validate_runs(records)
 
 
-def test_validate_runs_rejects_mixed_arm_without_steps_or_declines():
+def test_validate_runs_rejects_mixed_arm_without_merges_or_declines():
     import pytest
 
     module = _load_bench_module()
@@ -187,5 +187,5 @@ def test_validate_runs_rejects_mixed_arm_without_steps_or_declines():
         "iterations": 1,
         "runs": [_run_record("mixed", 0.0), _run_record("sequential", 0.0)],
     }
-    with pytest.raises(RuntimeError, match="no mixed scheduler steps"):
+    with pytest.raises(RuntimeError, match="no mixed merged forwards"):
         module._validate_runs(records)

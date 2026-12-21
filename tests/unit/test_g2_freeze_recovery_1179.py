@@ -226,10 +226,9 @@ class TestCloseTeardownFreshThread:
     def test_close_has_fresh_thread_branch(self):
         ec = _import_engine_core()
         src = inspect.getsource(ec.EngineCore.close)
-        assert "self._engine_dead" in src, (
-            "#1179 Fix C: teardown must bypass the abandoned executor for a "
-            "dead engine"
-        )
+        assert (
+            "self._engine_dead" in src
+        ), "#1179 Fix C: teardown must bypass the abandoned executor for a dead engine"
         assert "threading.Thread" in src
 
     def test_dead_engine_teardown_skips_busy_executor(self):
@@ -248,6 +247,15 @@ class TestCloseTeardownFreshThread:
             def submit(self, fn, *a, **kw):
                 executor_submits.append(fn)
                 raise RuntimeError("executor is shut down")
+
+            # EngineCore.close() calls shutdown(wait=True) on the
+            # compile-cache path when the libmlx clear symbol resolves
+            # (env-conditional, see #2029); the stub must match the
+            # ThreadPoolExecutor surface close() actually uses. No
+            # assertion on it: on machines where the symbol does not
+            # resolve, close() pins the executor immortal instead.
+            def shutdown(self, wait=True):
+                pass
 
         class StubSched:
             paged_ssd_cache_manager = None
@@ -277,13 +285,20 @@ class TestCloseTeardownFreshThread:
             "deep_reset",
         }, "#1179 Fix C: both teardown fns must run for a dead engine"
         for name, thread_name in ran_on.items():
-            assert thread_name.startswith("mlx-teardown-"), (
-                f"#1179 Fix C: {name} must run on a throwaway thread, got "
-                f"{thread_name}"
-            )
-        assert executor_submits == [], (
-            "#1179 Fix C: no submits may go to the abandoned executor when "
-            "the engine is dead"
+            assert thread_name.startswith(
+                "mlx-teardown-"
+            ), f"#1179 Fix C: {name} must run on a throwaway thread, got {thread_name}"
+        # The compile-cache cleanup path submits clear_thread_compile_cache
+        # to the executor when the libmlx clear symbol resolves
+        # (env-conditional, see #2029). Only scheduler teardown work is
+        # forbidden on the abandoned executor; where the symbol does not
+        # resolve, no submit happens at all and this passes trivially.
+        from fusion_mlx.utils.compile_cache import clear_thread_compile_cache
+
+        stray = [fn for fn in executor_submits if fn is not clear_thread_compile_cache]
+        assert stray == [], (
+            "#1179 Fix C: no teardown work may go to the abandoned executor "
+            "when the engine is dead"
         )
 
 

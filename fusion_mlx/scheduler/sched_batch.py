@@ -1120,6 +1120,13 @@ def _run_mixed_prefill_step(self, execute) -> bool | None:
         self._fusion_mixed_step_count = getattr(self, "_fusion_mixed_step_count", 0) + 1
         self._fusion_mixed_decode_tokens = decode_rows
         self._fusion_mixed_prefill_tokens = state["prefill_tokens"]
+        # #2037 phase-1 totals: merged chunks are executed chunked-prefill
+        # chunks too. Wall is tracked per-path (merged wall lives in
+        # mixed_prefill_wall_s), so only chunk/token counts roll up here.
+        _mprof = getattr(self, "_step_profile", None)
+        if _mprof is not None:
+            _mprof["prefill_chunks"] += len(state["prefill_rows"])
+            _mprof["prefill_tokens"] += int(state["prefill_tokens"])
         self._commit_mixed_decode_rows()
         for work in state["prefill_work"]:
             self._record_chunk_transient(
@@ -1321,11 +1328,18 @@ def _step_prefill_chunk(
         try:
             if _PREFILL_PROF:
                 _prof_t0 = time.perf_counter()
+            _metrics_t0 = time.perf_counter()
             out = self.model(chunk, cache=state.cache, **chunk_kwargs)
             eval_targets = [c.state for c in state.cache]
             if capture_slice is not None and getattr(out, "hidden_states", None):
                 eval_targets.extend(out.hidden_states)
             mx.eval(eval_targets)
+            # #2037: executed-chunk counters (wall covers model forward + eval).
+            _prof = getattr(self, "_step_profile", None)
+            if _prof is not None:
+                _prof["prefill_chunks"] += 1
+                _prof["prefill_tokens"] += int(n)
+                _prof["prefill_wall_s"] += time.perf_counter() - _metrics_t0
             if _PREFILL_PROF:
                 logger.info(
                     "prefill-prof chunk=%d model+eval=%.1fms req=%s",
@@ -1577,9 +1591,9 @@ def _maybe_early_tq_convert(self, state: _PrefillState) -> None:
             # runs on 4-bit KV).
             _tq_bits = float(getattr(self, "_turboquant_kv_bits", 0) or 0)
             state.request.kv_cache_quantized_bits = _tq_bits
-            getattr(self, "_tq_quantized_requests", {})[
-                state.request.request_id
-            ] = _tq_bits
+            getattr(self, "_tq_quantized_requests", {})[state.request.request_id] = (
+                _tq_bits
+            )
             logger.warning(
                 "TurboQuant: request %s KV early-converted to %s-bit after "
                 "first chunk (%d layers) — precision affected (#1890)",
@@ -1796,7 +1810,12 @@ def _advance_chunked_prefills(
             here so the engine can surface the failure to the client.
     """
     if not self.prefilling:
+        self._last_step_prefill_chunks = 0
         return
+
+    # #2037: per-step executed-chunk count. The decode branch reads this
+    # after the decode advance to classify mixed steps (see _step_profile).
+    self._last_step_prefill_chunks = 0
 
     # #1706 (Gate W3): a real request landing mid-round must not wait for
     # the whole warm replay burst. Chunked prefill advances states in
@@ -1848,6 +1867,7 @@ def _advance_chunked_prefills(
                 done = self._step_prefill_chunk(state)
             else:
                 done = self._step_prefill_chunk(state, mixed_forward=mixed_forward)
+            self._last_step_prefill_chunks += 1
         except _PrefillAbortedError:
             # Request aborted mid-chunk. Discard state; the abort will
             # be fully processed by _process_pending_aborts() next step.

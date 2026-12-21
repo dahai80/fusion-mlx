@@ -106,9 +106,13 @@ Splits long prompts into smaller chunks to avoid memory spikes and allow preempt
 | `chunked_prefill_tokens` | 2048 | Tokens per chunk (0 = disabled) |
 | `mid_prefill_save_interval` | 8192 | Save cache snapshot every N tokens |
 
+<<<<<<< HEAD
 The 2048-token default bounds each prefill chunk while allowing decode-prioritized mixed forwards on compatible models and caches. Actual chunk size is also capped by the remaining `max_num_batched_tokens` capacity after decode rows are reserved.
 
 Mixed scheduling is default-on with a padding-waste cost gate (merges are declined when decode-row padding waste exceeds 256 positions, falling back to the sequential path). Set environment variable `FUSION_MLX_MIXED_PREFILL_DECODE=0` to disable mixed prefill/decode merging entirely. Declined merges are counted in the `fusion_mlx_sched_mixed_declines_total` metric.
+=======
+The 2048-token default balances between prefill overhead and REALTIME request latency. At 2048 tokens, a 4K prompt takes ~2 chunks, each yielding an interleave point for high-priority requests.
+>>>>>>> origin/main
 
 ### TurboQuant KV Cache
 

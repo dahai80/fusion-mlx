@@ -613,13 +613,29 @@ def __init__(
     self._step_profile: dict[str, float] = {
         "decode_steps": 0,
         "decode_wall_s": 0.0,
+        # #2037: prefill/decode interference accounting. prefill_* cover
+        # every executed chunked-prefill chunk; mixed_steps counts steps
+        # where a decode advance shared the step with at least one executed
+        # prefill chunk, and decode_delayed_wall_s accumulates the decode
+        # wall time of those steps (never reclassified as pure decode).
+        "prefill_chunks": 0,
+        "prefill_tokens": 0,
+        "prefill_wall_s": 0.0,
         "mixed_steps": 0,
+        "decode_delayed_wall_s": 0.0,
+        # merged-forward counter (distinct semantic from mixed_steps:
+        # counts cost-gate-approved merged forwards, not shared steps).
+        "mixed_merges": 0,
         "mixed_wall_s": 0.0,
         "mixed_prefill_tokens": 0,
         "mixed_prefill_wall_s": 0.0,
         "mixed_decode_delay_s": 0.0,
         "mixed_declines": 0,
     }
+    # Number of prefill chunks executed during the current step() call
+    # (0 when none ran or the advance was priority-held). Reset at the top
+    # of each step; read after the decode advance to classify mixed steps.
+    self._last_step_prefill_chunks: int = 0
     self._contention_cv_threshold: float = 0.15
     # Best (lowest) rolling window mean seen so far. Contention is only
     # credible as a multiple of this baseline — CV alone trips on ordinary

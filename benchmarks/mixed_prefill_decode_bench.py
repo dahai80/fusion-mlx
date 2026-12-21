@@ -772,25 +772,28 @@ def _validate_runs(records: dict[str, Any]) -> None:
                     )
                 if result["error"]:
                     raise RuntimeError(f"{arm} {kind}: {result['error']}")
-            mixed_steps = _metric_family_delta(
-                run["scheduler_metric_delta"], "fusion_mlx_sched_mixed_steps_total"
+            mixed_merges = _metric_family_delta(
+                run["scheduler_metric_delta"], "fusion_mlx_sched_mixed_merges_total"
             )
             mixed_declines = _metric_family_delta(
                 run["scheduler_metric_delta"],
                 "fusion_mlx_sched_mixed_declines_total",
             )
-            if arm == "mixed" and mixed_steps <= 0 and mixed_declines <= 0:
+            if arm == "mixed" and mixed_merges <= 0 and mixed_declines <= 0:
                 raise RuntimeError(
-                    "mixed arm performed no mixed scheduler steps and the "
+                    "mixed arm performed no mixed merged forwards and the "
                     "cost gate never evaluated"
                 )
-            if arm == "sequential" and mixed_steps != 0:
+            if arm == "sequential" and mixed_merges != 0:
                 # Declines are expected here: the control arm latches
                 # _fusion_mixed_fallback=True, so every mixed evaluation
                 # declines with "fallback latch set" and the declines counter
-                # records it. A nonzero mixed-steps delta is the real leak.
+                # records it. A nonzero mixed-merges delta is the real leak.
+                # (Phase-1's mixed_steps series intentionally rises here too:
+                # it classifies any step whose decode advance shared the step
+                # with executed prefill chunks, merged or sequential.)
                 raise RuntimeError(
-                    f"sequential control leaked mixed activity: steps={mixed_steps}"
+                    f"sequential control leaked mixed activity: merges={mixed_merges}"
                 )
     divergences = []
     for iteration in range(records["iterations"]):

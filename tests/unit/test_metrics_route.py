@@ -582,13 +582,62 @@ def test_sched_decode_profile_renders_without_prefix_cache(metrics_client, monke
     assert "fusion_mlx_prefix_cache_hits_total" not in body
 
 
-def test_mixed_prefill_profile_renders_separately(metrics_client, monkeypatch):
+def test_sched_prefill_mixed_profile_renders(metrics_client, monkeypatch):
+    """#2037: prefill/mixed counters render when the profile carries them."""
+    sched = SimpleNamespace(
+        get_ssd_cache_stats=lambda: {
+            "step_profile": {
+                "decode_steps": 10,
+                "decode_wall_s": 0.10,
+                "prefill_chunks": 4,
+                "prefill_tokens": 8192,
+                "prefill_wall_s": 2.5,
+                "mixed_steps": 3,
+                "decode_delayed_wall_s": 0.06,
+            },
+        }
+    )
+    _set_pool(monkeypatch, _fake_pool({"m1": _entry(_stub_engine(scheduler=sched))}))
+    body = metrics_client.client.get("/metrics").text
+
+    assert 'fusion_mlx_sched_prefill_chunks_total{engine="m1"} 4' in body
+    assert 'fusion_mlx_sched_prefill_tokens_total{engine="m1"} 8192' in body
+    assert 'fusion_mlx_sched_prefill_wall_seconds{engine="m1"} 2.5' in body
+    assert 'fusion_mlx_sched_mixed_steps_total{engine="m1"} 3' in body
+    assert 'fusion_mlx_sched_decode_delayed_wall_seconds{engine="m1"} 0.06' in body
+
+
+def test_sched_prefill_mixed_profile_absent_when_zero(metrics_client, monkeypatch):
+    """#2037: zero prefill activity emits no prefill/mixed series."""
+    sched = SimpleNamespace(
+        get_ssd_cache_stats=lambda: {
+            "step_profile": {
+                "decode_steps": 10,
+                "decode_wall_s": 0.10,
+                "prefill_chunks": 0,
+                "prefill_tokens": 0,
+                "prefill_wall_s": 0.0,
+                "mixed_steps": 0,
+                "decode_delayed_wall_s": 0.0,
+            },
+        }
+    )
+    _set_pool(monkeypatch, _fake_pool({"m1": _entry(_stub_engine(scheduler=sched))}))
+    body = metrics_client.client.get("/metrics").text
+
+    assert "fusion_mlx_sched_prefill_chunks_total" not in body
+    assert "fusion_mlx_sched_mixed_steps_total" not in body
+
+
+def test_mixed_merges_profile_renders_separately(metrics_client, monkeypatch):
+    """Merged-forward counters render under their own names, independent
+    of phase-1's mixed_steps series."""
     sched = SimpleNamespace(
         get_ssd_cache_stats=lambda: {
             "step_profile": {
                 "decode_steps": 100,
                 "decode_wall_s": 0.75,
-                "mixed_steps": 4,
+                "mixed_merges": 4,
                 "mixed_wall_s": 0.2,
                 "mixed_prefill_tokens": 8192,
                 "mixed_prefill_wall_s": 0.15,
@@ -600,7 +649,7 @@ def test_mixed_prefill_profile_renders_separately(metrics_client, monkeypatch):
     body = metrics_client.client.get("/metrics").text
 
     assert 'fusion_mlx_sched_decode_steps_total{engine="m1"} 100' in body
-    assert 'fusion_mlx_sched_mixed_steps_total{engine="m1"} 4' in body
+    assert 'fusion_mlx_sched_mixed_merges_total{engine="m1"} 4' in body
     assert 'fusion_mlx_sched_mixed_prefill_tokens_total{engine="m1"} 8192' in body
     assert 'fusion_mlx_sched_mixed_prefill_wall_seconds{engine="m1"} 0.15' in body
     assert 'fusion_mlx_sched_mixed_decode_delay_seconds{engine="m1"} 0.2' in body

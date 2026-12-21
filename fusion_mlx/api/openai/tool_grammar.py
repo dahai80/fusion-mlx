@@ -2,22 +2,21 @@
 # Default-on grammar forcing for tool-bearing requests (#1730).
 #
 # For any chat request that carries tools and has no explicit grammar
-# constraint, compile an llguidance structural-tag grammar from the tool
-# definitions so tool-call arguments are emitted as schema-valid JSON
-# instead of degrading to plain text (the #1694 failure mode).
+# constraint, compile an llguidance grammar from the tool definitions so
+# tool-call arguments follow the tokenizer's native tool format.
 #
-# Mechanism: llguidance structural tags - free text until the tokenizer's
-# tool-call start marker appears, then marker + function name (literal per
-# tool) + arguments JSON are constrained and the end marker forced.
-# Composes with compiled_grammar plumbing (GrammarConstraintProcessor ->
-# scheduler). GaaD-style MTP draft merge is a follow-up.
+# Hermes uses structural tags around schema-valid JSON. Qwen Coder uses
+# special-token wrappers and XML function/parameter elements; free-form
+# string values terminate at the parameter delimiter while structured values
+# retain their JSON schema constraints.
 #
-# Scope: Hermes-style markup only - Qwen/Qwen3/Qwen2.5 family. Other
-# markups (minimax XML, gemma4, mistral) are skipped with a log line
+# Other markups (minimax XML, gemma4, mistral) are skipped with a log line
 # rather than constrained with a wrong grammar.
 
+import json
 import logging
 import os
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +24,93 @@ NL = chr(10)
 HERMES_START = "<tool_call>"
 HERMES_END = "</tool_call>"
 STRUCT_END = "}" + NL + HERMES_END
+QWEN_CODER_PARSER = "mlx_lm.tool_parsers.qwen3_coder"
+
+
+def _lark_literal(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _rule_name(value):
+    return re.sub(r"[^A-Za-z0-9_]+", "_", value).strip("_") or "unnamed"
+
+
+def _is_string_schema(schema):
+    if not isinstance(schema, dict):
+        return False
+    schema_type = schema.get("type")
+    if isinstance(schema_type, str):
+        return schema_type in ("string", "enum") or "enum" in schema
+    if isinstance(schema_type, list):
+        return bool(schema_type) and set(schema_type) <= {"string", "null"}
+    return "enum" in schema and all(
+        isinstance(item, str) or item is None for item in schema.get("enum", [])
+    )
+
+
+def _qwen_body_rule(body_rule, schema, value_rule):
+    if _is_string_schema(schema):
+        enum = schema.get("enum")
+        if enum:
+            alternatives = " | ".join(
+                _lark_literal("null" if item is None else str(item)) for item in enum
+            )
+            return f"{body_rule}: ( {alternatives} )"
+        return f"{body_rule}: {value_rule}"
+    return f"{body_rule}: %json {json.dumps(schema, ensure_ascii=False)}"
+
+
+def _build_qwen_coder_grammar(entries):
+    rules = []
+    tool_rules = []
+    for index, (name, params) in enumerate(entries):
+        fn_rule = f"function_{index}_{_rule_name(name)}"
+        properties = params.get("properties")
+        if not isinstance(properties, dict):
+            properties = {}
+        required = params.get("required")
+        if not isinstance(required, list):
+            required = []
+        parameter_refs = []
+        for parameter_name, schema in properties.items():
+            parameter_name = str(parameter_name)
+            rule_name = _rule_name(parameter_name)
+            value_rule = f"{fn_rule}_value_{rule_name}"
+            body_rule = f"{fn_rule}_body_{rule_name}"
+            param_rule = f"{fn_rule}_parameter_{rule_name}"
+            param_open = f"<parameter={parameter_name}>{chr(10)}"
+            param_close = chr(10) + "</parameter>" + chr(10)
+            if _is_string_schema(schema) and not schema.get("enum"):
+                # Free-text values end lazily at the parameter delimiter;
+                # the delimiter lives inside the terminal regex so values
+                # containing '<' or newlines are never truncated.
+                rules.append(f"{value_rule}[lazy]: /(.|\\n)*\\n<\\/parameter>\\n/")
+                rules.append(f"{param_rule}: {_lark_literal(param_open)} {body_rule}")
+            else:
+                rules.append(
+                    f"{param_rule}: {_lark_literal(param_open)}"
+                    f" {body_rule} {_lark_literal(param_close)}"
+                )
+            rules.append(_qwen_body_rule(body_rule, schema, value_rule))
+            if parameter_name in required:
+                parameter_refs.append(param_rule)
+            else:
+                parameter_refs.append(f"{param_rule}?")
+        parameter_seq = " ".join(parameter_refs)
+        if not parameter_seq:
+            parameter_seq = ""
+        fn_open = chr(10) + f"<function={name}>" + chr(10)
+        fn_close = "</function>" + chr(10)
+        rules.append(
+            f"{fn_rule}: {_lark_literal(fn_open)} {parameter_seq} "
+            f"{_lark_literal(fn_close)}"
+        )
+        tool_rules.append(fn_rule)
+    alternatives = " | ".join(tool_rules)
+    rules.append(f"qwen_tool_call: {HERMES_START} ( {alternatives} ) {HERMES_END}")
+    rules.append("start: qwen_tool_call* free_text")
+    rules.append("free_text: /(.|\\n)*/")
+    return "\n".join(rules) + "\n"
 
 
 def tool_grammar_enabled():
@@ -71,6 +157,15 @@ def build_tool_grammar_spec(tools, tokenizer):
     entries = _tool_entries(tools)
     if not entries:
         return None
+    if getattr(tokenizer, "tool_parser", None) is not None:
+        if tokenizer.tool_parser.__module__ == QWEN_CODER_PARSER:
+            spec = _build_qwen_coder_grammar(entries)
+            logger.info(
+                "tool grammar: qwen coder XML grammar compiled for %d tool(s): %s",
+                len(entries),
+                ", ".join(name for name, _ in entries),
+            )
+            return spec
     import llguidance as lg
 
     tags = []

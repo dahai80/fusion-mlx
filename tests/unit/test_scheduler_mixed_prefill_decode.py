@@ -1143,6 +1143,7 @@ def test_scheduler_step_records_mixed_wall_time_not_decode_time(monkeypatch):
     scheduler._deferred_clear_at = 1
     scheduler._deferred_clear_pending = False
     scheduler._step_profile = {
+        "mixed_merges": 0,
         "mixed_steps": 0,
         "mixed_wall_s": 0.0,
         "mixed_prefill_tokens": 0,

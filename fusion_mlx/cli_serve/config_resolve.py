@@ -400,6 +400,14 @@ def _serve_from_model_dir(args):
             "models as text-only BatchedEngine (vision requests will fail)"
         )
 
+    # #2038: capture --prefix-cache/--no-prefix-cache so it can be re-applied
+    # after _sched replaces config.scheduler below. The single-model serve
+    # path (serve_command.py:604) already reads args.prefix_cache into
+    # SchedulerConfig(enable_prefix_cache=...), but the --model-dir discovery
+    # path built ServerConfig with defaults and dropped the flag, so
+    # --no-prefix-cache was silently ignored.
+    _prefix_cache = getattr(args, "prefix_cache", None)
+
     # Profile-driven spec-decode default (#efficiency, PR#1143 follow-up).
     # The single-model serve_command path resolves profile default-on ->
     # auto at line ~702. But start.sh runs in --model-dir discovery mode
@@ -519,6 +527,21 @@ def _serve_from_model_dir(args):
             _sched.boundary_prefix_persist,
         )
     config.scheduler = _sched
+
+    # #2038: apply --prefix-cache/--no-prefix-cache onto both the local
+    # ServerConfig.scheduler (consumed by create_app -> Server.config ->
+    # EnginePool -> BatchedEngine) and the process-wide config singleton
+    # (consumed by /props and other readers). The _SchedCfg(...) constructor
+    # above does not take enable_prefix_cache, so the CLI flag would be
+    # silently dropped without this re-stamp.
+    if _prefix_cache is not None:
+        config.scheduler.enable_prefix_cache = bool(_prefix_cache)
+        _gc = _get_config()
+        _gc.scheduler.enable_prefix_cache = bool(_prefix_cache)
+        logger.info(
+            "prefix_cache from --prefix-cache flag: %s",
+            _prefix_cache,
+        )
 
     logger.info(
         "serve --model-dir=%s host=%s port=%d (multi-model engine-pool server)",

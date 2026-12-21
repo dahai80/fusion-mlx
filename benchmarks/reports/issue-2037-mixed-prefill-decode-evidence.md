@@ -29,7 +29,7 @@ Gate (`_MIXED_MERGE_MAX_WASTE_POSITIONS = 256`, `sched_batch.py::_mixed_padding_
 | max decode stall | 2.142 s | 2.222 s |
 | aggregate tok/s | 1676 | 1613 |
 
-Zero mixed forwards executed in either arm (mixed arm declines logged; `mixed_steps=0` both arms) — differences above are run-to-run noise on an identical code path.
+Zero mixed forwards executed in either arm (mixed arm declines logged; merged-forward counter now `fusion_mlx_sched_mixed_merges_total` after the phase-1 metric-collision ruling — `mixed_steps` is owned by phase-1 interference metrics) — differences above are run-to-run noise on an identical code path.
 
 ## Greedy determinism
 
@@ -50,3 +50,21 @@ Decode requests can emit tokens beyond `max_tokens` (129/130/133 observed on a 1
 ## Post-review hardening (same day)
 
 Whole-branch review produced 8 fixes, all RED→GREEN: declines metric renders alongside mixed steps (was `elif`, hidden after first mixed step); an abort race no longer permanently latches fallback; waiting-admitted prefills with unsupported cache types route to the sequential path instead of reaching the merged forward; the padding-waste gate now includes uneven prefill-row padding and fails visibly on invalid config; decline counter counts gate decisions only (not decode-only steps); mixed budget clamp keeps block-boundary alignment so boundary KV-resume checkpoints keep firing; the merged-forward mask override fails visibly on per-layer `window_size`/shape mismatches; and `FUSION_MLX_MIXED_PREFILL_DECODE=0` provides an operator kill switch (documented in `docs/config-reference.md`).
+
+## Merge note: metric collision with phase-1 (#2037 phase 1, c04a0605)
+
+Main landed phase-1 interference metrics while this branch was in review. Both
+sides incremented `_prof["mixed_steps"]` with different meanings:
+
+- phase-1: steps whose decode advance shared the step with at least one
+  executed prefill chunk (classification, includes sequential interleave).
+- this branch: cost-gate-approved merged-forward count.
+
+Ruling: phase-1 owns `mixed_steps` /
+`fusion_mlx_sched_mixed_steps_total` (shipped on main). This branch's counter
+renamed to `mixed_merges` / `fusion_mlx_sched_mixed_merges_total`. Merged
+forwards also roll their chunk/token counts into phase-1's
+`prefill_chunks`/`prefill_tokens` totals (wall stays per-path: merged wall in
+`mixed_prefill_wall_s`). Bench validation (`_validate_runs`) now keys on
+`fusion_mlx_sched_mixed_merges_total`; phase-1's `mixed_steps` intentionally
+rises in the sequential control arm too, so it cannot detect merges.
