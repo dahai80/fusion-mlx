@@ -606,9 +606,10 @@ class TestSchedulerAddRequest:
         assert request.cached_tokens == 0
         assert request.remaining_tokens == [21, 22, 23, 24]
         assert request.prompt_cache is None
-        scheduler.paged_cache_manager.delete_block_table.assert_called_once_with(
+        scheduler.block_aware_cache.clear_request_entry.assert_called_once_with(
             "req-fallback"
         )
+        scheduler.paged_cache_manager.delete_block_table.assert_not_called()
 
     def test_add_request_exact_cache_hit_rotating_forces_fallback(
         self, mock_model, mock_tokenizer
@@ -643,9 +644,10 @@ class TestSchedulerAddRequest:
         assert request.cached_tokens == 0
         assert request.remaining_tokens == [31, 32, 33, 34]
         assert request.prompt_cache is None
-        scheduler.paged_cache_manager.delete_block_table.assert_called_once_with(
+        scheduler.block_aware_cache.clear_request_entry.assert_called_once_with(
             "req-rotating"
         )
+        scheduler.paged_cache_manager.delete_block_table.assert_not_called()
 
     def test_add_request_under_pressure_skips_hot_cache_preload_and_promotion(
         self, mock_model, mock_tokenizer

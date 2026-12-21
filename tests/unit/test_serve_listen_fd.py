@@ -155,6 +155,8 @@ def _minimal_serve_ns(**overrides):
             argv += ["--port", str(v)]
         elif k == "host":
             argv += ["--host", v]
+        elif k == "prefix_cache_index":
+            argv += ["--prefix-cache-index", v]
     with (
         patch.object(sys, "argv", argv),
         patch.object(cli, "serve_command", side_effect=captured.append),
@@ -193,15 +195,15 @@ def test_run_uvicorn_passes_fd_when_listen_fd_set(monkeypatch):
     _run_uvicorn(sentinel_app, ns, "info")
 
     assert captured_kwargs.get("app") is sentinel_app
-    assert (
-        captured_kwargs.get("fd") == 7
-    ), f"expected fd=7 in uvicorn.run kwargs, got {captured_kwargs!r}"
-    assert (
-        "host" not in captured_kwargs
-    ), f"host must NOT be passed when fd is set, got {captured_kwargs!r}"
-    assert (
-        "port" not in captured_kwargs
-    ), f"port must NOT be passed when fd is set, got {captured_kwargs!r}"
+    assert captured_kwargs.get("fd") == 7, (
+        f"expected fd=7 in uvicorn.run kwargs, got {captured_kwargs!r}"
+    )
+    assert "host" not in captured_kwargs, (
+        f"host must NOT be passed when fd is set, got {captured_kwargs!r}"
+    )
+    assert "port" not in captured_kwargs, (
+        f"port must NOT be passed when fd is set, got {captured_kwargs!r}"
+    )
     assert captured_kwargs.get("log_level") == "info"
     assert captured_kwargs.get("timeout_keep_alive") == 30
 
@@ -236,7 +238,7 @@ def test_run_uvicorn_passes_host_port_when_listen_fd_unset(monkeypatch):
 
 
 @pytest.fixture
-def stub_heavy_serve_deps(monkeypatch):
+def stub_heavy_serve_deps(monkeypatch, tmp_path_factory):
     """Stub the heavyweight prologue of ``serve_command`` so a behavioral
     test can drive it through to the ``uvicorn.run`` call site without
     actually downloading a model, importing mlx, or booting an engine.
@@ -254,6 +256,7 @@ def stub_heavy_serve_deps(monkeypatch):
     serve_command_mod = importlib.import_module("fusion_mlx.cli_serve.serve_command")
     from fusion_mlx import server as server_mod
 
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("fusion-serve-home")))
     monkeypatch.setattr(_version_check, "prompt_upgrade_if_available", lambda: False)
     monkeypatch.setattr(_version_check, "print_staleness_warning_if_any", lambda: None)
     # serve_command resolves these as bare names in fusion_mlx.cli_serve
@@ -334,15 +337,15 @@ def test_serve_command_dispatches_uvicorn_with_fd_when_listen_fd_set(
     ns = _minimal_serve_ns(listen_fd=7)
     cli.serve_command(ns)
 
-    assert (
-        captured.get("fd") == 7
-    ), f"expected fd=7 in the real uvicorn.run call, got {captured!r}"
-    assert (
-        "host" not in captured
-    ), f"host must NOT be passed in the listen-fd branch, got {captured!r}"
-    assert (
-        "port" not in captured
-    ), f"port must NOT be passed in the listen-fd branch, got {captured!r}"
+    assert captured.get("fd") == 7, (
+        f"expected fd=7 in the real uvicorn.run call, got {captured!r}"
+    )
+    assert "host" not in captured, (
+        f"host must NOT be passed in the listen-fd branch, got {captured!r}"
+    )
+    assert "port" not in captured, (
+        f"port must NOT be passed in the listen-fd branch, got {captured!r}"
+    )
     # And the Ready-banner source of truth must be wired up.
     from fusion_mlx.config import get_config
 
@@ -373,6 +376,40 @@ def test_serve_command_dispatches_uvicorn_with_host_port_when_listen_fd_unset(
     assert cfg.bind_host == "127.0.0.1"
     assert cfg.bind_port == port
     assert cfg.bind_listen_fd is None
+
+
+def test_serve_prefix_cache_index_reaches_config_and_banner(
+    stub_heavy_serve_deps, capsys
+):
+    stub_heavy_serve_deps.delenv("FUSION_MLX_PREFIX_CACHE", raising=False)
+    _capture_uvicorn_run(stub_heavy_serve_deps)
+
+    cli.serve_command(
+        _minimal_serve_ns(
+            host="127.0.0.1", port=_free_tcp_port(), prefix_cache_index="radix"
+        )
+    )
+
+    from fusion_mlx.config import get_config
+
+    assert get_config().scheduler.prefix_cache_index == "radix"
+    assert "(index=radix)" in capsys.readouterr().out
+
+
+def test_serve_prefix_cache_env_override_matches_banner(stub_heavy_serve_deps, capsys):
+    stub_heavy_serve_deps.setenv("FUSION_MLX_PREFIX_CACHE", "radix")
+    _capture_uvicorn_run(stub_heavy_serve_deps)
+
+    cli.serve_command(
+        _minimal_serve_ns(
+            host="127.0.0.1", port=_free_tcp_port(), prefix_cache_index="hash"
+        )
+    )
+
+    from fusion_mlx.config import get_config
+
+    assert get_config().scheduler.prefix_cache_index == "hash"
+    assert "(index=radix)" in capsys.readouterr().out
 
 
 def test_serve_command_default_max_tokens_does_not_mutate_args(
@@ -435,9 +472,9 @@ def test_serve_command_skips_port_preflight_when_listen_fd_set(
         # is correctly skipped in the listen-fd branch.
         cli.serve_command(ns)
 
-    assert (
-        captured.get("fd") == 11
-    ), f"expected uvicorn.run(fd=11, ...), got {captured!r}"
+    assert captured.get("fd") == 11, (
+        f"expected uvicorn.run(fd=11, ...), got {captured!r}"
+    )
     assert "host" not in captured
     assert "port" not in captured
 

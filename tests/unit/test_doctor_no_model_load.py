@@ -30,14 +30,6 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Aspirational: fusion_mlx/__init__.py eagerly imports .engines/.server "
-    "(which pull mlx/mlx_lm/mlx_vlm) at package import time, so importing any "
-    "fusion_mlx.* submodule — including the stdlib-only doctor package — "
-    "drags in the heavy machinery via the parent __init__. Holding would "
-    "require a lazy-import refactor of the package __init__; out of scope.",
-)
 def test_doctor_module_does_not_import_engine_or_server():
     """Importing the doctor module must not drag in BatchedEngine,
     mlx.core, vllm_mlx.engine, or the FastAPI server. The old doctor

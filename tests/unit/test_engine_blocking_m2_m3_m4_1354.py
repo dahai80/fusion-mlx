@@ -149,6 +149,9 @@ class _FakeBlockAwareCache:
         self.reconstructed.append(block_table)
         return None
 
+    def clear_request_entry(self, rid):
+        self.cleared.append(rid)
+
     def clear_request_entry_no_free(self, rid):
         self.cleared.append(rid)
 

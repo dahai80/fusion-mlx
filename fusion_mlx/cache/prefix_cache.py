@@ -1981,13 +1981,13 @@ class BlockAwarePrefixCache(CacheManager):
         # blocks survive because the store path holds its own ref.
         entry = self._request_tables.pop(request_id, None)
         if entry:
-            try:
-                self.paged_cache.delete_block_table(request_id)
-            except Exception as e:
-                logger.debug(
-                    f"clear_request_entry: delete_block_table({request_id}) failed: {e}"
-                )
             logger.debug(f"Cleared request entry for {request_id} (blocks retained)")
+        try:
+            self.paged_cache.delete_block_table(request_id)
+        except Exception as e:
+            logger.debug(
+                f"clear_request_entry: delete_block_table({request_id}) failed: {e}"
+            )
 
     def clear_request_entry_no_free(self, request_id: str) -> None:
         # Drop request-table tracking WITHOUT freeing cached blocks. Used by
@@ -1997,17 +1997,16 @@ class BlockAwarePrefixCache(CacheManager):
         # calls delete_block_table -> free_block which double-decrements
         # (release_for_eviction already ran) and removes blocks from the
         # hash index, breaking cross-request prefix caching.
-        entry = self._request_tables.pop(request_id, None)
-        if entry is not None:
-            try:
-                self.paged_cache.detach_request_table(request_id)
-            except Exception as e:
-                logger.debug(
-                    f"clear_request_entry_no_free: detach({request_id}) failed: {e}"
-                )
+        self._request_tables.pop(request_id, None)
+        try:
+            self.paged_cache.detach_request_table(request_id)
+        except Exception as e:
             logger.debug(
-                f"Detached request entry for {request_id} (cached blocks retained)"
+                f"clear_request_entry_no_free: detach({request_id}) failed: {e}"
             )
+        logger.debug(
+            f"Detached request entry for {request_id} (cached blocks retained)"
+        )
 
     def fork_cache(
         self,

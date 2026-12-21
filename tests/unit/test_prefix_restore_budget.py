@@ -103,7 +103,7 @@ class _FakeBlockAwareCache:
         self.reconstruct_called = True
         return self.reconstruct_result
 
-    def clear_request_entry_no_free(self, request_id):
+    def clear_request_entry(self, request_id):
         self.clear_called = True
 
 

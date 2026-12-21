@@ -267,6 +267,7 @@ class _FakeBlockAwareCache:
         self._block_table = block_table
         self._reconstructed = reconstructed
         self.store_calls = []
+        self.cleared = []
 
     def store_cache(
         self,
@@ -290,6 +291,9 @@ class _FakeBlockAwareCache:
 
     def reconstruct_cache(self, block_table, promote_to_hot_cache=False):
         return self._reconstructed
+
+    def clear_request_entry(self, request_id):
+        self.cleared.append(request_id)
 
 
 class _FakePagedCacheManager:
@@ -404,7 +408,8 @@ def test_warm_start_partial_materialization_falls_back(tmp_path) -> None:
         assert _try_prefix_snapshot_warm_start(fake, req) is False
         assert req.prompt_cache is None
         assert req.remaining_tokens is None
-        assert pcm.deleted == ["req-1"]
+        assert bac.cleared == ["req-1"]
+        assert pcm.deleted == []
     finally:
         store.shutdown()
 
@@ -419,7 +424,8 @@ def test_warm_start_reconstruct_none_falls_back(tmp_path) -> None:
         assert _wait_for(store, h, 64)
         req = _request(128)
         assert _try_prefix_snapshot_warm_start(fake, req) is False
-        assert pcm.deleted == ["req-1"]
+        assert bac.cleared == ["req-1"]
+        assert pcm.deleted == []
     finally:
         store.shutdown()
 

@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
 
+from fusion_mlx.cache.paged_cache import PagedCacheManager
+from fusion_mlx.cache.prefix_cache import BlockCacheEntry
 from fusion_mlx.cache.radix_prefix_cache import RadixPrefixCache, _RadixNode
 
 
@@ -212,6 +215,101 @@ def mx():
         pytest.skip("MLX not available")
 
 
+def _make_real_cache():
+    model = MagicMock()
+    model.layers = []
+    paged = PagedCacheManager(
+        block_size=4,
+        max_blocks=16,
+        model_name="test-model",
+        initial_blocks=8,
+    )
+    cache = RadixPrefixCache(model=model, paged_cache_manager=paged)
+    return cache, paged
+
+
+def _close_real_cache(cache):
+    cache._kv_cache._preload_executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _make_cached_request(paged, request_id):
+    table = paged.create_block_table(request_id)
+    block = paged.allocate_block()
+    block.token_count = 4
+    block.block_hash = b"cached-request-block"
+    table.block_ids.append(block.block_id)
+    table.num_tokens = 4
+    paged.increment_ref(block.block_id)
+    return table, block
+
+
+class TestRealRequestLifecycle:
+    def test_post_store_detach_clears_all_tables_without_double_decrement(self):
+        cache, paged = _make_real_cache()
+        try:
+            table, block = _make_cached_request(paged, "post-store")
+            entry = BlockCacheEntry(block_table=table, last_access=time.monotonic())
+            cache._request_tables["post-store"] = entry
+            cache._kv_cache._request_tables["post-store"] = entry
+            ref_before = block.ref_count
+
+            paged.release_for_eviction(table.block_ids)
+            cache.clear_request_entry_no_free("post-store")
+
+            assert block.ref_count == ref_before - 1
+            assert "post-store" not in cache._request_tables
+            assert "post-store" not in cache._kv_cache._request_tables
+            assert "post-store" not in paged.request_tables
+        finally:
+            _close_real_cache(cache)
+
+    def test_abandoned_fetch_clear_releases_refs_and_all_tables(self):
+        cache, paged = _make_real_cache()
+        try:
+            table, block = _make_cached_request(paged, "abandoned")
+            entry = BlockCacheEntry(block_table=table, last_access=time.monotonic())
+            cache._request_tables["abandoned"] = entry
+            ref_before = block.ref_count
+
+            cache.clear_request_entry("abandoned")
+
+            assert block.ref_count == ref_before - 1
+            assert block.ref_count >= 0
+            assert "abandoned" not in cache._request_tables
+            assert "abandoned" not in paged.request_tables
+        finally:
+            _close_real_cache(cache)
+
+    def test_direct_no_free_detach_preserves_refs(self):
+        cache, paged = _make_real_cache()
+        try:
+            table, block = _make_cached_request(paged, "detach-only")
+            entry = BlockCacheEntry(block_table=table, last_access=time.monotonic())
+            cache._request_tables["detach-only"] = entry
+            ref_before = block.ref_count
+
+            cache.clear_request_entry_no_free("detach-only")
+
+            assert block.ref_count == ref_before
+            assert "detach-only" not in cache._request_tables
+            assert "detach-only" not in paged.request_tables
+        finally:
+            _close_real_cache(cache)
+
+    def test_no_ssd_preload_async_returns_completed_future(self):
+        cache, paged = _make_real_cache()
+        try:
+            table, _block = _make_cached_request(paged, "preload")
+
+            assert cache.estimate_restore_bytes(table) == 0
+            future = cache.preload_blocks_async(table)
+
+            assert future.result(timeout=1) == 0
+        finally:
+            paged.delete_block_table("preload")
+            _close_real_cache(cache)
+
+
 class TestInsertAndLookup:
     def test_miss_on_empty(self):
         cache, _ = _make_cache()
@@ -317,6 +415,19 @@ class TestInsertAndLookup:
 
 
 class TestEvictionAndRelease:
+    def test_evict_releases_only_matching_request(self):
+        cache, _ = _make_cache(block_size=4)
+        cache.store_cache("r1", [1, 2, 3, 4], cache_data=[])
+        cache.store_cache("r2", [5, 6, 7, 8], cache_data=[])
+
+        assert cache.evict("r1") is True
+        assert cache.evict("r1") is False
+        assert cache.evict(123) is False
+        assert "r1" not in cache._request_tables
+        assert "r1" not in cache._kv_cache._request_tables
+        assert "r2" in cache._request_tables
+        assert "r2" in cache._kv_cache._request_tables
+
     def test_release_clears_request_table(self):
         cache, _ = _make_cache(block_size=4)
         cache.store_cache("r1", [1, 2, 3, 4], cache_data=[])
@@ -408,6 +519,9 @@ class TestInterfaceParity:
             "release_cache",
             "fork_cache",
             "clear_request_entry",
+            "clear_request_entry_no_free",
+            "preload_blocks_async",
+            "estimate_restore_bytes",
         ):
             assert callable(getattr(cache, meth))
 
