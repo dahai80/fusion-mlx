@@ -24,6 +24,7 @@ enum AdminAPI {
     static let operations       = "\(prefix)/operations"
     static let memoryLimits     = "/api/memory/limits"
     static let evalJobs         = "\(prefix)/eval/jobs"
+    static let evalQuantVariants = "\(prefix)/eval/quant-variants"
     static func evalJobCancel(_ id: String) -> String {
         "\(evalJobs)/\(adapterPath(id))/cancel"
     }
