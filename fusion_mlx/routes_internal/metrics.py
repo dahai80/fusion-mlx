@@ -1235,6 +1235,60 @@ def _render_prefix_cache_metrics() -> list[str]:
                             labels,
                         )
                     )
+                # #2037: prefill/decode interference series. Rendered off
+                # the same profile dict; emitted independently of the
+                # pure-decode block so prefill-only engines still report.
+                if isinstance(prof, dict):
+                    chunks = int(prof.get("prefill_chunks", 0))
+                    if chunks:
+                        prefill_wall = float(prof.get("prefill_wall_s", 0.0))
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_prefill_chunks_total",
+                                "counter",
+                                "Executed chunked-prefill chunks.",
+                                chunks,
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_prefill_tokens_total",
+                                "counter",
+                                "Prefill tokens processed in chunks.",
+                                int(prof.get("prefill_tokens", 0)),
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_prefill_wall_seconds",
+                                "counter",
+                                "Total chunked-prefill wall time.",
+                                prefill_wall,
+                                labels,
+                            )
+                        )
+                    mixed_steps = int(prof.get("mixed_steps", 0))
+                    if mixed_steps:
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_mixed_steps_total",
+                                "counter",
+                                "Steps whose decode advance shared the step with executed prefill chunks.",
+                                mixed_steps,
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_decode_delayed_wall_seconds",
+                                "counter",
+                                "Decode wall time on mixed (prefill-contaminated) steps.",
+                                float(prof.get("decode_delayed_wall_s", 0.0)),
+                                labels,
+                            )
+                        )
                 pc = cstats.get("prefix_cache")
                 if not isinstance(pc, dict):
                     continue
