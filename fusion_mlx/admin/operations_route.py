@@ -127,17 +127,19 @@ def operations_snapshot(
     leases = _safe_public_records(
         _lease_manager.snapshot(),
         {
+            # Mirrors MemoryLeaseManager.snapshot() — keys the manager
+            # actually emits. fencing_token is deliberately excluded.
+            "lease_id",
             "job_id",
-            "kind",
-            "status",
+            "pid",
             "requested_gb",
-            "reserved_gb",
-            "owner",
+            "min_gb",
+            "granted_gb",
+            "step",
             "directive",
-            "acquired_at",
-            "heartbeat_at",
-            "expires_at",
-            "updated_at",
+            "heartbeat_age_s",
+            "age_s",
+            "throttle_ms",
         },
         limit,
     )

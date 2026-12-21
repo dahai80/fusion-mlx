@@ -214,6 +214,30 @@ def test_operations_missing_pool_is_explicitly_unavailable(monkeypatch):
     assert payload["training_active"] is None
 
 
+def test_operations_leases_pass_through_real_manager_snapshot_fields(monkeypatch):
+    # The leases allowlist must match what MemoryLeaseManager.snapshot()
+    # actually emits — a stale allowlist silently drops the fields the
+    # Operations screen renders (lease_id, granted_gb, step, heartbeat age).
+    from fusion_mlx.admin.memory_lease import MemoryLeaseManager
+
+    _GB = 1024**3
+    mgr = MemoryLeaseManager(free_headroom_fn=lambda: 10 * _GB, ttl_s=30)
+    import os as _os
+
+    rec = mgr.acquire("job-ops-1", requested_gb=2.0, min_gb=1.0, pid=_os.getpid())
+    mgr.heartbeat(rec.lease_id, step=7)
+    response = _app(monkeypatch, leases=mgr.snapshot()).get("/api/operations")
+    assert response.status_code == 200
+    leases = response.json()["leases"]
+    assert len(leases) == 1
+    lease = leases[0]
+    for field in ("lease_id", "job_id", "requested_gb", "granted_gb", "step",
+                  "directive", "heartbeat_age_s", "age_s"):
+        assert field in lease, f"operations dropped real lease field {field}"
+    raw = json.dumps(leases)
+    assert "fencing_token" not in raw
+
+
 def test_operations_empty_records_do_not_invent_health(monkeypatch):
     response = _app(monkeypatch, pool=SimpleNamespace(_entries={})).get(
         "/api/operations"

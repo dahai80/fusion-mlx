@@ -1,17 +1,16 @@
 {
   "leases": [
     {
+      "lease_id": "lease-1",
       "job_id": "job-1",
-      "kind": "eval",
-      "status": "running",
+      "pid": 4321,
       "requested_gb": 8.0,
-      "reserved_gb": 8.0,
-      "owner": "admin",
+      "min_gb": 4.0,
+      "granted_gb": 8.0,
+      "step": 12,
       "directive": "RUN",
-      "acquired_at": 100.0,
-      "heartbeat_at": 101.0,
-      "expires_at": 131.0,
-      "updated_at": 101.0
+      "heartbeat_age_s": 0.5,
+      "age_s": 30.0
     }
   ],
   "prefixes": [

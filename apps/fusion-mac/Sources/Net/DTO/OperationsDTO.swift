@@ -112,18 +112,18 @@ struct MemoryLimitsDTO: Decodable, Sendable {
 }
 
 struct MemoryLeaseDTO: Decodable, Identifiable, Sendable {
+    let leaseId: String?
     let jobId: String
-    let kind: String?
-    let status: String?
+    let pid: Int?
     let requestedGb: Double?
-    let reservedGb: Double?
-    let owner: String?
+    let minGb: Double?
+    let grantedGb: Double?
+    let step: Int?
     let directive: String?
-    let acquiredAt: Double?
-    let heartbeatAt: Double?
-    let expiresAt: Double?
-    let updatedAt: Double?
-    var id: String { jobId }
+    let heartbeatAgeS: Double?
+    let ageS: Double?
+    let throttleMs: Int?
+    var id: String { leaseId ?? jobId }
 }
 
 struct PrefixPinDTO: Decodable, Identifiable, Sendable {
