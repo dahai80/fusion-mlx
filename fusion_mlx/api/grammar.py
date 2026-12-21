@@ -353,22 +353,40 @@ def _build_ll_tokenizer(hf_tokenizer, *, vocab_size: int | None = None):
         return cached[1]
 
     ll_tokenizer = None
-    # The llguidance HF bridge requires the raw fast tokenizer; mlx-lm wraps
-    # it in TokenizerWrapper, and grammars referencing wrapper special
-    # tokens fail to compile against the fallback wrapper (#2046 follow-up).
-    bridge_tokenizer = getattr(hf_tokenizer, "_tokenizer", None) or hf_tokenizer
+    # The llguidance HF bridge requires the raw fast tokenizer. Tokenizers
+    # can arrive wrapped more than one level deep (mlx-lm TokenizerWrapper,
+    # and the engine layer may wrap again), so peel _tokenizer layers into
+    # candidate objects and let the bridge pick the first one it accepts —
+    # grammars referencing wrapper-level special tokens fail to compile
+    # against the hand-rolled fallback wrapper (#2046 follow-up).
     if hasattr(lg_hf, "from_tokenizer"):
-        try:
-            ll_tokenizer = lg_hf.from_tokenizer(bridge_tokenizer, n_vocab=vocab_size)
-            logger.info(
-                "llguidance tokenizer built via llguidance.hf (vocab_size=%s)",
-                vocab_size,
-            )
-        except Exception as exc:
+        candidates = [hf_tokenizer]
+        inner = hf_tokenizer
+        for _ in range(4):
+            inner = getattr(inner, "_tokenizer", None)
+            if inner is None:
+                break
+            candidates.append(inner)
+        bridge_exc: Exception | None = None
+        for candidate in candidates:
+            try:
+                ll_tokenizer = lg_hf.from_tokenizer(candidate, n_vocab=vocab_size)
+                logger.info(
+                    "llguidance tokenizer built via llguidance.hf "
+                    "(candidate=%s, vocab_size=%s)",
+                    type(candidate).__name__,
+                    vocab_size,
+                )
+                break
+            except Exception as exc:
+                bridge_exc = exc
+        if ll_tokenizer is None:
             logger.warning(
-                "llguidance.hf.from_tokenizer failed (%s); falling back to the "
-                "hand-rolled tokenizer wrapper",
-                exc,
+                "llguidance.hf.from_tokenizer failed for all %d tokenizer "
+                "candidates (%s); falling back to the hand-rolled tokenizer "
+                "wrapper",
+                len(candidates),
+                bridge_exc,
             )
 
     if ll_tokenizer is None:
