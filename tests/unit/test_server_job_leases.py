@@ -263,9 +263,7 @@ async def test_eval_job_heartbeat_survives_saturated_default_executor(tmp_path):
                 )
                 future.result(timeout=10)
 
-            await worker_loop.run_in_executor(
-                lease.service.worker_executor(), execute
-            )
+            await worker_loop.run_in_executor(lease.service.worker_executor(), execute)
             return {"ok": True}
 
         return _worker(job, lease)
@@ -287,17 +285,13 @@ async def test_eval_job_heartbeat_survives_saturated_default_executor(tmp_path):
                 snapshots = [
                     await eval_route.get_eval_job(i, is_admin=True) for i in ids
                 ]
-                if all(
-                    (s.get("lease") or {}).get("step") == 1 for s in snapshots
-                ):
+                if all((s.get("lease") or {}).get("step") == 1 for s in snapshots):
                     return snapshots
                 await asyncio.sleep(0.01)
 
         await asyncio.wait_for(both_heartbeats(), timeout=5.0)
         for job_id in ids:
-            final = await _wait_for_status(
-                eval_route, job_id, {"succeeded", "failed"}
-            )
+            final = await _wait_for_status(eval_route, job_id, {"succeeded", "failed"})
             assert final["status"] == "succeeded"
     finally:
         await service.shutdown()
