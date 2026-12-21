@@ -209,6 +209,25 @@ _MODEL_PATTERNS: list[tuple[re.Pattern, ModelConfig]] = [
             supports_spec_decode=False,
         ),
     ),
+    # Qwen3.8 uses the same XML tool-call grammar as Qwen3.6. Keep the
+    # family-specific parser ahead of the generic Qwen3 Hermes fallback;
+    # only MoE variants enable the hybrid scheduler path.
+    (
+        re.compile(r"qwen3\.8.*(a3b|a10b|moe)", re.IGNORECASE),
+        ModelConfig(
+            tool_call_parser="qwen3_coder_xml",
+            reasoning_parser="qwen3",
+            is_hybrid=True,
+            supports_spec_decode=False,
+        ),
+    ),
+    (
+        re.compile(r"qwen3\.8", re.IGNORECASE),
+        ModelConfig(
+            tool_call_parser="qwen3_coder_xml",
+            reasoning_parser="qwen3",
+        ),
+    ),
     # Qwen3.6 MoE (A3B / A10B / generic MoE markers) — hybrid
     # GatedDeltaNet + sparse experts, XML tool format. r6-A R6-C1: the
     # earlier bare ``qwen3\.6`` regex also fired on the DENSE 27B variant

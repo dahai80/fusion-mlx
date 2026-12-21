@@ -71,9 +71,32 @@ def snapshot_enabled() -> bool:
     return os.environ.get("FUSION_MLX_ROUTE_SNAPSHOT", "on").lower() != "off"
 
 
+def _route_port() -> int:
+    # Config is authoritative (serve CLI -> ServerConfig). Env is an explicit
+    # consumer override only; never use an unset env to name port-0 artifacts.
+    override = os.environ.get("FUSION_MLX_PORT")
+    if override:
+        try:
+            port = int(override)
+            if 1 <= port <= 65535:
+                return port
+        except ValueError:
+            logger.warning("invalid FUSION_MLX_PORT override: %s", override)
+    try:
+        from ..config import get_config
+
+        return int(getattr(get_config(), "port", 11434))
+    except Exception:
+        logger.debug("route snapshot: config port unavailable", exc_info=True)
+        return 11434
+
+
 def _default_snapshot_path() -> str:
-    port = os.environ.get("FUSION_MLX_PORT", "11434")
-    return f"/tmp/fusion-mlx-route-snapshot-{port}.bin"
+    return f"/tmp/fusion-mlx-route-snapshot-{_route_port()}.bin"
+
+
+def _default_event_path() -> str:
+    return EVENT_SOCK_TPL.format(port=_route_port())
 
 
 class SeqLockShmWriter:
@@ -389,9 +412,7 @@ class RouteSnapshotPublisher:
         self._collector = collector or collect_snapshot
         self._writer = writer
         self._writer_failed = False
-        self._event_path = event_path or EVENT_SOCK_TPL.format(
-            port=os.environ.get("FUSION_MLX_PORT", "0")
-        )
+        self._event_path = event_path or _default_event_path()
         self._events: RouteEventServer | None = None
         self._thread: threading.Thread | None = None
         self._stopped = threading.Event()
@@ -498,8 +519,18 @@ class RouteSnapshotPublisher:
             pool = _server_state.get("engine_pool")
             if pool is None:
                 return set()
-            return {str(mid) for mid in getattr(pool, "_entries", {})}
+            # Public accessor owns loaded/alias semantics and keeps this
+            # collector independent of EnginePool entry-container refactors.
+            accessor = getattr(pool, "get_loaded_model_ids", None)
+            if not callable(accessor):
+                logger.warning(
+                    "route snapshot: EnginePool.get_loaded_model_ids missing; "
+                    "model_reload transitions disabled"
+                )
+                return set()
+            return {str(mid) for mid in accessor()}
         except Exception:
+            logger.exception("route snapshot: failed to read loaded model ids")
             return set()
 
     def stop(self) -> None:

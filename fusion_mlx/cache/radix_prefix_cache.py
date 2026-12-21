@@ -10,8 +10,10 @@ cached KV blocks. Selected via env ``FUSION_MLX_PREFIX_CACHE=radix``.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
+import zlib
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,24 +24,31 @@ from .prefix_cache import BlockAwarePrefixCache, BlockCacheEntry
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(eq=False)
 class _RadixNode:
-    # token-id key for the edge into this node (block-aligned tuple)
+    # token-id key for the edge into this node (block-aligned tuple; the
+    # leading element is the tenant salt for tenant-namespaced nodes, see
+    # issue #2000)
     key: tuple[int, ...] = ()
     # physical block id backing this node's KV, if materialized
     block_id: int | None = None
-    # children keyed by their first token id for O(1) descent
-    children: dict[int, _RadixNode] = field(default_factory=dict)
+    # children keyed by their FULL edge key tuple (first token id, plus the
+    # tenant salt prefix for namespaced nodes) for O(1) descent. Full-tuple
+    # keying lets a salted block and the plain block with the same tokens
+    # coexist as siblings without colliding on a first-token key (#2000).
+    children: dict[tuple[int, ...], _RadixNode] = field(default_factory=dict)
     # parent link + the key under which this node sits in parent.children,
     # so a freed block whose node is now a dead leaf (no block_id, no
     # children) can be unlinked up the trie instead of accumulating
     # forever (E-33). None on the root.
     parent: _RadixNode | None = None
-    parent_key: int | None = None
+    parent_key: tuple[int, ...] | None = None
     # last access epoch for LRU eviction
     last_access: float = 0.0
     # number of cached token positions this node represents
     num_tokens: int = 0
+    # tenant namespace this node belongs to, if tenant-salted (#2000)
+    tenant: str | None = None
 
     def is_leaf(self) -> bool:
         return not self.children
@@ -52,7 +61,21 @@ class RadixPrefixCache:
     engine can swap implementations with no call-site changes: ``fetch_cache``,
     ``store_cache``, ``release_cache``, ``clear_request_entry``, ``fork_cache``,
     ``block_size``.
+
+    Tenant isolation (#2000): when a fetch/store carries ``tenant_id``,
+    blocks beyond the registered shared-prefix head are keyed with a
+    tenant salt, so one tenant can never hit or evict-pollute another
+    tenant's cached prefixes. Registered shared prefixes (static kernel
+    System Prompt, identical bytes across tenants) stay on plain keys and
+    remain globally shared.
     """
+
+    # Scheduler feature probe: this implementation understands the
+    # ``tenant_id`` kwarg on fetch/store (#2000).
+    supports_tenant_namespace = True
+
+    # Env knob: per-tenant cap on salted trie nodes. 0 (default) = unlimited.
+    TENANT_QUOTA_ENV = "FUSION_MLX_TENANT_KV_NODE_QUOTA"
 
     def __init__(
         self,
@@ -97,6 +120,14 @@ class RadixPrefixCache:
         self._node_index: dict[int, _RadixNode] = {}
         self._block_tokens: dict[int, tuple[int, ...]] = {}
         self._block_token_paths: dict[tuple[str, int], tuple[int, ...]] = {}
+        # #2000: exact token-id prefixes that stay globally shared (static
+        # kernel System Prompts registered by the deployment). Sorted at
+        # registration time is unnecessary — longest match is computed per
+        # lookup over a small list.
+        self._shared_prefixes: list[tuple[int, ...]] = []
+        # #2000: tenant -> set of salted nodes owned by that namespace, for
+        # per-tenant quota accounting + LRU eviction.
+        self._tenant_nodes: dict[str, set[_RadixNode]] = {}
 
         self._hits = 0
         self._misses = 0
@@ -145,6 +176,8 @@ class RadixPrefixCache:
                 self._block_token_paths.pop(key, None)
             if node is not None:
                 node.block_id = None
+                if node.tenant is not None:
+                    self._tenant_nodes.get(node.tenant, set()).discard(node)
                 # E-33: prune now-dead nodes up the trie. A node is dead when
                 # it holds no block_id and has no children — it is pure dead
                 # structure. Walk parentward unlinking dead leaves so the trie
@@ -240,6 +273,8 @@ class RadixPrefixCache:
             self._node_index.clear()
             self._block_tokens.clear()
             self._block_token_paths.clear()
+            self._tenant_nodes.clear()
+            self._shared_prefixes.clear()
             self._roots = {"default": _RadixNode(last_access=time.monotonic())}
         self._kv_cache.clear()
         self._hits = 0
@@ -284,7 +319,7 @@ class RadixPrefixCache:
                 return
             nodes = []
             for _start, _end, block_key in self._block_slices(list(tokens)):
-                child = node.children.get(block_key[0])
+                child = node.children.get(block_key)
                 if child is None or child.key != block_key:
                     return
                 nodes.append(child)
@@ -341,6 +376,84 @@ class RadixPrefixCache:
             pins.stats() if pins is not None else {"count": 0, "blocks": 0, "tokens": 0}
         )
 
+    # -------------------------------------------------- tenant namespacing
+
+    def register_shared_prefix(self, tokens: list[int]) -> None:
+        # #2000: register an exact token-id prefix (the static kernel System
+        # Prompt) whose blocks stay on plain, globally shared keys. Only
+        # gateway-controlled deployments should register; registration is
+        # idempotent.
+        key = tuple(tokens)
+        if key and key not in self._shared_prefixes:
+            self._shared_prefixes.append(key)
+            logger.info("radix registered shared prefix: tokens=%d", len(key))
+
+    def _shared_prefix_len(self, tokens: list[int]) -> int:
+        if not self._shared_prefixes or not tokens:
+            return 0
+        best = 0
+        for prefix in self._shared_prefixes:
+            n = len(prefix)
+            if n <= len(tokens) and n > best and tuple(tokens[:n]) == prefix:
+                best = n
+        return best
+
+    @staticmethod
+    def _tenant_salt(tenant_id: str) -> int:
+        # Deterministic in-process salt. The trie is memory-only, so a stable
+        # cross-process hash is not required; crc32 keeps the key tuple small.
+        return zlib.crc32(tenant_id.encode("utf-8"))
+
+    def _tenant_quota(self) -> int:
+        try:
+            return max(0, int(os.environ.get(self.TENANT_QUOTA_ENV, "0") or 0))
+        except ValueError:
+            return 0
+
+    def _evict_tenant_lru(self, tenant_id: str, cap: int) -> int:
+        # Evict this tenant's LRU leaf nodes until under cap. Leaves only, so
+        # no descendant is orphaned. Detaching drops the block_id from the trie
+        # (the node index entry goes too); the underlying block is reclaimed by
+        # the existing paged-cache pressure path. Shared-prefix (plain) nodes
+        # are never members of _tenant_nodes and cannot be evicted here.
+        evicted = 0
+        nodes = self._tenant_nodes.get(tenant_id)
+        if nodes is None:
+            return 0
+        while len(nodes) > cap:
+            leaf = None
+            for node in sorted(nodes, key=lambda n: n.last_access):
+                if node.is_leaf():
+                    leaf = node
+                    break
+            if leaf is None:
+                break
+            if leaf.block_id is not None:
+                self._node_index.pop(leaf.block_id, None)
+                leaf.block_id = None
+            if leaf.parent is not None and leaf.parent_key is not None:
+                if leaf.parent.children.get(leaf.parent_key) is leaf:
+                    del leaf.parent.children[leaf.parent_key]
+            nodes.discard(leaf)
+            leaf.tenant = None
+            evicted += 1
+        if evicted:
+            logger.info(
+                "radix tenant quota evicted %d nodes for tenant (cap=%d)",
+                evicted,
+                cap,
+            )
+        return evicted
+
+    def _block_edge_key(
+        self, block_key: tuple[int, ...], end: int, shared_len: int, salt: int
+    ) -> tuple[int, ...]:
+        # Plain key inside the registered shared head (globally shared across
+        # tenants); salted beyond it (tenant-namespaced, probe-safe).
+        if salt and end > shared_len:
+            return (salt,) + block_key
+        return block_key
+
     # ------------------------------------------------------------------ fetch
 
     def fetch_cache(
@@ -351,11 +464,16 @@ class RadixPrefixCache:
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
         cache_namespace: str = "default",
+        tenant_id: str | None = None,
     ) -> tuple[BlockTable | None, list[int]]:
         if not tokens:
             return None, tokens
 
         _t0 = time.perf_counter()
+        # #2000: namespaced edge keys. salt=0 keeps every edge plain, which
+        # reproduces the legacy (single-tenant) walk exactly.
+        shared_len = self._shared_prefix_len(tokens)
+        salt = self._tenant_salt(tenant_id) if tenant_id else 0
         # P1-1: hold the index lock across the trie walk + refcount/entry
         # mutation so the block-freed callback cannot detach a node we are
         # mid-descent on. No delegation to _kv_cache happens here, so there
@@ -367,8 +485,9 @@ class RadixPrefixCache:
             remaining_after = len(tokens)
 
             for start, end, block_key in self._block_slices(tokens):
-                child = node.children.get(block_key[0])
-                if child is None or child.key != block_key or child.block_id is None:
+                edge_key = self._block_edge_key(block_key, end, shared_len, salt)
+                child = node.children.get(edge_key)
+                if child is None or child.key != edge_key or child.block_id is None:
                     break
                 # Only match blocks whose KV was actually persisted by BlockAware
                 # (block_hash set means a chain hash + SSD entry exist). A node
@@ -430,6 +549,7 @@ class RadixPrefixCache:
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
         cache_namespace: str = "default",
+        tenant_id: str | None = None,
     ) -> BlockTable | None:
         if not tokens:
             return None
@@ -474,6 +594,10 @@ class RadixPrefixCache:
         # Index the returned full-block ids into the radix trie by token-id
         # block key. Only full blocks (floor of token count) are indexed —
         # matching BlockAware's own full-block-only lookup semantics.
+        # #2000: blocks beyond the registered shared head are salted with the
+        # tenant identity so they live in that tenant's namespace only.
+        shared_len = self._shared_prefix_len(tokens)
+        salt = self._tenant_salt(tenant_id) if tenant_id else 0
         with self._cache_lock:
             node = self._root_for(cache_namespace)
             inserted = 0
@@ -481,18 +605,20 @@ class RadixPrefixCache:
             for start, end, block_key in self._block_slices(tokens):
                 if inserted >= full_blocks:
                     break
-                child = node.children.get(block_key[0])
-                if child is None or child.key != block_key:
+                edge_key = self._block_edge_key(block_key, end, shared_len, salt)
+                child = node.children.get(edge_key)
+                if child is None or child.key != edge_key:
                     child = _RadixNode(
-                        key=block_key,
+                        key=edge_key,
                         last_access=self._now(),
                         num_tokens=self.block_size,
+                        tenant=tenant_id if edge_key != block_key else None,
                     )
-                    node.children[block_key[0]] = child
+                    node.children[edge_key] = child
                     # E-33: record parent link so dead leaves can be pruned
                     # in _on_block_freed instead of accumulating forever.
                     child.parent = node
-                    child.parent_key = block_key[0]
+                    child.parent_key = edge_key
 
                 # Attach the block_id BlockAware allocated for this token range.
                 bid = block_table.block_ids[inserted]
@@ -503,6 +629,8 @@ class RadixPrefixCache:
                     self._block_token_paths[(cache_namespace, bid)] = tuple(
                         tokens[: (inserted + 1) * self.block_size]
                     )
+                if child.tenant is not None:
+                    self._tenant_nodes.setdefault(child.tenant, set()).add(child)
                 child.last_access = self._now()
                 node = child
                 inserted += 1
@@ -510,6 +638,12 @@ class RadixPrefixCache:
             self._request_tables[request_id] = BlockCacheEntry(
                 block_table=block_table, last_access=self._now()
             )
+            # #2000: enforce the per-tenant quota AFTER insertion so the cap
+            # bounds steady-state namespace occupancy (LRU leaves evicted).
+            if salt:
+                quota = self._tenant_quota()
+                if quota:
+                    self._evict_tenant_lru(tenant_id, quota)
         logger.debug(
             "radix store req=%s tokens=%d blocks_indexed=%d total_blocks=%d",
             request_id,
@@ -610,7 +744,7 @@ class RadixPrefixCache:
             )
         return pruned
 
-    def get_stats(self) -> dict[str, int]:
+    def get_stats(self) -> dict[str, Any]:
         return {
             "hits": self._hits,
             "misses": self._misses,
@@ -618,4 +752,10 @@ class RadixPrefixCache:
             "tokens_matched": self._tokens_matched_total,
             "tokens_requested": self._tokens_requested_total,
             "nodes": len(self._node_index),
+            # #2000: per-tenant salted-node counts (namespace occupancy).
+            "tenant_nodes": {
+                tenant: len(nodes)
+                for tenant, nodes in self._tenant_nodes.items()
+                if nodes
+            },
         }

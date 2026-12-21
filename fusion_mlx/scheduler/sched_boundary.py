@@ -12,6 +12,7 @@ The scheduler follows vLLM's design with:
 """
 
 import copy
+import inspect
 import logging
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ import mlx.core as mx
 from ..request import Request
 from .helpers import (
     _KNOWN_SLICEABLE_CACHE_TYPES,
+    _tenant_cache_kwargs_for,
 )
 
 # Module-level alias so Scheduler.__init__ can fall back to mlx-lm's default
@@ -39,6 +41,62 @@ except ImportError:
     CacheTypeRegistry = None
     ModelCacheConfig = None
     HAS_CACHE_TYPE_HANDLERS = False
+
+
+# Issue #2021: when the SSD snapshot store is unavailable the fallback
+# retains deep-copied snapshots in RAM. A hybrid model's full-attention
+# layers are CacheList(KVCache, KVCache) — non-sliceable at the top
+# level — so each snapshot's size grows with the context length and
+# per-boundary retention grows quadratically with the prompt (~21.65GB
+# by 88k tokens on Qwen4-35B-A3B-oQ4e-mtp). Keep only the newest
+# in-memory snapshots; preemption recovery resumes from a recent
+# boundary and older intermediates have no consumer that needs them all.
+_MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS = 4
+
+
+def _evict_in_memory_boundary_snapshots(self, request_id: str) -> None:
+    """Bound the in-memory fallback snapshots for one request.
+
+    Keeps the newest ``_MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS`` deep-copied
+    entries plus every prompt-end snapshot. SSD-store markers (None
+    values) are not counted and never evicted.
+    """
+    entries = self._boundary_cache_snapshots.get(request_id)
+    if not entries:
+        return
+    in_memory = sorted(tc for tc, v in entries.items() if v is not None)
+    excess = len(in_memory) - _MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS
+    if excess <= 0:
+        return
+    protected = self._boundary_prompt_end_tcs.get(request_id) or set()
+    evict = [tc for tc in in_memory if tc not in protected][:excess]
+    for tc in evict:
+        del entries[tc]
+    if evict:
+        logger.debug(
+            "Evicted %d old in-memory boundary snapshots for %s "
+            "(kept newest %d): %s",
+            len(evict),
+            request_id,
+            _MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS,
+            evict,
+        )
+
+
+def _discard_prefill_boundary_state(self, request_id: str) -> None:
+    """Drop all boundary-snapshot state for a failed/aborted request.
+
+    The RuntimeError and PrefillMemoryExceededError chunked-prefill
+    handlers release the prefill state and paged blocks but previously
+    left _boundary_cache_snapshots entries behind. A long-prefill
+    request can hold tens of GB of fallback deepcopy snapshots there;
+    without this discard the next request in the same process starts
+    from that inflated baseline (issue #2021: 65.58GB residual after a
+    90k-token prefill abort). Same semantics as the _do_abort_request
+    cleanup at sched_trim.py.
+    """
+    self._boundary_cache_snapshots.pop(request_id, None)
+    self._boundary_prompt_end_tcs.pop(request_id, None)
 
 
 def _cache_list_needs_boundary_snapshot(self, cache_list: list[Any]) -> bool:
@@ -144,6 +202,7 @@ def _on_prefill_boundary_snapshot(
             snapshot_cache
         )
 
+    _evict_in_memory_boundary_snapshots(self, request_id)
     self._boundary_snapshot_required = True
     logger.debug(
         "Captured prefill boundary cache snapshot for %s at %s tokens",
@@ -330,6 +389,7 @@ def _maybe_capture_boundary_snapshot(self, request: Request, uid: int) -> None:
             copy.deepcopy(snapshot_cache)
         )
 
+    _evict_in_memory_boundary_snapshots(self, request.request_id)
     logger.debug(
         f"Captured boundary cache snapshot for {request.request_id} at "
         f"{total_tokens} tokens"
@@ -447,11 +507,24 @@ def _build_cache_from_full_states(
                     meta,
                 )
             else:
-                cache = handler.reconstruct_cache(
-                    {"states": list(state)},
-                    meta,
-                    token_count=token_count,
+                # Composite (CacheList) handlers read sub_states; plain
+                # N-tuple handlers read states. token_count is only passed
+                # to handlers whose reconstruct_cache accepts it (e.g.
+                # SizedArraysCache) — passing it unconditionally raised
+                # TypeError and silently disabled every tail/prefix
+                # warm-start for hybrid models.
+                state_dict = (
+                    {"sub_states": list(state)}
+                    if (class_name == "CacheList")
+                    else {"states": list(state)}
                 )
+                params = inspect.signature(handler.reconstruct_cache).parameters
+                if "token_count" in params:
+                    cache = handler.reconstruct_cache(
+                        state_dict, meta, token_count=token_count
+                    )
+                else:
+                    cache = handler.reconstruct_cache(state_dict, meta)
             # Restore the persisted write cursor (see the offset note in
             # _extract_cache_states). Without this, KV caches rebuilt from
             # over-allocated arrays continue at array length instead of the
@@ -612,6 +685,9 @@ def _try_prefix_snapshot_warm_start(self, request: Request) -> bool:
         model_cache_config=None,
         boundary_snapshots={matched_tc: loaded},
         cache_namespace=getattr(request, "cache_namespace", "default"),
+        **_tenant_cache_kwargs_for(
+            self.block_aware_cache, getattr(request, "tenant_id", None)
+        ),
     )
 
     # Require FULL materialization. A partial block_table (non-sliceable or
@@ -840,6 +916,24 @@ def _validate_cache(self, cache: Any) -> bool:
                 if hasattr(layer_cache, "max_size"):
                     continue  # Valid empty RotatingKVCache (values=None)
                 return False
+            # type() is not isinstance(): bool subclasses int, and a
+            # restored offset=True would slice as offset 1 — silent
+            # wrong-context reuse instead of a clean-prefill fallback.
+            if (
+                type(layer_cache).__name__ == "KVCache"
+                and type(getattr(layer_cache, "offset", None)) is not int
+            ):
+                return False
+            # Any composite layer (.caches holder — CacheList, BatchKVCache,
+            # ...) can carry nested KV offsets corrupted the same way.
+            sub_caches = getattr(layer_cache, "caches", None)
+            if sub_caches:
+                for sub_cache in sub_caches:
+                    if (
+                        type(sub_cache).__name__ == "KVCache"
+                        and type(getattr(sub_cache, "offset", None)) is not int
+                    ):
+                        return False
 
     # Check BatchKVCache structure
     if hasattr(cache, "caches"):

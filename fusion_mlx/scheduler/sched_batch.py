@@ -38,6 +38,7 @@ from .helpers import (
     make_model_prompt_cache,
 )
 from .monkeypatches import _register_uid_rows
+from .sched_boundary import _discard_prefill_boundary_state
 
 # Module-level alias so Scheduler.__init__ can fall back to mlx-lm's default
 # stream when no per-engine stream is provided.
@@ -806,11 +807,18 @@ def _step_prefill_chunk(self, state: _PrefillState) -> bool:
     try:
         if _PREFILL_PROF:
             _prof_t0 = time.perf_counter()
+        _metrics_t0 = time.perf_counter()
         out = self.model(chunk, cache=state.cache, **chunk_kwargs)
         eval_targets = [c.state for c in state.cache]
         if capture_slice is not None and getattr(out, "hidden_states", None):
             eval_targets.extend(out.hidden_states)
         mx.eval(eval_targets)
+        # #2037: executed-chunk counters (wall covers model forward + eval).
+        _prof = getattr(self, "_step_profile", None)
+        if _prof is not None:
+            _prof["prefill_chunks"] += 1
+            _prof["prefill_tokens"] += int(n)
+            _prof["prefill_wall_s"] += time.perf_counter() - _metrics_t0
         if _PREFILL_PROF:
             logger.info(
                 "prefill-prof chunk=%d model+eval=%.1fms req=%s",
@@ -1274,7 +1282,12 @@ def _advance_chunked_prefills(
             here so the engine can surface the failure to the client.
     """
     if not self.prefilling:
+        self._last_step_prefill_chunks = 0
         return
+
+    # #2037: per-step executed-chunk count. The decode branch reads this
+    # after the decode advance to classify mixed steps (see _step_profile).
+    self._last_step_prefill_chunks = 0
 
     # #1706 (Gate W3): a real request landing mid-round must not wait for
     # the whole warm replay burst. Chunked prefill advances states in
@@ -1323,6 +1336,7 @@ def _advance_chunked_prefills(
 
         try:
             done = self._step_prefill_chunk(state)
+            self._last_step_prefill_chunks += 1
         except _PrefillAbortedError:
             # Request aborted mid-chunk. Discard state; the abort will
             # be fully processed by _process_pending_aborts() next step.
@@ -1330,6 +1344,10 @@ def _advance_chunked_prefills(
             continue
         except RuntimeError as e:
             self._prefill_states.pop(rid, None)
+            # Issue #2021: a long-prefill request's fallback deepcopy
+            # snapshots can hold tens of GB — drop them here or the next
+            # request in this process starts from the inflated baseline.
+            _discard_prefill_boundary_state(self, rid)
             if _requeue_prefill_after_metal_kill(self, request, e):
                 continue
             logger.error("Chunked prefill failed for %s: %s", rid, e)
@@ -1361,6 +1379,8 @@ def _advance_chunked_prefills(
             # scheduling loop.
             logger.error("Chunked prefill capacity-exceeded for %s: %s", rid, e)
             self._prefill_states.pop(rid, None)
+            # Issue #2021: drop fallback deepcopy snapshots with the state.
+            _discard_prefill_boundary_state(self, rid)
             self._release_paged_cache_for_request(rid)
             self.requests.pop(rid, None)
             get_prefill_tracker().remove(rid)

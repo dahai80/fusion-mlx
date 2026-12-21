@@ -39,7 +39,7 @@ from ._common import (
     logger,
     router,
 )
-from .chat import _run_chat, _stream_chat
+from .chat import _run_chat, _stream_chat, _tenant_for_request
 
 
 def _legacy_logprobs_from_chat(
@@ -128,6 +128,9 @@ def _chat_dict_to_completion_dict(chat_dict: dict, model: str) -> dict:
         out["usage"] = chat_dict["usage"]
     if chat_dict.get("speculative"):
         out["speculative"] = chat_dict["speculative"]
+    # #2018: execution identity survives the chat→completion remap.
+    if chat_dict.get("execution_identity"):
+        out["execution_identity"] = chat_dict["execution_identity"]
     return out
 
 
@@ -218,6 +221,9 @@ async def _rewrite_chat_stream_to_completion(body_iter: Any, model: str):
             }
             if obj.get("usage"):
                 comp["usage"] = obj["usage"]
+            # #2018: terminal-chunk execution identity survives the remap.
+            if obj.get("execution_identity"):
+                comp["execution_identity"] = obj["execution_identity"]
             yield f"data: {json.dumps(comp, ensure_ascii=False)}\n\n"
 
 
@@ -284,6 +290,12 @@ async def completions(
             model=request.model,
             adapters=request.adapters,
             adapter_id=request.adapter_id,
+            # #2018: forward execution-identity expectations so pinned
+            # completions resolve through the identity-returning wrapper.
+            expected_model_path=request.expected_model_path,
+            expected_snapshot_revision=request.expected_snapshot_revision,
+            expected_engine_generation=request.expected_engine_generation,
+            expected_adapter_sha256=request.expected_adapter_sha256,
             messages=[{"role": "user", "content": request.prompt}],
             max_tokens=request.max_tokens,
             temperature=request.temperature,
@@ -296,7 +308,12 @@ async def completions(
             top_logprobs=max(_lp_n, _top_n) if _want_lp else None,
         )
         if request.stream:
-            sr = await _stream_chat(chat_req, _skip_cap_check=True, principal=principal)
+            sr = await _stream_chat(
+                chat_req,
+                _skip_cap_check=True,
+                principal=principal,
+                tenant_id=_tenant_for_request(http_request),
+            )
             # G-1 (#0912): remap chat-shaped SSE → text-completion shape so
             # ``choices[0].delta.content`` surfaces as ``choices[0].text``.
             if isinstance(sr, StreamingResponse):
@@ -305,7 +322,10 @@ async def completions(
         await acquire_request_slot()
         try:
             result = await _run_chat(
-                chat_req, _skip_cap_check=True, principal=principal
+                chat_req,
+                _skip_cap_check=True,
+                principal=principal,
+                tenant_id=_tenant_for_request(http_request),
             )
         finally:
             release_request_slot()

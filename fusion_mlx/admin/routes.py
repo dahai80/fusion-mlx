@@ -92,6 +92,7 @@ def _refresh_i18n_globals() -> None:
 
 # Sub-routers (split by function for maintainability)
 from .accuracy_bench import router as accuracy_bench_router
+from .adapter_pool_route import router as adapter_pool_router
 from .auth_routes import router as auth_routes_router
 from .bench import router as bench_router
 from .cache_namespaces import router as cache_namespaces_router
@@ -122,11 +123,13 @@ from .settings import router as settings_router
 from .stats import router as stats_router
 from .subkey import router as subkey_router
 from .telemetry_route import router as telemetry_router
+from .terminal_usage_route import router as terminal_usage_router
 from .update_check import router as update_check_router
 
 # Register all sub-routers
 router.include_router(html_router)
 router.include_router(auth_routes_router)
+router.include_router(adapter_pool_router)
 router.include_router(subkey_router)
 router.include_router(grammar_router)
 router.include_router(models_router)
@@ -135,6 +138,7 @@ router.include_router(pool_router)
 router.include_router(prefix_cache_router)
 router.include_router(cache_namespaces_router)
 router.include_router(operations_router)
+router.include_router(terminal_usage_router)
 # #1914 part 3 (#1947): real-weights ppl eval + quant-variant discovery.
 from .eval_route import router as eval_router
 

@@ -21,7 +21,11 @@ from ...exceptions import (
     ModelNotFoundError,
     ModelTooLargeError,
 )
+from ...middleware.tenant import tenant_isolation_enabled
 from ...server_metrics import record_llm_disconnect_cancel, record_llm_metrics
+from ...service.trajectory_pressure import (
+    record_trajectory_turn as _record_trajectory_turn,
+)
 from ...sessions import record_chat_session
 from .._concurrency import concurrency_guarded
 from .._disconnect_guard import handle_disconnect
@@ -47,6 +51,7 @@ from ._common import (
     _messages_for_engine,
     _release_engine,
     _resolve_engine,
+    _resolve_engine_with_identity,
     _select_adapter_path,
     logger,
 )
@@ -324,6 +329,8 @@ async def _stream_chat_generator(
     resume_cached_tokens: int = 0,
     request_id: str | None = None,
     preflight: tuple[list, int] | None = None,
+    tenant_id: str | None = None,
+    execution_identity: dict | None = None,
 ) -> AsyncIterator[str]:
     """Generate SSE events for a streaming chat completion.
 
@@ -515,6 +522,9 @@ async def _stream_chat_generator(
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
             cache_namespace=cache_namespace,
+            # #2000: tenant namespace for the radix prefix cache; None keeps
+            # the legacy globally-shared cache behavior.
+            tenant_id=tenant_id if tenant_isolation_enabled() else None,
         )
         # Prefill-phase keepalive: engine yields nothing before first token,
         # so long prefills left the stream silent past client idle timeouts.
@@ -865,8 +875,6 @@ async def _stream_chat_generator(
         # Final chunk with finish_reason
         _final_prompt = prompt_tokens
         _final_cached = cached_tokens
-        if request.prefix_id:
-            _final_cached = cached_prefix_tokens
         if _ctx_scale_factor is not None:
             _final_prompt = int(prompt_tokens * _ctx_scale_factor)
             _final_cached = int(cached_tokens * _ctx_scale_factor)
@@ -892,6 +900,8 @@ async def _stream_chat_generator(
             cached_prefix_tokens=(cached_prefix_tokens if request.prefix_id else None),
             prefix_id=request.prefix_id,
             cache_namespace=cache_namespace,
+            # #2018: identity rides the terminal chunk only.
+            execution_identity=execution_identity,
         )
         yield _adapter.format_stream_chunk(last_chunk, request, encoder=encoder)
         yield _adapter.format_stream_end(request)
@@ -910,6 +920,15 @@ async def _stream_chat_generator(
             completion_tokens=completion_tokens or 0,
             cached_tokens=cached_tokens or 0,
             principal=principal,
+        )
+        # #1999 slice 1: per-session trajectory accounting for agent
+        # pressure visibility. Session key falls back to the request
+        # principal when the client did not send a session id.
+        _record_trajectory_turn(
+            session_key=getattr(request, "session_id", None) or principal,
+            prompt_tokens=prompt_tokens or 0,
+            completion_tokens=completion_tokens or 0,
+            tool_turn=bool(tool_calls_in_stream),
         )
         try:
             from ...telemetry import emit
@@ -1004,6 +1023,7 @@ async def _stream_chat(
     headers: dict | None = None,
     resume_prompt_cache: list | None = None,
     resume_cached_tokens: int = 0,
+    tenant_id: str | None = None,
 ) -> StreamingResponse:
     """Execute a streaming chat completion.
 
@@ -1026,8 +1046,35 @@ async def _stream_chat(
         getattr(request, "adapter_id", None),
     )
 
-    # Resolve engine first — exceptions propagate to route handler
-    engine = await _resolve_engine(model_name, adapter_path=adapter_path)
+    # #2018: identity-pinned or adapter-bearing requests resolve through
+    # the identity-returning wrapper; mismatches fail closed as 409 BEFORE
+    # the StreamingResponse is constructed (after that, errors degrade into
+    # SSE frames the client may never parse).
+    from ...pool.execution_identity import ExecutionIdentityMismatch
+    from .._engine_helpers import expected_from_request
+
+    identity = None
+    try:
+        expected = expected_from_request(request)
+    except ExecutionIdentityMismatch as exc:
+        raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    if expected is not None or adapter_path:
+        try:
+            engine, identity = await _resolve_engine_with_identity(
+                model_name,
+                adapter_path=adapter_path,
+                expected=expected,
+            )
+        except ExecutionIdentityMismatch as exc:
+            # No release here: get_engine_with_identity owns release
+            # semantics. Pre-check mismatches raise before any lease is
+            # taken and capture failures release exactly once internally,
+            # so releasing again would decrement a concurrent request's
+            # lease (review C1).
+            raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    else:
+        # Resolve engine first — exceptions propagate to route handler
+        engine = await _resolve_engine(model_name, adapter_path=adapter_path)
     if engine is None:
         await _release_engine(model_name, adapter_path=adapter_path)
         # #1087: echo resolved model id (see _run_chat for rationale).
@@ -1107,6 +1154,13 @@ async def _stream_chat(
     }
     _stream_headers.update(_context_budget_headers(engine, preflight[1]))
 
+    # #2018: execution identity as a compact JSON response header so pinning
+    # clients can verify provenance without parsing the SSE body.
+    if identity is not None:
+        _stream_headers["X-Fusion-Execution-Identity"] = json.dumps(
+            identity.to_dict(), separators=(",", ":")
+        )
+
     return StreamingResponse(
         concurrency_guarded(
             _stream_chat_generator(
@@ -1120,6 +1174,10 @@ async def _stream_chat(
                 resume_prompt_cache=resume_prompt_cache,
                 resume_cached_tokens=resume_cached_tokens,
                 preflight=preflight,
+                tenant_id=tenant_id,
+                execution_identity=(
+                    identity.to_dict() if identity is not None else None
+                ),
             )
         ),
         media_type="text/event-stream",

@@ -60,7 +60,7 @@ def _compat_tq_from_cache(cache, bits: float, seed: int = DEFAULT_TURBOQUANT_SEE
                 "falling back to raw state"
             )
             keys, values = cache.state[:2]
-        turbo_cache = TurboQuantKVCache(bits=bits, seed=seed)
+        turbo_cache = turboquant_cache_class(bits)(bits=bits, seed=seed)
         if keys is not None:
             turbo_cache.update_and_fetch(keys, values)
         return turbo_cache
@@ -179,7 +179,67 @@ def _gather_dequantize(cache: TurboQuantKVCache, picked: mx.array):
     return keys.astype(mx.float16), values.astype(mx.float16)
 
 
-class K8V4TurboQuantKVCache(TurboQuantKVCache):
+class _TQPersistenceMixin:
+    # mlx_lm save_prompt_cache persists only type(c).__name__ plus the
+    # state tree, and load_prompt_cache resolves
+    # globals()[class_name].from_state(state). The packed state shapes
+    # alone cannot recover the bit width (head_dim=128/bits=8 and
+    # head_dim=256/bits=4 produce identical packed widths), so the bits
+    # and seed ride as class attributes on the saved class name.
+    _persist_bits = None
+    _persist_seed = 0
+
+    @property
+    def memory_bytes(self) -> int:
+        # Packed working set for prefix-cache memory accounting
+        # (memory_cache._cache_memory_bytes reads .memory_bytes on every
+        # TQ layer). The trimmed quantized state is what is resident.
+        from mlx_vlm.turboquant import _state_nbytes
+
+        return int(_state_nbytes(self.state))
+
+    @classmethod
+    def from_kv_cache(cls, cache, config: TurboQuantConfig) -> TurboQuantKVCache:
+        # Persistence-entry helper: quantize an fp16 KVCache (or any cache
+        # exposing keys_and_values()) into the TQ class matching config.mode.
+        # Routes through make_turboquant_kv_cache so k8v4 selects this
+        # subclass and the #1712 GPU-stream retry applies.
+        #
+        # Persistence contract: save_prompt_cache persists only the class
+        # name plus the state tree, so a cache meant for the prefix-cache
+        # flush must use the default rotation seed (0) — a nonzero seed
+        # changes the codec rotation and cannot be recovered at load.
+        # Every production construction path (scheduler conversion,
+        # memory-cache compression) uses seed=0.
+        return make_turboquant_kv_cache(config.bits, config.mode, seed=0, source=cache)
+
+    @classmethod
+    def from_state(cls, state):
+        # mlx_lm load_prompt_cache contract: globals()[class].from_state(state).
+        # The saved state is the trimmed-to-offset packed 2-tuple, so the
+        # offset is the time axis of the key norms and the codecs rebuild
+        # deterministically from (head_dim, bits, seed) via _rebuild_codecs.
+        keys_state, values_state = state
+        # tree_unflatten loses the NamedTuple type: a saved MSE state comes
+        # back as a plain [norms, indices] list. Re-wrap it so the codec
+        # rebuild and _state_length see the state shape they expect.
+        from mlx_vlm.turboquant import TurboQuantMSEState
+
+        if isinstance(keys_state, list):
+            keys_state = TurboQuantMSEState(*keys_state)
+        if isinstance(values_state, list):
+            values_state = TurboQuantMSEState(*values_state)
+        obj = cls(bits=cls._persist_bits, seed=cls._persist_seed)
+        if keys_state is None:
+            return obj
+        obj.keys = keys_state
+        obj.values = values_state
+        obj.offset = _state_length(keys_state)
+        _rebuild_codecs(obj, keys_state, values_state)
+        return obj
+
+
+class K8V4TurboQuantKVCache(_TQPersistenceMixin, TurboQuantKVCache):
     """k8v4 mode: keys at 8 bits, values at `bits` (4).
 
     The pinned mlx_vlm TurboQuantKVCache carries a single bits knob and
@@ -187,6 +247,9 @@ class K8V4TurboQuantKVCache(TurboQuantKVCache):
     LSA serving: the selection index reads key rows, and the TQ KV probe
     measured top-64 agreement 0.99 at 8-bit keys vs 0.83-0.91 at 4-bit.
     """
+
+    _persist_bits = 4
+    _persist_seed = 0
 
     def __init__(self, bits: float = 4, key_bits: int = 8, seed: int = 0):
         super().__init__(bits=bits, seed=seed)
@@ -214,7 +277,7 @@ def make_turboquant_kv_cache(
     cache = (
         K8V4TurboQuantKVCache(bits=bits, seed=seed)
         if mode == "k8v4"
-        else TurboQuantKVCache(bits=bits, seed=seed)
+        else turboquant_cache_class(bits)(bits=bits, seed=seed)
     )
     if source is not None:
         # mlx-lm >= 0.32 .state returns the raw buffer plus offset; the
@@ -245,6 +308,30 @@ def make_turboquant_kv_cache(
                 with mx.stream(mx.default_stream(mx.gpu)):
                     cache.update_and_fetch(keys, values)
     return cache
+
+
+@functools.lru_cache(maxsize=32)
+def turboquant_cache_class(bits: float) -> type:
+    # Per-bits subclass of the plain vendored TurboQuantKVCache. The class
+    # name is the only channel save_prompt_cache leaves for recovering the
+    # bit width at load (see _TQPersistenceMixin), so every plain-TQ cache
+    # must be created through this factory — an instance of the bare
+    # vendored class saved via save_prompt_cache would reload with the
+    # bits default and silently dequantize at the wrong head_dim.
+    bits = float(bits)
+    name = f"TurboQuantKVCacheB{f'{bits:g}'.replace('.', 'p')}"
+    import mlx_lm.models.cache as _mlx_cache
+
+    existing = _mlx_cache.__dict__.get(name)
+    if existing is not None:
+        return existing
+    cls = type(
+        name,
+        (_TQPersistenceMixin, TurboQuantKVCache),
+        {"_persist_bits": bits, "_persist_seed": 0},
+    )
+    _mlx_cache.__dict__[name] = cls
+    return cls
 
 
 # ---------------------------------------------------------------------------
@@ -678,7 +765,7 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
                 bits=self.bits, key_bits=getattr(self, "key_bits", 8), seed=self.seed
             )
         else:
-            tq = TurboQuantKVCache(bits=self.bits, seed=self.seed)
+            tq = turboquant_cache_class(self.bits)(bits=self.bits, seed=self.seed)
         if self.keys is not None:
             ks = _slice_state_range(self.keys, padding, end)
             vs = _slice_state_range(self.values, padding, end)
@@ -771,3 +858,10 @@ logger.debug(
     "turboquant merge patch applied: TurboQuantKVCache.merge=%s",
     hasattr(TurboQuantKVCache, "merge"),
 )
+
+
+# Register the TQ cache classes in mlx_lm.models.cache globals so
+# load_prompt_cache can resolve entries saved via save_prompt_cache.
+from .turboquant import _register_in_mlx_lm_cache_globals
+
+_register_in_mlx_lm_cache_globals()

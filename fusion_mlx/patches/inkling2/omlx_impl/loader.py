@@ -8,7 +8,11 @@ viewed as MLX ``uint32`` carriers without re-rounding.
 
 from __future__ import annotations
 
+import logging
+
 import mlx.core as mx
+
+logger = logging.getLogger(__name__)
 
 _PREFIX = "model.llm."
 _VISUAL_PREFIX = "model.visual."
@@ -511,6 +515,47 @@ def is_mlx_lm_layout(weights: dict) -> bool:
     return any(k.startswith(_LM_LAYER) for k in weights)
 
 
+# Carrier specs mirrored from model.expert_quant_spec; kept local because
+# loader.py must stay importable without the model module (unit tests).
+_EXPERT_FORMAT_SPECS = {
+    "nvfp4": {"bits": 4, "group_size": 16, "mode": "nvfp4"},
+    "mxfp8": {"bits": 8, "group_size": 32, "mode": "mxfp8"},
+}
+
+
+def _declare_expert_formats(model, formats: dict, out: dict) -> None:
+    """Declare per-tensor expert quantization entries on the model config.
+
+    Source (non-oQ) checkpoints pack the routed experts in NVFP4/MXFP8 while
+    the global quantization block only describes the dense affine tensors.
+    Without a per-tensor entry, mlx-lm's quantization class_predicate falls
+    into infer_quant_config, which cannot recover the format from an
+    already-packed stacked carrier and raises. Mutating
+    ``model.args.quantization`` — the same dict object mlx-lm reads as
+    ``config["quantization"]`` — mirrors what converted oQ checkpoints
+    declare explicitly.
+    """
+    quant_cfg = model.args.quantization
+    if quant_cfg is None:
+        return
+    declared = 0
+    for idx, fmt in formats.items():
+        entry = _EXPERT_FORMAT_SPECS.get(fmt)
+        if entry is None:
+            continue
+        for which in ("w13", "w2"):
+            key = f"model.layers.{idx}.mlp.experts.{which}"
+            if key in quant_cfg or f"{key}.scales" not in out:
+                continue
+            quant_cfg[key] = dict(entry)
+            declared += 1
+    if declared:
+        logger.info(
+            "Declared %d per-tensor Inkling 2 expert quantization entries",
+            declared,
+        )
+
+
 def _lm_layer(d: dict, idx: int, args, spec: dict, out: dict) -> str:
     pre = f"model.layers.{idx}."
     a = "self_attn."
@@ -609,4 +654,5 @@ def sanitize_mlx_lm_weights(model, weights: dict) -> tuple[dict, dict]:
         else:
             raise ValueError(f"Unmapped Inkling 2 tensor: {key}")
     formats = {idx: _lm_layer(d, idx, args, spec, out) for idx, d in per_layer.items()}
+    _declare_expert_formats(model, formats, out)
     return out, formats

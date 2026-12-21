@@ -196,12 +196,14 @@ class OpenAIAdapter(BaseAdapter):
             response.prompt_tokens, response.cached_tokens
         )
         if getattr(response, "prefix_id", None):
-            # Tagged-prefix usage replaces automatic radix accounting and
-            # omits its hit/miss split to avoid mixing two cache domains.
-            _prompt_cache = {
-                "prefix_cache_hit": getattr(response, "prefix_cache_hit", None),
-                "cached_prefix_tokens": getattr(response, "cached_prefix_tokens", None),
-            }
+            # Tagged-prefix fields report the tag-scoped cache domain. The
+            # automatic radix hit/miss split (from cached_tokens) is retained
+            # alongside; only the tag-scoped trio is overridden.
+            _prompt_cache.update(
+                prefix_cache_hit=getattr(response, "prefix_cache_hit", None),
+                cached_prefix_tokens=getattr(response, "cached_prefix_tokens", None),
+                prefix_id=getattr(response, "prefix_id", None),
+            )
         log_prompt_cache_usage(
             request_id=response.request_id or "unknown",
             model=request.model,
@@ -248,7 +250,6 @@ class OpenAIAdapter(BaseAdapter):
                 ),
                 completion_tokens_details=_completion_details,
                 **_prompt_cache,
-                prefix_id=getattr(response, "prefix_id", None),
                 model_load_duration=response.model_load_duration,
                 time_to_first_token=response.time_to_first_token,
                 generation_tokens_per_second=response.generation_tokens_per_second,
@@ -341,6 +342,13 @@ class OpenAIAdapter(BaseAdapter):
             # separately (cached_tokens <= prompt_tokens, uncached is the
             # remainder); reasoning tokens ride completion_tokens_details as
             # a split of completion_tokens, never an addition.
+            _prefix_id = getattr(chunk, "prefix_id", None)
+            if _prefix_id:
+                _prompt_cache.update(
+                    prefix_cache_hit=getattr(chunk, "prefix_cache_hit", None),
+                    cached_prefix_tokens=getattr(chunk, "cached_prefix_tokens", None),
+                    prefix_id=_prefix_id,
+                )
             response.usage = Usage(
                 prompt_tokens=chunk.prompt_tokens,
                 completion_tokens=chunk.completion_tokens,
@@ -349,12 +357,7 @@ class OpenAIAdapter(BaseAdapter):
                     # #1939: serving-side sanity clamp — cached is a split of
                     # the prompt, never larger than it.
                     cached_tokens=min(
-                        (
-                            chunk.cached_prefix_tokens
-                            if chunk.prefix_id
-                            else (chunk.cached_tokens or 0)
-                        )
-                        or 0,
+                        chunk.cached_tokens or 0,
                         chunk.prompt_tokens or 0,
                     ),
                     cache_source=getattr(chunk, "cache_source", None) or None,
@@ -362,13 +365,19 @@ class OpenAIAdapter(BaseAdapter):
                 completion_tokens_details=(
                     # 0 = uncountable/absent split — omit the field rather
                     # than report silent zero reasoning (RFC-012 1a).
-                    CompletionTokensDetails(reasoning_tokens=chunk.reasoning_tokens)
-                    if chunk.reasoning_tokens
+                    # #1939 reopen: reasoning is a split of completion_tokens
+                    # — bounded to 0..completion_tokens after mutation.
+                    CompletionTokensDetails(
+                        reasoning_tokens=min(
+                            max(chunk.reasoning_tokens, 0),
+                            chunk.completion_tokens or 0,
+                        )
+                    )
+                    if chunk.reasoning_tokens and chunk.reasoning_tokens > 0
                     else None
                 ),
                 **_prompt_cache,
                 model_load_duration=chunk.model_load_duration,
-                prefix_id=chunk.prefix_id,
                 time_to_first_token=chunk.time_to_first_token,
                 generation_tokens_per_second=chunk.generation_tokens_per_second,
                 generation_duration=chunk.generation_duration,
@@ -388,6 +397,11 @@ class OpenAIAdapter(BaseAdapter):
             and getattr(chunk, "kv_cache_quantized_bits", None) is not None
         ):
             response.kv_cache_quantized_bits = float(chunk.kv_cache_quantized_bits)
+
+        # #2018: stamp execution identity on the final chunk so streaming
+        # clients see the same provenance the non-streaming body carries.
+        if chunk.is_last and getattr(chunk, "execution_identity", None) is not None:
+            response.execution_identity = chunk.execution_identity
 
         # #1939: exclude_none drops the explicit gpu_wall_seconds=None
         # missing marker; re-insert it on the final usage payload so wire

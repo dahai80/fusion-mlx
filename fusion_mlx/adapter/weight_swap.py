@@ -24,7 +24,9 @@ This mirrors the video DiT in-place inject/remove pattern
 (video/adapters/animatediff.py).
 """
 
+import json
 import logging
+import os
 import time
 
 import mlx.core as mx
@@ -63,6 +65,18 @@ class InPlaceLoRASwap:
         self._adapter_path = adapter_path
         self._applied = False
         self._lora_count = 0
+        self._staged_weights: dict | None = None
+
+    def stage_weights(self) -> None:
+        # Prefetch only immutable adapter tensors; never mutate the shared
+        # model graph outside the per-base apply->infer->restore lock.
+        if self._staged_weights is None:
+            path = os.path.join(self._adapter_path, "adapters.safetensors")
+            self._staged_weights = mx.load(path)
+            mx.eval(*self._staged_weights.values())
+            logger.info(
+                "lora_swap: staged %d tensors from %s", len(self._staged_weights), path
+            )
 
     def apply(self) -> float:
         """Wrap base linears with LoRALinear and load adapter weights.
@@ -72,8 +86,6 @@ class InPlaceLoRASwap:
         if self._applied:
             logger.debug("lora_swap: already applied, no-op")
             return 0.0
-        from mlx_lm.utils import load_adapters
-
         before = _lora_module_count(self._model)
         if before > 0:
             raise RuntimeError(
@@ -81,7 +93,12 @@ class InPlaceLoRASwap:
                 "concurrent in-place swap on one base is forbidden (race)."
             )
         start = time.monotonic()
-        load_adapters(self._model, self._adapter_path)
+        if self._staged_weights is None:
+            from mlx_lm.utils import load_adapters
+
+            load_adapters(self._model, self._adapter_path)
+        else:
+            self._apply_staged_weights()
         mx.eval(self._model.parameters())
         elapsed = time.monotonic() - start
         self._lora_count = _lora_module_count(self._model)
@@ -93,6 +110,39 @@ class InPlaceLoRASwap:
             elapsed * 1000,
         )
         return elapsed
+
+    def _apply_staged_weights(self) -> None:
+        from mlx.utils import tree_flatten
+        from mlx_lm.tuner.utils import linear_to_lora_layers
+
+        config_path = os.path.join(self._adapter_path, "adapter_config.json")
+        with open(config_path) as fid:
+            config = json.load(fid)
+        fine_tune_type = config.get("fine_tune_type", "lora")
+        if fine_tune_type == "full":
+            self._model.load_weights(list(self._staged_weights.items()), strict=False)
+            return
+        linear_to_lora_layers(
+            self._model,
+            config["num_layers"],
+            config["lora_parameters"],
+            use_dora=fine_tune_type == "dora",
+        )
+        leaves = {"lora_a", "lora_b", "m"}
+        allowed = {
+            name: shape
+            for name, shape in tree_flatten(self._model.parameters())
+            if name.rsplit(".", 1)[-1] in leaves
+        }
+        errors = []
+        for name, weight in self._staged_weights.items():
+            if name not in allowed:
+                errors.append(f"{name}: not an adapter parameter")
+            elif weight.shape != allowed[name].shape:
+                errors.append(f"{name}: adapter shape mismatch")
+        if errors:
+            raise ValueError("incompatible adapter tensors: " + "; ".join(errors))
+        self._model.load_weights(list(self._staged_weights.items()), strict=False)
 
     def restore(self) -> float:
         """Remove LoRA layers, restoring the original base linears.

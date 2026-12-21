@@ -423,6 +423,13 @@ class ChatCompletionRequest(BaseModel):
     prefix_id: str | None = Field(default=None, max_length=256)
     # Issue #226: optional client-supplied session id for per-session usage stats.
     session_id: str | None = None
+    # #2018: identity-pinned execution expectations. Any supplied field
+    # activates pinned execution; every supplied value must match the live
+    # resident engine/adapter before generation or the request fails 409.
+    expected_model_path: str | None = None
+    expected_snapshot_revision: str | None = None
+    expected_engine_generation: str | None = None
+    expected_adapter_sha256: str | None = None
 
     @field_validator("top_logprobs")
     @classmethod
@@ -699,6 +706,9 @@ class ChatCompletionResponse(BaseModel):
     # when the request sent no speculative field. Verification of the
     # actual effect is via the spec-decode counters on /stats and /metrics.
     speculative: SpeculativeParams | None = None
+    # #2018: execution identity evidence for identity-pinned or
+    # adapter-bearing requests. Absent (None) for legacy bare requests.
+    execution_identity: dict | None = None
 
 
 # =============================================================================
@@ -714,6 +724,12 @@ class CompletionRequest(BaseModel):
     # ChatCompletionRequest.adapters for routing semantics.
     adapters: str | None = None
     adapter_id: str | None = None
+    # #2018: identity-pinned execution expectations (see
+    # ChatCompletionRequest for semantics).
+    expected_model_path: str | None = None
+    expected_snapshot_revision: str | None = None
+    expected_engine_generation: str | None = None
+    expected_adapter_sha256: str | None = None
     prompt: str | list[str]
     temperature: float | None = Field(None, ge=0.0, le=2.0)
     top_p: float | None = Field(None, ge=0.0, le=1.0)
@@ -872,6 +888,8 @@ class CompletionResponse(BaseModel):
     usage: Usage = Field(default_factory=Usage)
     # #1528: echo of the accepted per-request speculative override.
     speculative: SpeculativeParams | None = None
+    # #2018: execution identity evidence (see ChatCompletionResponse).
+    execution_identity: dict | None = None
 
 
 # =============================================================================
@@ -1019,3 +1037,5 @@ class ChatCompletionChunk(BaseModel):
     # #1890: TurboQuant KV quantization bits applied to this request's cache.
     # Present on the final chunk only; absent (None) = fp16 / not tracked.
     kv_cache_quantized_bits: float | None = None
+    # #2018: execution identity evidence on the terminal chunk only.
+    execution_identity: dict | None = None

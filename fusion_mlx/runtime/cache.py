@@ -90,9 +90,16 @@ def _resolve_memory_aware_cache(engine):
     return getattr(scheduler, "memory_aware_cache", None)
 
 
-async def save_prefix_cache_to_disk(budget_sec: float | None = None) -> None:
+def save_prefix_cache_to_disk(budget_sec: float | None = None) -> None:
+    """Synchronously flush the prefix cache via ``cfg.engine``.
+
+    Blocking by design: callers on the event loop (lifespan shutdown)
+    must route through ``server._shutdown_save_prefix_cache``, which
+    wraps this in ``asyncio.to_thread``. CLI / offline callers call it
+    directly.
+    """
     cfg = get_config()
-    engine = await _get_engine(cfg)
+    engine = getattr(cfg, "engine", None)
     if engine is None:
         return
     # P1-9: guard the absence of save_cache_to_disk the same way as load.
@@ -200,7 +207,13 @@ async def _get_engine(cfg):
 
 def get_cache_dir() -> str:
     cfg = get_config()
-    model_name = cfg.scheduler.model_name or "default"
+    # cfg.scheduler is the production shape; bare model_name supports
+    # embedded/plugin configs that carry no scheduler section.
+    scheduler = getattr(cfg, "scheduler", None)
+    model_name = None
+    if scheduler is not None:
+        model_name = getattr(scheduler, "model_name", None)
+    model_name = model_name or getattr(cfg, "model_name", None) or "default"
     raw = str(model_name)
     safe_name = (
         raw.replace("/", "--").replace("\\", "--").replace("..", "--").lstrip(".")
@@ -208,5 +221,5 @@ def get_cache_dir() -> str:
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
     leaf = f"{safe_name}--{digest}"
     return os.path.join(
-        os.path.expanduser("~"), ".cache", "fusion-mlx", "prefix_cache", leaf
+        os.path.expanduser("~"), ".cache", "rapid-mlx", "prefix_cache", leaf
     )

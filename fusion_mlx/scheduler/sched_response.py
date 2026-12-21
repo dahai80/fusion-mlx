@@ -731,6 +731,7 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                     cache_namespace=getattr(
                                         request, "cache_namespace", "default"
                                     ),
+                                    tenant_id=getattr(request, "tenant_id", None),
                                 )
                             except BaseException:
                                 if gate is not None:
@@ -756,6 +757,7 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                 cache_namespace=getattr(
                                     request, "cache_namespace", "default"
                                 ),
+                                tenant_id=getattr(request, "tenant_id", None),
                             )
                         logger.debug(
                             f"Submitted async store_cache for {request_id} "

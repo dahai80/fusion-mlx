@@ -759,6 +759,52 @@ def _render_queue_metrics() -> list[str]:
             training_active,
         )
     )
+    # #1999 slice 1: per-session agent trajectory accounting. Long-horizon
+    # tool-using sessions keep the majority of resident context as
+    # trajectory + observation tokens; these gauges make them visible to
+    # pressure accounting the way #1943 made training jobs visible. An
+    # explicit 0 when the registry is empty so the series never gaps.
+    try:
+        from ..service.trajectory_pressure import REGISTRY as _traj_registry
+
+        _traj = _traj_registry.snapshot()
+    except Exception:
+        logger.debug("trajectory pressure registry unavailable", exc_info=True)
+        _traj = {}
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_agent_trajectory_sessions",
+            "gauge",
+            "Active agent sessions tracked by the #1999 trajectory registry.",
+            int(_traj.get("sessions", 0)),
+        )
+    )
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_agent_trajectory_output_tokens_total",
+            "gauge",
+            "Sum of completion tokens across tracked agent sessions (#1999).",
+            int(_traj.get("output_tokens_total", 0)),
+        )
+    )
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_agent_trajectory_tool_tokens_total",
+            "gauge",
+            "Completion tokens emitted on tool-call turns (#1999): the "
+            "serving-side observation-driven share.",
+            int(_traj.get("tool_turn_tokens_total", 0)),
+        )
+    )
+    lines.extend(
+        _fmt_metric(
+            "fusion_mlx_agent_trajectory_tool_share",
+            "gauge",
+            "tool_turn_tokens_total / output_tokens_total across tracked "
+            "sessions (#1999); 0 when no output.",
+            round(float(_traj.get("tool_share", 0.0)), 6),
+        )
+    )
     # #1975: fencing-token rejections on lease-guarded mutations (adapter
     # hot-load/unload). A nonzero value means a holder whose lease died
     # kept mutating state and was refused — fail-closed worked.
@@ -1189,6 +1235,60 @@ def _render_prefix_cache_metrics() -> list[str]:
                             labels,
                         )
                     )
+                # #2037: prefill/decode interference series. Rendered off
+                # the same profile dict; emitted independently of the
+                # pure-decode block so prefill-only engines still report.
+                if isinstance(prof, dict):
+                    chunks = int(prof.get("prefill_chunks", 0))
+                    if chunks:
+                        prefill_wall = float(prof.get("prefill_wall_s", 0.0))
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_prefill_chunks_total",
+                                "counter",
+                                "Executed chunked-prefill chunks.",
+                                chunks,
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_prefill_tokens_total",
+                                "counter",
+                                "Prefill tokens processed in chunks.",
+                                int(prof.get("prefill_tokens", 0)),
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_prefill_wall_seconds",
+                                "counter",
+                                "Total chunked-prefill wall time.",
+                                prefill_wall,
+                                labels,
+                            )
+                        )
+                    mixed_steps = int(prof.get("mixed_steps", 0))
+                    if mixed_steps:
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_mixed_steps_total",
+                                "counter",
+                                "Steps whose decode advance shared the step with executed prefill chunks.",
+                                mixed_steps,
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_sched_decode_delayed_wall_seconds",
+                                "counter",
+                                "Decode wall time on mixed (prefill-contaminated) steps.",
+                                float(prof.get("decode_delayed_wall_s", 0.0)),
+                                labels,
+                            )
+                        )
                 pc = cstats.get("prefix_cache")
                 if not isinstance(pc, dict):
                     continue
@@ -1220,6 +1320,30 @@ def _render_prefix_cache_metrics() -> list[str]:
                         labels,
                     )
                 )
+                # R10-D/R12-T1 persistence integrity counters — rendered
+                # only when the stats payload carries them so unrelated
+                # cache backends don't emit zero rows.
+                if "save_drift_drops" in pc:
+                    lines.extend(
+                        _fmt_metric(
+                            "rapid_mlx_prefix_cache_save_drift_drops_total",
+                            "counter",
+                            "Entries dropped by the save-side post-write "
+                            "self-verify pass.",
+                            int(pc.get("save_drift_drops", 0)),
+                            labels,
+                        )
+                    )
+                if "load_skipped" in pc:
+                    lines.extend(
+                        _fmt_metric(
+                            "rapid_mlx_prefix_cache_load_skipped_total",
+                            "counter",
+                            "Disk-cache entries skipped as corrupt on load.",
+                            int(pc.get("load_skipped", 0)),
+                            labels,
+                        )
+                    )
                 pinned = pc.get("pinned")
                 if isinstance(pinned, dict):
                     for field, label in (

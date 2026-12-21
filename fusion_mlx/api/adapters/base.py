@@ -142,6 +142,10 @@ class StreamChunk:
     prefix_id: str | None = None
     cache_namespace: str = "default"
 
+    # #2018: execution identity of the engine that produced this stream.
+    # Set on the final chunk only; None = legacy unpinned request.
+    execution_identity: dict | None = None
+
 
 class BaseAdapter(ABC):
     """

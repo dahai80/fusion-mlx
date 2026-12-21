@@ -9,6 +9,15 @@ from .types import _mx_buffer_access_lock
 logger = logging.getLogger(__name__)
 
 
+def _tenant_cache_kwargs_for(cache: Any, tenant_id: str | None) -> dict[str, Any]:
+    # #2000: tenant namespace kwarg for prefix-cache fetch/store. Only
+    # forwarded when the cache implementation declares support
+    # (RadixPrefixCache) so BlockAware/hybrid implementations are untouched.
+    if not tenant_id or not getattr(cache, "supports_tenant_namespace", False):
+        return {}
+    return {"tenant_id": tenant_id}
+
+
 def _current_fragmentation_ratio() -> float:
     """Share of phys_footprint the MLX allocator is not accounting for.
 

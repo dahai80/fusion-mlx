@@ -258,6 +258,9 @@ def _step_impl(self) -> SchedulerOutput:
         # Advance in-flight chunked prefills (one chunk per request).
         # Must run before _schedule_waiting() so that completing prefills
         # are inserted into BatchGenerator before the decode step.
+        # #2037: reset before the advance so stale counts from a prior step
+        # never classify this step as mixed when no chunks ran.
+        self._last_step_prefill_chunks = 0
         chunked_scheduled: list[Request] = []
         chunked_rejected: list[RequestOutput] = []
         if self.prefilling:
@@ -343,11 +346,18 @@ def _step_impl(self) -> SchedulerOutput:
             else:
                 responses = []
             _decode_dt = time.perf_counter() - _decode_t0
+            _prof = getattr(self, "_step_profile", None)
             if not _step_had_prefill:
-                _prof = getattr(self, "_step_profile", None)
                 if _prof is not None:
                     _prof["decode_steps"] += 1
                     _prof["decode_wall_s"] += _decode_dt
+            elif getattr(self, "_last_step_prefill_chunks", 0) > 0:
+                # #2037: this step's decode advance shared the step with at
+                # least one executed prefill chunk — count it as mixed and
+                # keep its decode wall time separate from pure decode.
+                if _prof is not None:
+                    _prof["mixed_steps"] += 1
+                    _prof["decode_delayed_wall_s"] += _decode_dt
             # #contention-pool: register this engine as decoding so sibling
             # pool engines' detectors treat our interleave as in-process,
             # not external GPU contention.

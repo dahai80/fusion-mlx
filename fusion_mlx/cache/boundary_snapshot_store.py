@@ -41,6 +41,53 @@ if HAS_MLX:
 
 logger = logging.getLogger(__name__)
 
+
+def _serialize_non_tensor_element(info: dict[str, str], key: str, elem: Any) -> None:
+    if elem is None:
+        info[key] = json.dumps({"type": "none"})
+    elif isinstance(elem, (bool, int, float, str)):
+        info[key] = json.dumps({"type": "json", "value": elem})
+    elif isinstance(elem, (list, tuple)):
+        try:
+            encoded = json.dumps(elem)
+        except (TypeError, ValueError):
+            encoded = None
+        if encoded is not None:
+            info[key] = json.dumps(
+                {"type": "json", "sequence": type(elem).__name__, "value": elem}
+            )
+            return
+        logger.warning("Boundary snapshot cannot serialize non-tensor element: %s", key)
+        info[key] = json.dumps({"type": "none"})
+    else:
+        logger.warning("Boundary snapshot cannot serialize non-tensor element: %s", key)
+        info[key] = json.dumps({"type": "none"})
+
+
+def _deserialize_non_tensor_element(info: dict[str, str], key: str) -> Any:
+    encoded = info.get(key)
+    if encoded is None:
+        return None
+    if encoded == "1":
+        return None
+    try:
+        spec = json.loads(encoded)
+        if not isinstance(spec, dict):
+            logger.warning(
+                "Boundary snapshot invalid non-tensor element metadata: %s", key
+            )
+            return None
+        if spec.get("type") == "json":
+            value = spec.get("value")
+            if spec.get("sequence") == "tuple":
+                return tuple(value)
+            return value
+        return None
+    except (TypeError, ValueError, json.JSONDecodeError):
+        logger.warning("Boundary snapshot invalid non-tensor element metadata: %s", key)
+        return None
+
+
 # Default queue bounds — overridden dynamically by memory pressure.
 _DEFAULT_MAX_PENDING_WRITES = 128
 _MIN_PENDING_WRITES = 16
@@ -1668,7 +1715,9 @@ class BoundarySnapshotSSDStore:
                     info[f"sub_{j}_count"] = str(len(sub_state))
                     for k, elem in enumerate(sub_state):
                         if not hasattr(elem, "shape"):
-                            info[f"sub_{j}_missing_{k}"] = "1"
+                            _serialize_non_tensor_element(
+                                info, f"sub_{j}_scalar_{k}", elem
+                            )
                             continue
                         if _has_zero_dim(elem.shape):
                             arrays[f"layer_{i}_sub_{j}_state_{k}"] = mx.zeros((1,))
@@ -1685,9 +1734,7 @@ class BoundarySnapshotSSDStore:
                     info["state_count"] = str(len(state))
                     for k, elem in enumerate(state):
                         if not hasattr(elem, "shape"):
-                            # Non-tensor element (None, scalar). Mark it so
-                            # _deserialize can restore the gap.
-                            info[f"missing_{k}"] = "1"
+                            _serialize_non_tensor_element(info, f"scalar_{k}", elem)
                             continue
                         if _has_zero_dim(elem.shape):
                             arrays[f"layer_{i}_state_{k}"] = mx.zeros((1,))
@@ -1812,6 +1859,11 @@ class BoundarySnapshotSSDStore:
                     count = 0
                 sub_elements: list[Any] = []
                 for k in range(count):
+                    if f"sub_{j}_scalar_{k}" in info:
+                        sub_elements.append(
+                            _deserialize_non_tensor_element(info, f"sub_{j}_scalar_{k}")
+                        )
+                        continue
                     if info.get(f"sub_{j}_missing_{k}") == "1":
                         sub_elements.append(None)
                         continue
@@ -1839,6 +1891,11 @@ class BoundarySnapshotSSDStore:
                 return ()
             elements: list[Any] = []
             for k in range(count):
+                if f"scalar_{k}" in info:
+                    elements.append(
+                        _deserialize_non_tensor_element(info, f"scalar_{k}")
+                    )
+                    continue
                 if info.get(f"missing_{k}") == "1":
                     elements.append(None)
                     continue
@@ -1962,6 +2019,11 @@ class BoundarySnapshotSSDStore:
                     count = 0
                 sub_elements: list[Any] = []
                 for k in range(count):
+                    if f"sub_{j}_scalar_{k}" in info:
+                        sub_elements.append(
+                            _deserialize_non_tensor_element(info, f"sub_{j}_scalar_{k}")
+                        )
+                        continue
                     if info.get(f"sub_{j}_missing_{k}") == "1":
                         sub_elements.append(None)
                         continue
@@ -1986,6 +2048,11 @@ class BoundarySnapshotSSDStore:
                 return ()
             elements: list[Any] = []
             for k in range(count):
+                if f"scalar_{k}" in info:
+                    elements.append(
+                        _deserialize_non_tensor_element(info, f"scalar_{k}")
+                    )
+                    continue
                 if info.get(f"missing_{k}") == "1":
                     elements.append(None)
                     continue

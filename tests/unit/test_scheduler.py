@@ -4797,3 +4797,139 @@ class TestTurboQuantAttentionSinkGuard:
 
         assert scheduler._model_uses_attention_sinks() is False
         assert scheduler._turboquant_eligible([KVCache()]) is True
+
+
+class TestStepProfileMixedMetrics:
+    """Prefill/decode interference metrics on the full scheduler path.
+
+    Issue #2037: pure-decode step counters exclude mixed work; operators
+    cannot see how much decode latency a concurrent chunked prefill adds.
+    """
+
+    def test_step_profile_defaults_include_prefill_and_mixed_fields(
+        self, mock_model, mock_tokenizer
+    ):
+        scheduler = Scheduler(model=mock_model, tokenizer=mock_tokenizer)
+
+        prof = scheduler._step_profile
+        assert prof["decode_steps"] == 0
+        assert prof["decode_wall_s"] == 0.0
+        assert prof["prefill_chunks"] == 0
+        assert prof["prefill_tokens"] == 0
+        assert prof["prefill_wall_s"] == 0.0
+        assert prof["mixed_steps"] == 0
+        assert prof["decode_delayed_wall_s"] == 0.0
+
+    def test_advance_chunked_prefills_counts_executed_chunks(
+        self, mock_model, mock_tokenizer
+    ):
+        scheduler = Scheduler(model=mock_model, tokenizer=mock_tokenizer)
+        req = Request(
+            request_id="req-pref",
+            prompt="p",
+            sampling_params=SamplingParams(max_tokens=2),
+        )
+        scheduler.prefilling.append(req)
+        scheduler._prefill_states[req.request_id] = MagicMock()
+        executed = []
+
+        def _fake_chunk(state):
+            executed.append(1)
+            return False
+
+        scheduler._step_prefill_chunk = _fake_chunk
+        scheduler._advance_chunked_prefills([], [])
+
+        assert scheduler._last_step_prefill_chunks == 1
+        assert len(executed) == 1
+
+    def test_advance_chunked_prefills_does_not_count_held_chunks(
+        self, mock_model, mock_tokenizer
+    ):
+        scheduler = Scheduler(model=mock_model, tokenizer=mock_tokenizer)
+        held = Request(
+            request_id="req-held",
+            prompt="p",
+            sampling_params=SamplingParams(max_tokens=2),
+            priority=10,
+        )
+        higher = Request(
+            request_id="req-high",
+            prompt="p",
+            sampling_params=SamplingParams(max_tokens=2),
+        )
+        scheduler.prefilling.append(held)
+        scheduler._prefill_states[held.request_id] = MagicMock()
+        scheduler.waiting.append(higher)
+
+        scheduler._advance_chunked_prefills([], [])
+
+        assert scheduler._last_step_prefill_chunks == 0
+
+    def test_mixed_step_increments_mixed_profile(
+        self, mock_model, mock_tokenizer, monkeypatch
+    ):
+        import fusion_mlx.scheduler.sched_batch as batch_mod
+
+        monkeypatch.setattr(batch_mod.mx, "eval", lambda *a, **k: None)
+        scheduler = Scheduler(model=mock_model, tokenizer=mock_tokenizer)
+        scheduler.config.prefill_step_size = 1
+        req = Request(
+            request_id="req-mixed",
+            prompt="p",
+            sampling_params=SamplingParams(max_tokens=2),
+        )
+        scheduler.prefilling.append(req)
+        state = _PrefillState(
+            request=req,
+            cache=[MagicMock()],
+            tokens_remaining=mx.array([[7, 8]]),
+            last_token=[8],
+            tokens_processed=1,
+            base_size=0,
+            emitted_boundaries={},
+            boundary_enabled=False,
+            block_size=0,
+            total_length=2,
+            sampler=MagicMock(),
+            sm=MagicMock(),
+            per_row_lps=[],
+        )
+        scheduler._prefill_states[req.request_id] = state
+        scheduler.running = {"a": MagicMock(), "b": MagicMock()}
+        for entry in scheduler.running.values():
+            entry._spec_prefill_deferred = False
+        scheduler.batch_generator = MagicMock()
+        scheduler.batch_generator._prompt_batch = [MagicMock()]
+        scheduler.batch_generator.next_generated.return_value = iter([MagicMock()])
+        scheduler._schedule_waiting = MagicMock(return_value=([], []))
+        scheduler._process_batch_responses = MagicMock(return_value=([], set()))
+        scheduler._cleanup_finished = MagicMock()
+
+        scheduler.step()
+
+        prof = scheduler._step_profile
+        assert prof["prefill_chunks"] == 1
+        assert prof["mixed_steps"] == 1
+        assert prof["decode_delayed_wall_s"] > 0.0
+        assert prof["decode_steps"] == 0
+
+    def test_pure_decode_step_not_counted_as_mixed(self, mock_model, mock_tokenizer):
+        scheduler = Scheduler(model=mock_model, tokenizer=mock_tokenizer)
+        scheduler.running = {"a": MagicMock(), "b": MagicMock()}
+        for entry in scheduler.running.values():
+            entry._spec_prefill_deferred = False
+        scheduler.batch_generator = MagicMock()
+        scheduler.batch_generator._prompt_batch = None
+        scheduler.batch_generator._unprocessed_sequences = None
+        scheduler.batch_generator._next.return_value = ([], [MagicMock()])
+        scheduler._schedule_waiting = MagicMock(return_value=([], []))
+        scheduler._process_batch_responses = MagicMock(return_value=([], set()))
+        scheduler._cleanup_finished = MagicMock()
+
+        scheduler.step()
+
+        prof = scheduler._step_profile
+        assert prof["mixed_steps"] == 0
+        assert prof["decode_steps"] == 1
+        assert prof["decode_delayed_wall_s"] == 0.0

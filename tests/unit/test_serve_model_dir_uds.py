@@ -358,3 +358,91 @@ def test_model_dir_skips_port_preflight_without_tcp_port(
     cli_serve_mod._serve_from_model_dir(_make_args(**overrides))
 
     assert calls == []
+
+
+def test_model_dir_no_prefix_cache_flag_reaches_scheduler_config(
+    stub_model_dir_deps, monkeypatch
+):
+    """Issue #2038: ``serve --model-dir <dir> --no-prefix-cache`` MUST set
+    ``enable_prefix_cache=False`` on BOTH the local ``ServerConfig.scheduler``
+    (consumed by ``create_app`` -> ``Server.config`` -> ``EnginePool`` ->
+    ``BatchedEngine``) and the process-wide config singleton (consumed by
+    ``/props``). Before the fix, the ``_SchedCfg(...)`` constructor at the
+    spec-decode wiring block dropped the flag and ``config.scheduler = _sched``
+    replaced the stamped object, so the CLI flag was silently ignored and the
+    prefix cache ran even when the operator explicitly disabled it.
+    """
+    from fusion_mlx.config import get_config
+
+    captured = {}
+    monkeypatch.setattr(
+        cli_serve_mod.config_resolve,
+        "_run_uvicorn",
+        lambda app, args, log_level: captured.setdefault("app", app),
+    )
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+
+    singleton = get_config()
+    singleton.scheduler.enable_prefix_cache = True
+
+    cli_serve_mod._serve_from_model_dir(_make_args(port=12346, prefix_cache=False))
+
+    assert captured["app"] is not None
+    assert singleton.scheduler.enable_prefix_cache is False
+
+
+def test_model_dir_prefix_cache_flag_true_reaches_scheduler_config(
+    stub_model_dir_deps, monkeypatch
+):
+    """Issue #2038 symmetric: ``--prefix-cache`` MUST set the flag True on
+    the singleton even when the prior value was False.
+    """
+    from fusion_mlx.config import get_config
+
+    captured = {}
+    monkeypatch.setattr(
+        cli_serve_mod.config_resolve,
+        "_run_uvicorn",
+        lambda app, args, log_level: captured.setdefault("app", app),
+    )
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+
+    singleton = get_config()
+    singleton.scheduler.enable_prefix_cache = False
+
+    cli_serve_mod._serve_from_model_dir(_make_args(port=12347, prefix_cache=True))
+
+    assert captured["app"] is not None
+    assert singleton.scheduler.enable_prefix_cache is True
+
+
+def test_model_dir_prefix_cache_flag_absent_leaves_default(
+    stub_model_dir_deps, monkeypatch
+):
+    """Issue #2038: when the CLI flag is not passed (``prefix_cache=None``),
+    the fix MUST NOT touch the singleton — preserve whatever default the
+    config loader picked (e.g. from settings.json).
+    """
+    from fusion_mlx.config import get_config
+
+    captured = {}
+    monkeypatch.setattr(
+        cli_serve_mod.config_resolve,
+        "_run_uvicorn",
+        lambda app, args, log_level: captured.setdefault("app", app),
+    )
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+
+    singleton = get_config()
+    singleton.scheduler.enable_prefix_cache = True
+
+    cli_serve_mod._serve_from_model_dir(_make_args(port=12348))
+
+    assert captured["app"] is not None
+    assert singleton.scheduler.enable_prefix_cache is True

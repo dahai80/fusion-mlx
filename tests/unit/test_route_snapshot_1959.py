@@ -12,6 +12,23 @@ def _fake_snapshot(**overrides):
     return snap
 
 
+def test_route_paths_share_configured_port_without_env(monkeypatch):
+    from fusion_mlx.config import reset_config
+
+    monkeypatch.delenv("FUSION_MLX_PORT", raising=False)
+    cfg = reset_config()
+    cfg.port = 12345
+    assert rs._default_snapshot_path() == "/tmp/fusion-mlx-route-snapshot-12345.bin"
+    assert rs._default_event_path() == "/tmp/fusion-mlx-route-events-12345.sock"
+    assert "-0.sock" not in rs._default_event_path()
+
+
+def test_route_path_env_is_explicit_override(monkeypatch):
+    monkeypatch.setenv("FUSION_MLX_PORT", "12444")
+    assert rs._default_snapshot_path().endswith("-12444.bin")
+    assert rs._default_event_path().endswith("-12444.sock")
+
+
 def test_seqlock_roundtrip_real_shm():
     path = "/tmp/fusion-mlx-test-1959-a.bin"
     w = rs.SeqLockShmWriter(path)
@@ -105,6 +122,37 @@ def test_publisher_emits_pressure_transition(tmp_path):
         os.unlink(name)
 
 
+def test_model_reload_uses_public_pool_accessor():
+    import fusion_mlx.server as server_mod
+
+    class PublicPool:
+        @staticmethod
+        def get_loaded_model_ids():
+            return ["loaded-model"]
+
+    pub = object.__new__(rs.RouteSnapshotPublisher)
+    orig_state = server_mod._server_state
+    server_mod._server_state = {"engine_pool": PublicPool()}
+    try:
+        assert pub._loaded_models() == {"loaded-model"}
+    finally:
+        server_mod._server_state = orig_state
+
+
+def test_missing_pool_accessor_logs_and_disables_transitions(caplog):
+    import fusion_mlx.server as server_mod
+
+    pub = object.__new__(rs.RouteSnapshotPublisher)
+    orig_state = server_mod._server_state
+    server_mod._server_state = {"engine_pool": object()}
+    try:
+        with caplog.at_level("WARNING", logger=rs.logger.name):
+            assert pub._loaded_models() == set()
+        assert "model_reload transitions disabled" in caplog.text
+    finally:
+        server_mod._server_state = orig_state
+
+
 def test_publisher_emits_model_reload(tmp_path):
     import fusion_mlx.server as server_mod
 
@@ -113,10 +161,14 @@ def test_publisher_emits_model_reload(tmp_path):
     w = rs.SeqLockShmWriter(name)
 
     class FakePool:
-        _entries = {"m1": None}
+        @staticmethod
+        def get_loaded_model_ids():
+            return ["m1"]
 
     class FakePool2:
-        _entries = {"m1": None, "m2": None}
+        @staticmethod
+        def get_loaded_model_ids():
+            return ["m1", "m2"]
 
     orig_state = server_mod._server_state
     server_mod._server_state = {"engine_pool": FakePool()}

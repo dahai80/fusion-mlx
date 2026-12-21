@@ -165,6 +165,7 @@ def create_llguidance_matcher(
     grammar_spec: dict | str,
     *,
     vocab_size: int | None = None,
+    raise_on_error: bool = False,
 ) -> object | None:
     """Create an ``llguidance.LLMatcher`` for the given tokenizer and grammar.
 
@@ -177,6 +178,10 @@ def create_llguidance_matcher(
             - dict with key ``"grammar"``: Lark/GBNF grammar string
             - str: treated as a Lark grammar
         vocab_size: Optional vocab size override.
+        raise_on_error: When True, raise GrammarCompileError instead of
+            returning None if llguidance reports a matcher error state
+            (#2004: an error-state matcher's initial bitmask allows only
+            EOS, which silently produced empty completions).
 
     Returns:
         An ``llguidance.LLMatcher`` instance, or ``None`` if llguidance is
@@ -206,11 +211,36 @@ def create_llguidance_matcher(
 
     try:
         matcher = lg.LLMatcher(ll_tokenizer, grammar_str)
-        logger.info("llguidance LLMatcher created (vocab_size=%s)", vocab_size)
-        return matcher
     except Exception as exc:
         logger.warning("failed to create llguidance LLMatcher: %s", exc)
         return None
+
+    # #2004: llguidance does not raise on unsupported schema keys — it
+    # creates the matcher in an error state whose initial bitmask allows
+    # only EOS, silently yielding empty completions. Detect that state
+    # here so callers can fall back or fail the request explicitly.
+    try:
+        if matcher.is_error():
+            error_text = ""
+            try:
+                error_text = matcher.get_error() or ""
+            except Exception:
+                pass
+            logger.warning("llguidance matcher error state: %s", error_text)
+            if raise_on_error:
+                from ..exceptions import GrammarCompileError
+
+                raise GrammarCompileError(
+                    f"llguidance could not compile the requested grammar: {error_text}"
+                )
+            return None
+    except GrammarCompileError:
+        raise
+    except Exception as exc:
+        logger.warning("llguidance error-state check failed: %s", exc)
+
+    logger.info("llguidance LLMatcher created (vocab_size=%s)", vocab_size)
+    return matcher
 
 
 class _HfTokenizerForLlguidance:
@@ -315,6 +345,7 @@ def _build_ll_tokenizer(hf_tokenizer, *, vocab_size: int | None = None):
     # byte-level BPE and SentencePiece alike. The hand-rolled wrapper below is
     # only a fallback for llguidance versions that predate that helper.
     import llguidance as lg
+    import llguidance.hf as lg_hf
 
     key = (id(hf_tokenizer), vocab_size)
     cached = _LL_TOKENIZER_CACHE.get(key)
@@ -322,19 +353,40 @@ def _build_ll_tokenizer(hf_tokenizer, *, vocab_size: int | None = None):
         return cached[1]
 
     ll_tokenizer = None
-    hf_bridge = getattr(lg, "hf", None)
-    if hf_bridge is not None and hasattr(hf_bridge, "from_tokenizer"):
-        try:
-            ll_tokenizer = hf_bridge.from_tokenizer(hf_tokenizer, n_vocab=vocab_size)
-            logger.info(
-                "llguidance tokenizer built via llguidance.hf (vocab_size=%s)",
-                vocab_size,
-            )
-        except Exception as exc:
+    # The llguidance HF bridge requires the raw fast tokenizer. Tokenizers
+    # can arrive wrapped more than one level deep (mlx-lm TokenizerWrapper,
+    # and the engine layer may wrap again), so peel _tokenizer layers into
+    # candidate objects and let the bridge pick the first one it accepts —
+    # grammars referencing wrapper-level special tokens fail to compile
+    # against the hand-rolled fallback wrapper (#2046 follow-up).
+    if hasattr(lg_hf, "from_tokenizer"):
+        candidates = [hf_tokenizer]
+        inner = hf_tokenizer
+        for _ in range(4):
+            inner = getattr(inner, "_tokenizer", None)
+            if inner is None:
+                break
+            candidates.append(inner)
+        bridge_exc: Exception | None = None
+        for candidate in candidates:
+            try:
+                ll_tokenizer = lg_hf.from_tokenizer(candidate, n_vocab=vocab_size)
+                logger.info(
+                    "llguidance tokenizer built via llguidance.hf "
+                    "(candidate=%s, vocab_size=%s)",
+                    type(candidate).__name__,
+                    vocab_size,
+                )
+                break
+            except Exception as exc:
+                bridge_exc = exc
+        if ll_tokenizer is None:
             logger.warning(
-                "llguidance.hf.from_tokenizer failed (%s); falling back to the "
-                "hand-rolled tokenizer wrapper",
-                exc,
+                "llguidance.hf.from_tokenizer failed for all %d tokenizer "
+                "candidates (%s); falling back to the hand-rolled tokenizer "
+                "wrapper",
+                len(candidates),
+                bridge_exc,
             )
 
     if ll_tokenizer is None:

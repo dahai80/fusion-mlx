@@ -20,7 +20,11 @@ from ...exceptions import (
     ModelTooLargeError,
 )
 from ...middleware.auth import check_rate_limit, request_principal, verify_api_key
+from ...middleware.tenant import tenant_from_request, tenant_isolation_enabled
 from ...server_metrics import record_llm_metrics
+from ...service.trajectory_pressure import (
+    record_trajectory_turn as _record_trajectory_turn,
+)
 from ...sessions import record_chat_session
 from .._concurrency import (
     acquire_request_slot,
@@ -40,6 +44,16 @@ from ..context_scaling import (
     scale_usage,
 )
 from ..openai_models import ChatCompletionRequest, ChatCompletionResponse
+
+
+def _tenant_for_request(http_request: Any) -> str | None:
+    # #2000: gateway-stamped tenant namespace, honored only when tenant
+    # isolation is enabled (FUSION_TENANT_ISOLATION=true).
+    if not tenant_isolation_enabled():
+        return None
+    return tenant_from_request(http_request)
+
+
 from ._common import (
     _adapter,
     _build_sampling_params,
@@ -49,6 +63,7 @@ from ._common import (
     _messages_for_engine,
     _release_engine,
     _resolve_engine,
+    _resolve_engine_with_identity,
     _select_adapter_path,
     logger,
     router,
@@ -116,6 +131,32 @@ def _post_think_content(gen: Any) -> str:
     return _text
 
 
+def _stamp_reasoning_split(resp: Any, internal: Any, engine: Any) -> None:
+    # #1915 RFC-012 stage 1a: split reasoning tokens out of completion
+    # (never double counted). #1939 reopen: the exact tokenizer count is a
+    # split of completion_tokens — bounded to 0..completion_tokens after
+    # every mutation, including this post-adapter overwrite.
+    _reasoning_text = getattr(internal, "reasoning_content", None) or ""
+    _reasoning_tokens = None
+    if _reasoning_text:
+        _tok = getattr(engine, "_tokenizer", None) or getattr(engine, "tokenizer", None)
+        if _tok is not None:
+            try:
+                _reasoning_tokens = len(_tok.encode(_reasoning_text))
+            except Exception:
+                logger.debug("reasoning token count failed", exc_info=True)
+    if _reasoning_tokens is not None:
+        _completion = resp.usage.completion_tokens or 0
+        _reasoning_tokens = min(max(_reasoning_tokens, 0), _completion)
+        if _reasoning_tokens <= 0:
+            return
+        from ...api.openai_models import CompletionTokensDetails
+
+        resp.usage.completion_tokens_details = CompletionTokensDetails(
+            reasoning_tokens=_reasoning_tokens
+        )
+
+
 def _is_degenerate_agent_turn(request: ChatCompletionRequest, gen: Any) -> bool:
     if not getattr(request, "tools", None):
         return False
@@ -132,6 +173,7 @@ async def _fan_out_chat_choices(
     principal: str | None,
     headers: dict | None,
     n: int,
+    tenant_id: str | None = None,
 ) -> ChatCompletionResponse:
     """OpenAI n>1: run n independent samplings, merge into one response.
 
@@ -155,7 +197,12 @@ async def _fan_out_chat_choices(
     child = request.model_copy(update={"n": 1})
     results = await asyncio.gather(
         *(
-            _run_chat(copy.deepcopy(child), principal=principal, headers=headers)
+            _run_chat(
+                copy.deepcopy(child),
+                principal=principal,
+                headers=headers,
+                tenant_id=tenant_id,
+            )
             for _ in range(n)
         )
     )
@@ -172,6 +219,27 @@ async def _fan_out_chat_choices(
                 }
             },
         )
+    # #2018: fan-out children must agree on execution identity. Conflicting
+    # evidence is never merged; a pinned request with a disagreeing child
+    # fails 409.
+    child_identities = [d.get("execution_identity") for d in dicts]
+    if any(i is not None for i in child_identities):
+        if any(i is None for i in child_identities) or any(
+            i != child_identities[0] for i in child_identities
+        ):
+            raise HTTPException(
+                409,
+                {
+                    "error": {
+                        "message": (
+                            f"n={n} fan-out children report conflicting "
+                            "execution identities"
+                        ),
+                        "type": "execution_identity_mismatch",
+                        "code": "execution_identity_mismatch",
+                    }
+                },
+            )
     merged = dicts[0]
     all_choices = []
     for child_res in dicts:
@@ -215,6 +283,7 @@ async def _run_chat(
     _skip_cap_check: bool = False,
     principal: str | None = None,
     headers: dict | None = None,
+    tenant_id: str | None = None,
 ) -> ChatCompletionResponse:
     """Execute a non-streaming chat completion."""
     from ...server import resolve_model_with_profile
@@ -230,7 +299,33 @@ async def _run_chat(
     async def _release() -> None:
         await _release_engine(model_name, adapter_path=adapter_path)
 
-    engine = await _resolve_engine(model_name, adapter_path=adapter_path)
+    # #2018: identity-pinned or adapter-bearing requests resolve through
+    # the identity-returning wrapper; legacy bare requests keep the
+    # original resolver. Mismatches fail closed as HTTP 409.
+    from ...pool.execution_identity import ExecutionIdentityMismatch
+    from .._engine_helpers import expected_from_request
+
+    identity = None
+    try:
+        expected = expected_from_request(request)
+    except ExecutionIdentityMismatch as exc:
+        raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    if expected is not None or adapter_path:
+        try:
+            engine, identity = await _resolve_engine_with_identity(
+                model_name,
+                adapter_path=adapter_path,
+                expected=expected,
+            )
+        except ExecutionIdentityMismatch as exc:
+            # No release here: get_engine_with_identity owns release
+            # semantics. Pre-check mismatches raise before any lease is
+            # taken and capture failures release exactly once internally,
+            # so releasing again would decrement a concurrent request's
+            # lease (review C1).
+            raise HTTPException(status_code=409, detail=exc.http_detail()) from exc
+    else:
+        engine = await _resolve_engine(model_name, adapter_path=adapter_path)
     if engine is None:
         await _release()
         # #1087: echo the resolved model id in the error so clients can tell
@@ -408,6 +503,10 @@ async def _run_chat(
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
             cache_namespace=cache_namespace,
+            # #2000: tenant namespace for the radix prefix cache. Only set
+            # when FUSION_TENANT_ISOLATION is enabled; None keeps the legacy
+            # globally-shared cache behavior.
+            tenant_id=tenant_id if tenant_isolation_enabled() else None,
         )
         gen = await engine.chat(**_gen_kwargs)
         # R12-4 (#514): strict json_schema post-generate validation +
@@ -560,7 +659,6 @@ async def _run_chat(
         internal = _gen_to_internal(gen, model_name, request_id)
         if request.prefix_id:
             _matched = getattr(gen, "cached_prefix_tokens", 0) or 0
-            internal.cached_tokens = max(0, _matched)
             internal.prefix_cache_hit = _matched > 0
             internal.cached_prefix_tokens = _matched
             internal.prefix_id = request.prefix_id
@@ -594,6 +692,15 @@ async def _run_chat(
             completion_tokens=getattr(gen, "completion_tokens", 0) or 0,
             cached_tokens=getattr(gen, "cached_tokens", 0) or 0,
             principal=principal,
+        )
+        # #1999 slice 1: per-session trajectory accounting for agent
+        # pressure visibility. Session key falls back to the request
+        # principal when the client did not send a session id.
+        _record_trajectory_turn(
+            session_key=getattr(request, "session_id", None) or principal,
+            prompt_tokens=getattr(gen, "prompt_tokens", 0) or 0,
+            completion_tokens=getattr(gen, "completion_tokens", 0) or 0,
+            tool_turn=bool(getattr(gen, "tool_calls", None)),
         )
         try:
             from ...telemetry import emit
@@ -636,29 +743,17 @@ async def _run_chat(
         except Exception:
             logger.debug("telemetry request emit failed", exc_info=True)
         resp = _adapter.format_response(internal, request)
+        # #2018: attach execution identity evidence for pinned or
+        # adapter-bearing requests; legacy bare responses stay untouched.
+        if identity is not None:
+            resp.execution_identity = identity.to_dict()
 
         # #1915 RFC-012 stage 1a: per-request compute evidence — split
         # reasoning tokens out of completion (never double counted) and
         # stamp generation-loop wall seconds. gpu_wall_seconds stays None
         # (explicit missing marker) until GPU-exclusive timing exists.
         if resp.usage is not None:
-            _reasoning_text = getattr(internal, "reasoning_content", None) or ""
-            _reasoning_tokens = None
-            if _reasoning_text:
-                _tok = getattr(engine, "_tokenizer", None) or getattr(
-                    engine, "tokenizer", None
-                )
-                if _tok is not None:
-                    try:
-                        _reasoning_tokens = len(_tok.encode(_reasoning_text))
-                    except Exception:
-                        logger.debug("reasoning token count failed", exc_info=True)
-            if _reasoning_tokens is not None:
-                from ...api.openai_models import CompletionTokensDetails
-
-                resp.usage.completion_tokens_details = CompletionTokensDetails(
-                    reasoning_tokens=_reasoning_tokens
-                )
+            _stamp_reasoning_split(resp, internal, engine)
             _gen_wall = time.perf_counter() - _start
             if _gen_wall > 0:
                 resp.usage.generation_duration = _gen_wall
@@ -880,13 +975,49 @@ async def chat_completions(
             principal=principal,
             headers=dict(http_request.headers),
             n=_n_choices,
+            tenant_id=_tenant_for_request(http_request),
         )
 
     # Response cache — check before engine dispatch (non-streaming only)
     _cache_status = "MISS"
     _cache_key = None
     _cache_policy = None
-    if not request.stream:
+    # #2018: identity-pinned or adapter-bearing requests bypass the
+    # response cache entirely — a cached body carries no proof of which
+    # engine/adapter bytes produced it. only-if-cached + pinned fails
+    # explicitly rather than executing fresh generation.
+    _identity_pinned = bool(getattr(request, "adapters", None)) or any(
+        getattr(request, f, None)
+        for f in (
+            "expected_model_path",
+            "expected_snapshot_revision",
+            "expected_engine_generation",
+            "expected_adapter_sha256",
+        )
+    )
+    if _identity_pinned and not request.stream:
+        from ...cache.response_cache import CachePolicy, get_response_cache
+
+        _pin_cache = get_response_cache()
+        _pin_policy = _pin_cache.resolve_policy(
+            request.temperature, dict(http_request.headers)
+        )
+        if _pin_policy == CachePolicy.ONLY_IF_CACHED:
+            return JSONResponse(
+                content={
+                    "error": {
+                        "message": (
+                            "only-if-cached policy cannot be satisfied for an "
+                            "identity-pinned or adapter-bearing request"
+                        ),
+                        "type": "cache_miss",
+                        "code": "execution_identity_uncacheable",
+                    }
+                },
+                status_code=504,
+                headers={"X-Cache": "BYPASS"},
+            )
+    if not request.stream and not _identity_pinned:
         from ...admin.cache_namespaces import REGISTRY
         from ...cache.model_fingerprint import adapter_model_cache_identity
         from ...cache.response_cache import CachePolicy, get_response_cache
@@ -970,13 +1101,19 @@ async def chat_completions(
 
         if request.stream:
             return await _stream_chat(
-                request, principal=principal, headers=dict(http_request.headers)
+                request,
+                principal=principal,
+                headers=dict(http_request.headers),
+                tenant_id=_tenant_for_request(http_request),
             )
         else:
             await acquire_request_slot()
             try:
                 result = await _run_chat(
-                    request, principal=principal, headers=dict(http_request.headers)
+                    request,
+                    principal=principal,
+                    headers=dict(http_request.headers),
+                    tenant_id=_tenant_for_request(http_request),
                 )
             finally:
                 release_request_slot()

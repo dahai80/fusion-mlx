@@ -650,3 +650,10 @@ def is_cache_corruption_error(error: Exception) -> bool:
     if isinstance(error, (TypeError, AttributeError, ValueError)):
         return any(pattern in error_str for pattern in CACHE_CORRUPTION_PATTERNS)
     return any(pattern in error_str for pattern in CACHE_CORRUPTION_PATTERNS)
+
+
+class GrammarCompileError(FusionMLXError):
+    """A requested grammar (json_schema / regex / choice / lark) failed to
+    compile in the active grammar backend. Raised on definite compilation
+    failures so the serving surface can answer 400 instead of silently
+    dropping the constraint (#2004)."""
