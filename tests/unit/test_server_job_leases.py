@@ -208,6 +208,43 @@ async def test_eval_job_acquires_heartbeats_persists_and_releases(tmp_path):
         eval_jobs.set_eval_job_service(None)
 
 
+async def test_eval_job_cancel_returns_promptly_without_awaiting_worker(tmp_path):
+    from fusion_mlx.admin import eval_jobs, eval_route
+
+    started = asyncio.Event()
+
+    async def worker(job, lease):
+        started.set()
+        await asyncio.sleep(30)
+
+    manager = MemoryLeaseManager(free_headroom_fn=lambda: 64 * _GB)
+    service = _eval_service(tmp_path, worker, manager)
+    eval_jobs.set_eval_job_service(service)
+    try:
+        created = await eval_route.create_eval_job(
+            eval_route.EvalJobRequest(
+                model="cancel-fast-model", lease_gb=1, min_lease_gb=0
+            ),
+            is_admin=True,
+        )
+        job_id = created["job_id"]
+        await asyncio.wait_for(started.wait(), timeout=2)
+        reply = await asyncio.wait_for(
+            eval_route.cancel_eval_job(job_id, is_admin=True), timeout=1.0
+        )
+        assert reply.status_code == 202
+        body = json.loads(bytes(reply.body))
+        assert body["status"] == "cancelling"
+        task = service._tasks.get(job_id)
+        if task is not None:
+            await task
+        final = await _wait_for_status(eval_route, job_id, {"cancelled"})
+        assert final["status"] == "cancelled"
+    finally:
+        await service.shutdown()
+        eval_jobs.set_eval_job_service(None)
+
+
 async def test_eval_job_cancel_cooperatively_cleans_task_and_lease(tmp_path):
     from fusion_mlx.admin import eval_jobs, eval_route
 

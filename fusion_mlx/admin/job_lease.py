@@ -304,8 +304,8 @@ class ServerJobService:
         record["status"] = "cancelling"
         self.persist()
         task = self._tasks.get(job_id)
-        if task is not None:
-            await task
+        if task is not None and not task.done():
+            task.cancel()
         return self.snapshot(job_id)
 
     async def shutdown(self):

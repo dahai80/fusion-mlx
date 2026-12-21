@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..eval_ppl import discover_quant_variants
@@ -62,9 +63,10 @@ async def get_eval_job(job_id: str, is_admin: bool = Depends(require_admin)):
 @_router.post("/jobs/{job_id}/cancel")
 async def cancel_eval_job(job_id: str, is_admin: bool = Depends(require_admin)):
     try:
-        return await eval_jobs.cancel_eval_job(job_id)
+        snapshot = await eval_jobs.cancel_eval_job(job_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Eval job not found")
+    return JSONResponse(status_code=202, content=snapshot)
 
 
 @_router.post("/ppl")
