@@ -58,7 +58,7 @@
   "patches/inkling2/omlx_impl/grammar.py": "a994f481fbc9808c46aee2d19f4893695a78a5bc5802a5702674c45f15a839eb",
   "patches/inkling2/omlx_impl/kernels.py": "edfc44e09f06fb4c7f37d0676916e7e0ce5fa76a8341dd2d3d8a40bd51e6123e",
   "patches/inkling2/omlx_impl/kv_roll.py": "4c541397504cb05c5131fafc8e02e3d50086483b848ef54b2678ff931d0f120e",
-  "patches/inkling2/omlx_impl/loader.py": "b6acaef1cb3678a0ccef6c8123937bdb88c722c6a2dd2c0280df264eafe7cbc3",
+  "patches/inkling2/omlx_impl/loader.py": "96cc81c50c624ed9eb3eaac5bb28a89bdc29fc2aaf7fa0bb6f635b8126b5e1a5",
   "patches/inkling2/omlx_impl/loopcd.py": "c0e9cbddc2e286627cdebb6f306e5934ae287f8f25a3b833e92ca7d276a8fd55",
   "patches/inkling2/omlx_impl/m1_verify_mma.py": "f0826ced4ae3ace8f0c323382c0ce02f26f28165c197fcb2114fce26d3f7122c",
   "patches/inkling2/omlx_impl/m1_verify_qmv.py": "372f331cb70493e1ae63d1cb08c4ed2062b1baf0991eddecf18863c51c3d51e6",
