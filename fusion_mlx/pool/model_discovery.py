@@ -1840,6 +1840,28 @@ def _safetensors_has_mlx_metadata(path: Path) -> bool:
 _MLX_NAME_RE = re.compile(r"(^|[-_/])mlx($|[-_/])", re.IGNORECASE)
 
 
+def _indexed_safetensors_complete(model_dir: Path) -> bool:
+    """#2042: True if every shard referenced by model.safetensors.index.json
+    exists on disk. A snapshot without an index file is trivially complete.
+    Guards against registering a partially downloaded HF cache entry."""
+    index_path = model_dir / "model.safetensors.index.json"
+    if not index_path.exists():
+        return True
+    try:
+        with open(index_path) as f:
+            weight_map = json.load(f).get("weight_map", {})
+    except (OSError, json.JSONDecodeError) as e:
+        logger.warning(f"Unreadable safetensors index in {model_dir}: {e}")
+        return False
+    for shard in sorted(set(weight_map.values())):
+        if not (model_dir / shard).exists():
+            logger.info(
+                f"HF cache entry missing safetensors shard {shard}: {model_dir}"
+            )
+            return False
+    return True
+
+
 _KNOWN_EMBEDDING_ARCHITECTURES = frozenset(
     {
         "XLMRobertaModel",
@@ -1961,6 +1983,15 @@ def _is_hf_cache_mlx_compatible(model_dir: Path, source_repo_id: str) -> bool:
         )
         return True
 
+    # #2042: a partially downloaded indexed snapshot must never be
+    # registered as loadable, whichever admission path below would take it.
+    if not _indexed_safetensors_complete(model_dir):
+        logger.info(
+            f"Skipping HF cache model with incomplete safetensors shards: "
+            f"{source_repo_id}"
+        )
+        return False
+
     if not list(model_dir.glob("model*.safetensors")):
         # MLX-native .npz weights (e.g. mlx-community whisper STT checkpoints)
         # are loadable by mlx_audio.stt without conversion — treat as compatible.
@@ -1991,6 +2022,26 @@ def _is_hf_cache_mlx_compatible(model_dir: Path, source_repo_id: str) -> bool:
     if repo_lower.startswith("mlx-community/") or _MLX_NAME_RE.search(source_repo_id):
         logger.info(
             f"Treating HF cache model as MLX-compatible by repo name: {source_repo_id}"
+        )
+        return True
+
+    # #2042: ordinary upstream text checkpoints (e.g. Qwen/Qwen3-8B bf16)
+    # ship HF-format safetensors (metadata {"format": "pt"}) and no mlx name
+    # marker, but mlx_lm.utils.load_model() loads these architectures
+    # natively. Admit causal-LM configs; unsupported/custom pipelines are
+    # still rejected by _is_unsupported_model at registration and by
+    # detect_model_type classification.
+    try:
+        is_text_lm = detect_model_type(model_dir) == "llm"
+    except Exception:
+        logger.debug(
+            f"detect_model_type failed for {source_repo_id}; rejecting",
+            exc_info=True,
+        )
+        is_text_lm = False
+    if is_text_lm:
+        logger.info(
+            f"Accepting HF cache text model with HF-format weights: {source_repo_id}"
         )
         return True
 
