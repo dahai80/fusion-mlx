@@ -1395,7 +1395,7 @@ curl -N http://localhost:11434/admin/api/fine-tune/grpo/jobs/{job_id}/stream
 | `learning_rate` | 1e-5 | AdamW learning rate (LoRA params only) |
 | `lora_layers` | 16 | Number of layers to convert to LoRA |
 | `lora_rank` | 8 | LoRA rank |
-| `lora_alpha` | 16.0 | LoRA scale (alpha) |
+| `lora_alpha` | 16.0 | LoRA alpha (HF convention; effective scale = alpha / lora_rank) |
 | `lora_dropout` | 0.0 | LoRA dropout |
 | `max_completion_len` | 64 | Max tokens sampled per completion |
 | `clip_ratio` | 0.2 | PPO ratio clip |
@@ -1454,7 +1454,7 @@ curl -N http://localhost:11434/admin/api/fine-tune/dpo/jobs/{job_id}/stream
 | `learning_rate` | 1e-5 | AdamW learning rate (LoRA params only) |
 | `lora_layers` | 16 | Number of layers to convert to LoRA |
 | `lora_rank` | 8 | LoRA rank |
-| `lora_alpha` | 16.0 | LoRA scale (alpha) |
+| `lora_alpha` | 16.0 | LoRA alpha (HF convention; effective scale = alpha / lora_rank) |
 | `lora_dropout` | 0.0 | LoRA dropout |
 | `beta` | 0.1 | DPO temperature (ignored by ORPO) |
 | `lambda_odds` | 1.0 | ORPO odds-ratio penalty weight (ignored by DPO) |
