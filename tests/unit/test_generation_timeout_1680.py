@@ -26,10 +26,14 @@ def test_timeout_scales_with_max_tokens(monkeypatch):
     src = inspect.getsource(EngineCore._request_timeout)
     assert "max(_gen_timeout" in src, "per-request scaling missing"
     assert "/ 5.0" in src
-    for user in (EngineCore.generate, EngineCore.prefill, EngineCore.decode_with_handoff):
-        assert "_request_timeout(" in inspect.getsource(user), (
-            f"{user.__qualname__} must derive its deadline from _request_timeout"
-        )
+    for user in (
+        EngineCore.generate,
+        EngineCore.prefill,
+        EngineCore.decode_with_handoff,
+    ):
+        assert "_request_timeout(" in inspect.getsource(
+            user
+        ), f"{user.__qualname__} must derive its deadline from _request_timeout"
 
 
 def test_zero_env_disables_scaling(monkeypatch):

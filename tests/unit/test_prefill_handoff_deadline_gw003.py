@@ -76,9 +76,9 @@ async def test_gw003_prefill_timeout_aborts_and_cleans(monkeypatch):
             core.prefill("hi", SamplingParams(max_tokens=16)), timeout=5.0
         )
     assert exc_info.value.request_id == "req-prefill"
-    assert FakeSched.aborted == ["req-prefill"], (
-        "timeout must abort the scheduler request (release KV blocks)"
-    )
+    assert FakeSched.aborted == [
+        "req-prefill"
+    ], "timeout must abort the scheduler request (release KV blocks)"
     assert core.cleaned == ["req-prefill"], "cleanup must drop the request entry"
 
 
@@ -112,9 +112,9 @@ async def test_gw003_prefill_cancel_releases_request(monkeypatch):
         await task
     # Prefill aborts at the scheduler level (the scheduler owns the queued
     # request and its KV references); cleanup drops the engine-side entry.
-    assert FakeSched.aborted == ["req-cancel"], (
-        "cancellation must abort the scheduler request (release KV references)"
-    )
+    assert FakeSched.aborted == [
+        "req-cancel"
+    ], "cancellation must abort the scheduler request (release KV references)"
     assert core.cleaned == ["req-cancel"], "cancellation must clean the request entry"
 
 

@@ -3189,7 +3189,9 @@ class EngineCore:
         _timeout = self._request_timeout(sampling_params)
         try:
             if _timeout > 0:
-                kv_state = await asyncio.wait_for(_prefill_executor_phase(), timeout=_timeout)
+                kv_state = await asyncio.wait_for(
+                    _prefill_executor_phase(), timeout=_timeout
+                )
             else:
                 kv_state = await _prefill_executor_phase()
             if kv_state is None:
