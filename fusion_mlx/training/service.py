@@ -79,6 +79,14 @@ class JobStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+def lora_scale(alpha: float, rank: int) -> float:
+    # #2027: mlx-lm applies `scale` as a raw multiplier on the adapter
+    # delta (y + scale * (B@A)), unlike the HF convention where the
+    # effective multiplier is alpha/rank. Callers pass HF-style
+    # lora_alpha, so divide by rank before handing the value to mlx-lm.
+    return alpha / max(int(rank), 1)
+
+
 @dataclass
 class FineTuneConfig:
     lora_layers: int = 16
@@ -177,7 +185,7 @@ class FineTuneConfig:
         lora_params = {
             "rank": self.lora_rank,
             "dropout": self.lora_dropout,
-            "scale": self.lora_alpha,
+            "scale": lora_scale(self.lora_alpha, self.lora_rank),
         }
         # #746: per-module LoRA targeting. linear_to_lora_layers gates which
         # modules get adapters by `config["keys"]` (a set of full module
@@ -808,7 +816,7 @@ def execute_training_core(
         lora_params = {
             "rank": cfg.lora_rank,
             "dropout": cfg.lora_dropout,
-            "scale": cfg.lora_alpha,
+            "scale": lora_scale(cfg.lora_alpha, cfg.lora_rank),
         }
         # #746: per-module LoRA targeting. linear_to_lora_layers gates
         # adapters by config["keys"] (a set of full module paths within
