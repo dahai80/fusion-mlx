@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import llguidance as lg
+import numpy as np
 import pytest
 
 from fusion_mlx.api.openai import tool_grammar as tg
@@ -132,6 +133,43 @@ class TestBuildToolGrammarSpec:
             output[len("<tool_call>") : -len("</tool_call>")].strip(), tools
         )
         assert parsed == {"name": "read_file", "arguments": {"city": "Paris"}}
+
+    def test_qwen_coder_reasoning_before_tool_call_is_accepted(self):
+        from llguidance.hf import from_tokenizer
+        from mlx_lm.tokenizer_utils import load
+
+        snapshots = list(
+            (Path.home() / ".fusion-mlx/models").glob(
+                "models--mlx-community--Qwen3.8-27B-4bit/snapshots/*/tokenizer.json"
+            )
+        )
+        if not snapshots:
+            pytest.skip("Qwen3.8 tokenizer is not available locally")
+        tokenizer = load(snapshots[0].parent)
+        output = (
+            "\n\nThe user asked to read a file. I will call read_file.\n"
+            "<tool_call>\n"
+            "<function=read_file>\n"
+            "<parameter=city>\n"
+            "Paris\n"
+            "</parameter>\n"
+            "</function>\n"
+            "</tool_call>"
+        )
+        spec = tg.build_tool_grammar_spec([_tool("read_file")], tokenizer)
+        matcher = lg.LLMatcher(
+            from_tokenizer(tokenizer._tokenizer),
+            lg.grammar_from("lark", spec),
+        )
+        token_ids = tokenizer.encode(output, add_special_tokens=False)
+        for token_id in token_ids:
+            bitmask = matcher.compute_bitmask()
+            assert bitmask is not None
+            words = np.frombuffer(bitmask, dtype=np.uint32)
+            assert (int(words[token_id // 32]) >> (token_id % 32)) & 1
+            assert matcher.consume_token(token_id)
+            assert not matcher.is_error()
+        assert matcher.consume_token(tokenizer.eos_token_id)
 
     def test_qwen_coder_parameter_boundaries_parse_natively(self):
         from llguidance.hf import from_tokenizer
