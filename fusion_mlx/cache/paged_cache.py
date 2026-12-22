@@ -1039,14 +1039,21 @@ class PagedCacheManager(CacheManager):
 
         return released
 
-    def _table_claim_matches(
+    def _table_claim_identity_matches(
         self, table: BlockTable, index: int, block: CacheBlock | None
     ) -> bool:
         if block is None or block.is_null:
             return False
         if index >= len(table.block_ids) or table.block_ids[index] != block.block_id:
             return False
-        if self.allocated_blocks.get(block.block_id) is not block:
+        return self.allocated_blocks.get(block.block_id) is block
+
+    def _table_claim_matches(
+        self, table: BlockTable, index: int, block: CacheBlock | None
+    ) -> bool:
+        if block is None or block.is_null:
+            return False
+        if not self._table_claim_identity_matches(table, index, block):
             return False
         hashes = getattr(table, "block_hashes", ())
         epochs = getattr(table, "block_epochs", ())
@@ -1087,6 +1094,18 @@ class PagedCacheManager(CacheManager):
         with self._block_table_lock:
             if getattr(table, "generation", self._generation) != self._generation:
                 return False
+            hashes = getattr(table, "block_hashes", ())
+            epochs = getattr(table, "block_epochs", ())
+            if not hashes and not epochs:
+                # Legacy claim-tracked-absent table (pre-#1983 flows and
+                # tables assembled without record_block_claim): the block_id
+                # + allocated_blocks identity checks in _table_claim_matches
+                # are the strongest available validation. Its epoch/hash
+                # rules assume claim records exist; applying them here would
+                # reject legitimately live blocks (e.g. a block allocated
+                # before its table has epoch >= 1). Release paths keep the
+                # conservative no-record-no-release stance.
+                return self._table_claim_identity_matches(table, index, block)
             return self._table_claim_matches(table, index, block)
 
     def validate_table_block(

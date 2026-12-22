@@ -2362,7 +2362,22 @@ class BlockAwarePrefixCache(CacheManager):
                 if not self.paged_cache.is_current_table(block_table):
                     identity_stale = True
                     break
-                if not self.paged_cache.validate_table_block(block_table, idx, block):
+                # Legacy claim-tracked-absent table (pre-#1983 flows,
+                # tables assembled without record_block_claim): content
+                # hash comparison has nothing to compare against, so
+                # identity validation is the contract (main #1983 trio
+                # behavior). Claim-tracked tables get the full
+                # content-then-claim validation below.
+                _has_claims = bool(
+                    getattr(block_table, "block_hashes", None)
+                    or getattr(block_table, "block_epochs", None)
+                )
+                if not _has_claims:
+                    if not self.paged_cache.validate_table_block_claim(
+                        block_table, idx, block
+                    ):
+                        break
+                elif not self.paged_cache.validate_table_block(block_table, idx, block):
                     if not self.paged_cache.validate_table_block_claim(
                         block_table, idx, block
                     ):
