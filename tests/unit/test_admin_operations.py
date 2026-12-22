@@ -138,9 +138,7 @@ def test_operations_exposes_real_routing_and_model_runtime(monkeypatch):
     monkeypatch.setattr(
         "fusion_mlx.prefill_progress.get_prefill_tracker",
         lambda: SimpleNamespace(
-            get_model_progress=lambda model: [{"speed": 128.0}]
-            if model == "m1"
-            else []
+            get_model_progress=lambda model: [{"speed": 128.0}] if model == "m1" else []
         ),
     )
     response = _app(monkeypatch, pool=pool).get("/api/operations")
@@ -231,8 +229,16 @@ def test_operations_leases_pass_through_real_manager_snapshot_fields(monkeypatch
     leases = response.json()["leases"]
     assert len(leases) == 1
     lease = leases[0]
-    for field in ("lease_id", "job_id", "requested_gb", "granted_gb", "step",
-                  "directive", "heartbeat_age_s", "age_s"):
+    for field in (
+        "lease_id",
+        "job_id",
+        "requested_gb",
+        "granted_gb",
+        "step",
+        "directive",
+        "heartbeat_age_s",
+        "age_s",
+    ):
         assert field in lease, f"operations dropped real lease field {field}"
     raw = json.dumps(leases)
     assert "fencing_token" not in raw
