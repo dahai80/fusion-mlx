@@ -1289,6 +1289,52 @@ def _render_prefix_cache_metrics() -> list[str]:
                                 labels,
                             )
                         )
+                if isinstance(prof, dict) and prof.get("mixed_merges"):
+                    steps = int(prof["mixed_merges"])
+                    mixed_metrics = (
+                        (
+                            "fusion_mlx_sched_mixed_merges_total",
+                            "counter",
+                            "Mixed prefill/decode merged forwards.",
+                            steps,
+                        ),
+                        (
+                            "fusion_mlx_sched_mixed_wall_seconds",
+                            "counter",
+                            "Total mixed prefill/decode step wall time.",
+                            float(prof.get("mixed_wall_s", 0.0)),
+                        ),
+                        (
+                            "fusion_mlx_sched_mixed_prefill_tokens_total",
+                            "counter",
+                            "Prefill tokens executed in mixed forwards.",
+                            int(prof.get("mixed_prefill_tokens", 0)),
+                        ),
+                        (
+                            "fusion_mlx_sched_mixed_prefill_wall_seconds",
+                            "counter",
+                            "Wall time of mixed prefill forwards.",
+                            float(prof.get("mixed_prefill_wall_s", 0.0)),
+                        ),
+                        (
+                            "fusion_mlx_sched_mixed_decode_delay_seconds",
+                            "counter",
+                            "Decode delay attributable to mixed prefill forwards.",
+                            float(prof.get("mixed_decode_delay_s", 0.0)),
+                        ),
+                    )
+                    for name, kind, help_text, value in mixed_metrics:
+                        lines.extend(_fmt_metric(name, kind, help_text, value, labels))
+                if isinstance(prof, dict) and prof.get("mixed_declines"):
+                    lines.extend(
+                        _fmt_metric(
+                            "fusion_mlx_sched_mixed_declines_total",
+                            "counter",
+                            "Mixed prefill merges declined by the cost gate or guards.",
+                            int(prof["mixed_declines"]),
+                            labels,
+                        )
+                    )
                 pc = cstats.get("prefix_cache")
                 if not isinstance(pc, dict):
                     continue

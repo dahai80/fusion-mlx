@@ -1,0 +1,30 @@
+{
+  "max_num_seqs": 256,
+  "max_num_batched_tokens": 65536,
+  "prefill_step_size": 2048,
+  "chunked_prefill": true,
+  "chunked_prefill_tokens": 2048,
+  "enable_prefix_cache": true,
+  "spec_decode": "none",
+  "kv_cache_turboquant": false,
+  "paged_cache_block_size": 64,
+  "paged_ssd_cache_dir": null,
+  "stream_interval": null,
+  "mixed_scheduling": false,
+  "sequential_control": "_fusion_mixed_fallback",
+  "model": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192",
+  "mlx_version": "0.32.4",
+  "python": "3.12.16",
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "engine_stream_interval": 1,
+  "engine_model_name": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192",
+  "runtime": {
+    "engine_core": "BatchedEngine",
+    "model": "Model",
+    "turboquant_kv_bits": null,
+    "ngram_spec_enabled": false,
+    "mixed_fallback": false,
+    "turboquant_auto_disable_env": "1"
+  }
+}

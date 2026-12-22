@@ -343,7 +343,11 @@ def _install_batchkv_decode_mask_fastpath() -> None:
 _install_batchkv_decode_mask_fastpath()
 
 
-def _optimized_generation_batch_step(self):
+def _optimized_generation_batch_step(self, precomputed_logits=None):
+    supplied = getattr(self, "_fusion_mixed_precomputed_logits", None)
+    if supplied is not None:
+        self._fusion_mixed_precomputed_logits = None
+        precomputed_logits = supplied
     _prof_on = _STAGE_PROF_ON
     if _prof_on:
         _t0 = time.perf_counter()
@@ -371,8 +375,11 @@ def _optimized_generation_batch_step(self):
         if _gb_pre is not None:
             _gb_pre.setdefault("pre", 0.0)
             _gb_pre["pre"] += _tm - _t0
-    logits = model(inputs[:, None], cache=self.prompt_cache)
-    logits = logits[:, -1, :]
+    if precomputed_logits is None:
+        logits = model(inputs[:, None], cache=self.prompt_cache)
+        logits = logits[:, -1, :]
+    else:
+        logits = precomputed_logits
     if _prof_on:
         _gb_pre = getattr(model, "_fusion_stage_prof", None)
         if _gb_pre is not None:
@@ -529,8 +536,18 @@ def _optimized_generation_batch_step(self):
     return input_list, self._current_logprobs
 
 
-def _patched_generation_batch_step(self):
-    return _optimized_generation_batch_step(self)
+def _patched_generation_batch_next(self, precomputed_logits=None):
+    return _original_generation_batch_next(self)
+
+
+_original_generation_batch_next = GenerationBatch.next
+if not getattr(GenerationBatch.next, "_fusion_patched", False):
+    _patched_generation_batch_next._fusion_patched = True
+    GenerationBatch.next = _patched_generation_batch_next
+
+
+def _patched_generation_batch_step(self, precomputed_logits=None):
+    return _optimized_generation_batch_step(self, precomputed_logits=precomputed_logits)
 
 
 # A-P1-3 (#0908 audit): idempotency guard — if module re-imported, _original_*
@@ -564,6 +581,9 @@ def _patched_generation_batch_filter(self, keep):
     if lps is None:
         self.logits_processors = []
     _original_generation_batch_filter(self, keep)
+    if self._current_tokens is not None:
+        self._current_tokens = self._current_tokens[keep] if keep else None
+        self._current_logprobs = [self._current_logprobs[idx] for idx in keep]
     if lps_inert:
         self.logits_processors = [[] for _ in keep]
 

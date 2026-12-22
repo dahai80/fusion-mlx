@@ -627,6 +627,14 @@ def __init__(
         "prefill_wall_s": 0.0,
         "mixed_steps": 0,
         "decode_delayed_wall_s": 0.0,
+        # merged-forward counter (distinct semantic from mixed_steps:
+        # counts cost-gate-approved merged forwards, not shared steps).
+        "mixed_merges": 0,
+        "mixed_wall_s": 0.0,
+        "mixed_prefill_tokens": 0,
+        "mixed_prefill_wall_s": 0.0,
+        "mixed_decode_delay_s": 0.0,
+        "mixed_declines": 0,
     }
     # Number of prefill chunks executed during the current step() call
     # (0 when none ran or the advance was priority-held). Reset at the top

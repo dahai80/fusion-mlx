@@ -166,6 +166,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # settings.json memory tier does; which model loads or which parser
         # fires never changes.
         "FUSION_MLX_WIRED_LIMIT_MB",
+        # #2037: mixed prefill/decode scheduling kill switch (sched_batch).
+        # Execution-path on/off toggle, not routing: it only disables the
+        # decode-prioritized mixed merge (falling back to the sequential
+        # path); which model loads or which parser fires never changes.
+        "FUSION_MLX_MIXED_PREFILL_DECODE",
         # #1930: fail-fast margin below the kernel iogpu.wired_limit_mb cap
         # (memory_enforcer.py). Memory-tuning knob, not routing: it trades
         # over-limit abort margin for reachability on dedicated long-context

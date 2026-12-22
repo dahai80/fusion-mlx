@@ -60,7 +60,7 @@ Ollama / vLLM 的直接替代 -- 基于 MLX 原生运行在 Metal 上
 
 - **9 种推理引擎** - LLM、VLM、Embedding、Reranker、STT、TTS、STS、ImageGen (Flux 2)、VideoGen (LTX-2、Wan2、SkyReels-V3)
 - **OpenAI + Anthropic 双协议** - 一个服务同时支持两套 API，完全兼容
-- **Continuous batching** - 类 vLLM 调度器，支持 chunked prefill、抢占式调度、优先级队列
+- **Continuous batching** - 类 vLLM 调度器，支持 chunked prefill、抢占式调度、优先级队列；兼容模型上的长 prefill 默认使用 decode 优先混合前向，先预留 decode 容量再分配 prefill token
 - **Speculative decoding** - SuffixDecoding、DFlash、DSpark、MTP、VLM MTP（2–5× 加速生成）
 - **TurboQuant KV** - 4-bit KV cache 量化，内存访问量降低约 4 倍
 - **40+ 量化格式** - GGUF (Q2_K -> Q8_0)、Imatrix (IQ1_M -> IQ4_XS)、TurboQuant (TQ1_0/TQ2_0)、MLX (mxfp4/mxfp8/6bit/4bit/8bit/F16/BF16/F32)

@@ -1,0 +1,77 @@
+2026-12-21 19:39:26,299 INFO loading real tokenizer from /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-21 19:39:26,595 INFO benchmark prompts: prefill=11734 decode_prompt=22
+2026-12-21 19:39:26,602 INFO started isolated mixed server pid=96654 port=12434
+2026-12-21 19:39:26,606 INFO started isolated sequential server pid=96655 port=12435
+2026-12-21 19:39:31,669 INFO HTTP Request: GET http://127.0.0.1:12435/health/ready "HTTP/1.1 200 OK"
+2026-12-21 19:39:31,670 INFO isolated benchmark server ready at http://127.0.0.1:12435
+2026-12-21 19:39:31,670 INFO HTTP Request: GET http://127.0.0.1:12434/health/ready "HTTP/1.1 200 OK"
+2026-12-21 19:39:31,670 INFO isolated benchmark server ready at http://127.0.0.1:12434
+2026-12-21 19:39:31,692 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:31,805 INFO request=mixed-warmup ttft=0.1199s chunks=1 output_chars=5 usage={'prompt_tokens': 28, 'completion_tokens': 1, 'total_tokens': 29, 'input_tokens': 28, 'output_tokens': 1, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 28, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6472278340006596, 'time_to_first_token': 0.09774937499605585, 'generation_duration': 0.11253808299807133, 'generation_tokens_per_second': 83.11429251979538, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:31,822 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:31,903 INFO request=sequential-warmup ttft=0.0853s chunks=1 output_chars=5 usage={'prompt_tokens': 28, 'completion_tokens': 1, 'total_tokens': 29, 'input_tokens': 28, 'output_tokens': 1, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 28, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6458955829948536, 'time_to_first_token': 0.06732862500211922, 'generation_duration': 0.08052170800510794, 'generation_tokens_per_second': 84.40005863638012, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:31,915 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:31,929 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:31,930 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:36,087 INFO request=mixed-0-long ttft=4.0197s chunks=8 output_chars=46 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6472278340006596, 'time_to_first_token': 3.9934492920001503, 'generation_duration': 4.157566832996963, 'generation_tokens_per_second': 52.68300553259578, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:37,172 INFO request=mixed-0-decode ttft=0.6404s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6472278340006596, 'time_to_first_token': 0.6109071659957408, 'generation_duration': 5.2399502499974915, 'generation_tokens_per_second': 27.73507470680909, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:37,173 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:37,175 INFO completed iteration=0 arm=mixed; completed=1/6
+2026-12-21 19:39:37,182 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:37,197 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:37,198 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:42,120 INFO request=sequential-0-long ttft=4.7764s chunks=8 output_chars=46 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6458955829948536, 'time_to_first_token': 4.746893999996246, 'generation_duration': 4.921994625001389, 'generation_tokens_per_second': 49.645500100532544, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:43,204 INFO request=sequential-0-decode ttft=0.7278s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6458955829948536, 'time_to_first_token': 0.6983572079989244, 'generation_duration': 6.005307208004524, 'generation_tokens_per_second': 24.175809698967974, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:43,206 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:43,208 INFO completed iteration=0 arm=sequential; completed=2/6
+2026-12-21 19:39:43,210 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:43,226 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:43,227 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:48,825 INFO request=sequential-1-long ttft=5.4658s chunks=8 output_chars=44 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6458955829948536, 'time_to_first_token': 5.000263040994469, 'generation_duration': 5.599038208005368, 'generation_tokens_per_second': 53.90051624999362, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:50,552 INFO request=sequential-1-decode ttft=1.0195s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6458955829948536, 'time_to_first_token': 0.990541041996039, 'generation_duration': 7.323842625002726, 'generation_tokens_per_second': 20.249759425339793, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:50,554 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:50,558 INFO completed iteration=1 arm=sequential; completed=3/6
+2026-12-21 19:39:50,560 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:50,574 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:50,576 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:55,999 INFO request=mixed-1-long ttft=5.2907s chunks=8 output_chars=44 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6472278340006596, 'time_to_first_token': 5.002674040995771, 'generation_duration': 5.423000249997131, 'generation_tokens_per_second': 54.32314632897792, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:57,084 INFO request=mixed-1-decode ttft=0.7750s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6472278340006596, 'time_to_first_token': 0.7472402080020402, 'generation_duration': 6.506907000002684, 'generation_tokens_per_second': 22.266421970542186, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:39:57,085 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:57,090 INFO completed iteration=1 arm=mixed; completed=4/6
+2026-12-21 19:39:57,092 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:39:57,111 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:39:57,112 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:40:02,856 INFO request=mixed-2-long ttft=5.6147s chunks=8 output_chars=54 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6472278340006596, 'time_to_first_token': 5.001503250001406, 'generation_duration': 5.74522820799757, 'generation_tokens_per_second': 53.78041313406554, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:40:04,397 INFO request=mixed-2-decode ttft=1.0571s chunks=129 output_chars=679 usage={'prompt_tokens': 45, 'completion_tokens': 129, 'total_tokens': 174, 'input_tokens': 45, 'output_tokens': 129, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6472278340006596, 'time_to_first_token': 1.024549791996833, 'generation_duration': 7.284702749995631, 'generation_tokens_per_second': 20.649120577785276, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:40:04,399 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:40:04,405 INFO completed iteration=2 arm=mixed; completed=5/6
+2026-12-21 19:40:04,407 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:40:04,423 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:40:04,424 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 19:40:10,104 INFO request=sequential-2-long ttft=5.5359s chunks=8 output_chars=54 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6458955829948536, 'time_to_first_token': 5.001041208997776, 'generation_duration': 5.670221791995573, 'generation_tokens_per_second': 52.91706722247841, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:40:11,706 INFO request=sequential-2-decode ttft=0.9112s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.6458955829948536, 'time_to_first_token': 0.8823732919991016, 'generation_duration': 7.270708000003651, 'generation_tokens_per_second': 20.069994891157197, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 19:40:11,709 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 19:40:11,717 INFO completed iteration=2 arm=sequential; completed=6/6
+2026-12-21 19:40:11,718 INFO stopping isolated mixed benchmark server pid=96654
+2026-12-21 19:40:11,718 INFO stopping isolated sequential benchmark server pid=96655
+2026-12-21 19:40:12,461 INFO restored shared discovery file /Users/dahai/.fusion-mlx/server.json
+Traceback (most recent call last):
+  File "/tmp/fusion2037-base-wt/benchmarks/mixed_prefill_decode_bench.py", line 963, in <module>
+    main()
+  File "/tmp/fusion2037-base-wt/benchmarks/mixed_prefill_decode_bench.py", line 958, in main
+    records = asyncio.run(_run(args))
+              ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/tmp/fusion2037-base-wt/benchmarks/mixed_prefill_decode_bench.py", line 640, in _run
+    _validate_runs(records)
+  File "/tmp/fusion2037-base-wt/benchmarks/mixed_prefill_decode_bench.py", line 783, in _validate_runs
+    raise RuntimeError(
+RuntimeError: mixed arm performed no mixed scheduler steps and the cost gate never evaluated
