@@ -614,9 +614,7 @@ def spec_decode_step(
     last_token = verified[-1]
     gen._next_tokens = mx.array([last_token], mx.uint32)
 
-    if gen.tokens and len(gen.tokens) > 0:
-        for t in accepted_only:
-            gen.tokens[0].append(t)
+    _commit_gen_tokens(gen, accepted_only)
 
     outputs = []
     step_now = time.monotonic()
@@ -880,9 +878,7 @@ def dflash_spec_step(
     last_token = verified[-1]
     gen._next_tokens = mx.array([last_token], mx.uint32)
 
-    if gen.tokens and len(gen.tokens) > 0:
-        for t in accepted_only:
-            gen.tokens[0].append(t)
+    _commit_gen_tokens(gen, accepted_only)
 
     outputs = []
     step_now = time.monotonic()
@@ -1113,6 +1109,19 @@ class DSparkSpecState:
         }
 
 
+def _commit_gen_tokens(gen, tokens):
+    # Append accepted spec tokens to the batch row and advance the
+    # generator's per-row output counter (#2058): the counter increments
+    # only on regular decode steps, so unsynced spec emission leaves the
+    # length-cap check behind and the row emits extra tokens past
+    # max_tokens. Mirrors the #1792 fix in ngram_spec.py.
+    if not tokens:
+        return
+    if gen.tokens and len(gen.tokens) > 0:
+        gen.tokens[0].extend(tokens)
+        gen._num_tokens[0] += len(tokens)
+
+
 def _emit_spec_tokens(
     scheduler,
     request_id: str,
@@ -1229,9 +1238,7 @@ def _emit_spec_tokens(
     # or overwrite a row still retained by asynchronous cache cleanup.
     if gen is not None and len(gen.uids) == 1 and gen.uids[0] == request.batch_uid:
         gen._next_tokens = mx.array([tokens[-1]], mx.uint32)
-        if gen.tokens and len(gen.tokens) > 0:
-            for t in tokens[:-1]:
-                gen.tokens[0].append(t)
+        _commit_gen_tokens(gen, tokens[:-1])
 
     # #1916 regression: spec emission bypasses _process_batch_responses,
     # so first-token/TTFT tracking, the "completed" summary line and the
@@ -1940,8 +1947,7 @@ def dflash2_spec_step(
     # accepted draft that _emit_spec_tokens skipped, then set _next_tokens
     # to the bonus. Mirrors eagle3/ngram manual emission + gen state.
     gen._next_tokens = mx.array([bonus], dtype=mx.uint32)
-    if gen.tokens and len(gen.tokens) > 0 and accepted_drafts:
-        gen.tokens[0].append(accepted_drafts[-1])
+    _commit_gen_tokens(gen, [accepted_drafts[-1]] if accepted_drafts else [])
 
     return outputs
 
@@ -2455,7 +2461,6 @@ def dspine_spec_step(
 
     outputs = _emit_spec_tokens(scheduler, request_id, accepted_drafts)
     gen._next_tokens = mx.array([bonus], dtype=mx.uint32)
-    if gen.tokens and len(gen.tokens) > 0 and accepted_drafts:
-        gen.tokens[0].append(accepted_drafts[-1])
+    _commit_gen_tokens(gen, [accepted_drafts[-1]] if accepted_drafts else [])
 
     return outputs
