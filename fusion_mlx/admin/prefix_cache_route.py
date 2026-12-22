@@ -5,7 +5,7 @@ import logging
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..middleware.auth import request_principal
 from .auth import require_admin
@@ -21,6 +21,14 @@ class PrefixReleaseRequest(BaseModel):
     cache_namespace: str = Field(default="default", min_length=1, max_length=128)
     role: str = Field(default="system", min_length=1, max_length=64)
 
+    @field_validator("prefix_id")
+    @classmethod
+    def _validate_prefix_id(cls, v):
+        if not v.strip():
+            logger.warning("prefix pin release rejected blank prefix_id")
+            raise ValueError("prefix_id must contain non-whitespace characters")
+        return v
+
 
 def _loaded_pool_entries(pool):
     entries = getattr(pool, "_entries", {})
@@ -32,12 +40,9 @@ def _loaded_pool_entries(pool):
 
 
 def _scheduler(engine):
-    sched = getattr(engine, "scheduler", None)
-    if sched is None:
-        sched = getattr(getattr(engine, "_engine", None), "scheduler", None)
-        if sched is not None:
-            sched = getattr(getattr(sched, "engine", None), "scheduler", None)
-    return sched
+    from ..pool.engine_pool import EnginePool
+
+    return EnginePool._resolve_scheduler_from_engine(engine)
 
 
 def _release_one(

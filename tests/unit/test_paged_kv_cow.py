@@ -367,14 +367,14 @@ class TestPoolCoWRefcount:
         pool = self._pool()
         pb = pool.alloc_block("r1")
         assert pool._refcount[pb] == 1
-        assert pool._owners[pb] == {"r1"}
+        assert pool._owners[pb] == {"r1": 1}
 
     def test_share_block_increments_refcount(self):
         pool = self._pool()
         pb = pool.alloc_block("r1")
         pool.share_block("r2", pb)
         assert pool._refcount[pb] == 2
-        assert pool._owners[pb] == {"r1", "r2"}
+        assert pool._owners[pb] == {"r1": 1, "r2": 1}
 
     def test_share_block_rejects_foreign(self):
         pool = self._pool()
@@ -631,7 +631,10 @@ class TestPoolDonation:
         donor.update_and_fetch(k, v)
         mx.eval([pool.keys_pool, pool.values_pool])
         pages = list(donor.block_table)
-        binder.register_prefix(b"hash1", pages)
+        generation = pool.note_request_registered("donor")
+        binder.register_prefix(
+            b"hash1", pages, request_id="donor", generation=generation
+        )
         # donor evicted -> blocks freed -> donate must detect stale + return []
         donor.free_all()
         assert binder.donate(b"hash1", "receiver") == []
@@ -644,7 +647,10 @@ class TestPoolDonation:
         donor.update_and_fetch(k, v)
         mx.eval([pool.keys_pool, pool.values_pool])
         pages = list(donor.block_table)
-        binder.register_prefix(b"hash1", pages)
+        generation = pool.note_request_registered("donor")
+        binder.register_prefix(
+            b"hash1", pages, request_id="donor", generation=generation
+        )
         got = binder.donate(b"hash1", "receiver")
         # per-layer: single layer wrapped
         assert got == [pages]
@@ -654,7 +660,11 @@ class TestPoolDonation:
         pool = self._pool()
         binder = PoolPrefixPageBinder(pool, max_prefixes=3)
         for i in range(5):
-            binder.register_prefix(bytes([i]), [i])
+            phys = pool.alloc_block("capacity")
+            generation = pool.note_request_registered("capacity")
+            binder.register_prefix(
+                bytes([i]), [phys], request_id="capacity", generation=generation
+            )
         assert len(binder._hash_to_pages) == 3
         assert binder.lookup(bytes([0])) is None
         assert binder.lookup(bytes([4])) is not None

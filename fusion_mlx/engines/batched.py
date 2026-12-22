@@ -1712,6 +1712,8 @@ class BatchedEngine(BaseEngine):
             priority=int(kwargs.pop("priority", 0) or 0),
             cache_namespace=request_namespace,
             adapter_cache_identity=self._adapter_cache_identity,
+            prefix_id=kwargs.pop("prefix_id", None),
+            prefix_tokens=kwargs.pop("prefix_tokens", None),
         )
         from ..api.utils import clean_special_tokens
 
@@ -1736,6 +1738,8 @@ class BatchedEngine(BaseEngine):
             finish_reason=output.finish_reason,
             tool_calls=output.tool_calls,
             cached_tokens=output.cached_tokens,
+            cached_prefix_tokens=getattr(output, "cached_prefix_tokens", 0),
+            prefix_id=getattr(output, "prefix_id", None),
             logprobs=_host_logprobs(output.logprobs),
             new_token_ids=output.new_token_ids,
             generation_tokens_per_second=_tok_s,
@@ -1846,6 +1850,7 @@ class BatchedEngine(BaseEngine):
             cache_namespace=request_namespace,
             adapter_cache_identity=self._adapter_cache_identity,
             tenant_id=kwargs.pop("tenant_id", None),
+            prefix_tokens=kwargs.pop("prefix_tokens", None),
         )
         finished_normally = False
         _t0 = time.perf_counter()
@@ -2109,6 +2114,7 @@ class BatchedEngine(BaseEngine):
                 cache_namespace=kwargs.get("cache_namespace", "default"),
                 adapter_cache_identity=self._adapter_cache_identity,
                 tenant_id=kwargs.pop("tenant_id", None),
+                prefix_tokens=kwargs.pop("prefix_tokens", None),
             )
             self._engine.scheduler.import_kv_state(request_id, kv_handoff.kv_buffers)
             # P1-06 (#0909 audit): mirror stream_generate's abort guard —

@@ -115,6 +115,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # Read by server.py during first-run authentication bootstrap only.
         "FUSION_MLX_BOOTSTRAP_AUTH_FILE",
         "FUSION_MLX_PROFILE_VERBOSE",  # debug verbosity for profile logs
+        # #1983: named-prefix retention budgets. These cap retained pin
+        # counts/blocks/tokens; they never affect model or request routing.
+        "FUSION_MLX_NAMED_PREFIX_MAX_PINS",
+        "FUSION_MLX_NAMED_PREFIX_MAX_BLOCKS",
+        "FUSION_MLX_NAMED_PREFIX_MAX_TOKENS",
         # #1959: shm routing snapshot publisher knobs (on/off + cadence ms).
         # Telemetry-export toggles, not routing: which model loads or which
         # parser fires never changes. Read by

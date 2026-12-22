@@ -401,6 +401,10 @@ def _build_cache_observability(model_filter: str = "") -> dict:
         "block_sizes": [],
         "active_requests": 0,
         "pinned_blocks": 0,
+        "pinned": {"count": 0, "blocks": 0, "tokens": 0},
+        "tagged_hits": 0,
+        "tagged_misses": 0,
+        "tagged_tokens_saved": 0,
         "latency_p50_ms": 0.0,
         "latency_p99_ms": 0.0,
         "latency_avg_ms": 0.0,
@@ -487,7 +491,12 @@ def _build_cache_observability(model_filter: str = "") -> dict:
         prefix_agg["misses"] += misses
         prefix_agg["tokens_saved"] += int(stats.get("tokens_saved", 0) or 0)
         prefix_agg["active_requests"] += int(stats.get("active_requests", 0) or 0)
+        pinned = stats.get("pinned") or {}
         prefix_agg["pinned_blocks"] += int(stats.get("pinned_blocks", 0) or 0)
+        for key in ("count", "blocks", "tokens"):
+            prefix_agg["pinned"][key] += int(pinned.get(key, 0) or 0)
+        for key in ("tagged_hits", "tagged_misses", "tagged_tokens_saved"):
+            prefix_agg[key] += int(stats.get(key, 0) or 0)
         bs = int(stats.get("block_size", 0) or 0)
         if bs > 0:
             block_sizes_seen.add(bs)
@@ -527,11 +536,19 @@ def _build_cache_observability(model_filter: str = "") -> dict:
                 "latency_samples": samples,
                 "active_requests": int(stats.get("active_requests", 0) or 0),
                 "pinned_blocks": int(stats.get("pinned_blocks", 0) or 0),
+                "pinned": dict(pinned),
+                "tagged_hits": int(stats.get("tagged_hits", 0) or 0),
+                "tagged_misses": int(stats.get("tagged_misses", 0) or 0),
+                "tagged_tokens_saved": int(stats.get("tagged_tokens_saved", 0) or 0),
             }
         )
 
     total = prefix_agg["hits"] + prefix_agg["misses"]
     prefix_agg["hit_rate"] = prefix_agg["hits"] / total if total > 0 else 0.0
+    tagged_total = prefix_agg["tagged_hits"] + prefix_agg["tagged_misses"]
+    prefix_agg["tagged_hit_rate"] = (
+        prefix_agg["tagged_hits"] / tagged_total if tagged_total else 0.0
+    )
     prefix_agg["block_sizes"] = sorted(block_sizes_seen)
     prefix_agg["latency_p50_ms"] = round(max(p50_values), 4) if p50_values else 0.0
     prefix_agg["latency_p99_ms"] = round(max(p99_values), 4) if p99_values else 0.0

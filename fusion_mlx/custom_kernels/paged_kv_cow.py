@@ -358,6 +358,11 @@ class CoWPagedRequestCache(FusionPagedRequestCache):
             self._block_table_len_before = len(self.block_table)
 
         self.offset = end
+        # Extraction may leave flat buffers populated. Pool slabs are the
+        # sole CoW authority after this append; stale flat history must not
+        # mask the newly written logical range through the inherited state.
+        self._flat_keys = None
+        self._flat_values = None
         fetched = self._fetch_logical(end)
         # Force eval of the written slabs so the fetch reads materialized
         # data, not a lazy view that could be overwritten by a later in-place
@@ -396,6 +401,7 @@ class PoolPrefixPageBinder:
         from collections import OrderedDict
 
         self._hash_to_pages: OrderedDict[bytes, list[list[int]]] = OrderedDict()
+        self._donor_provenance: dict[bytes, tuple[str, int]] = {}
         self._max_prefixes = max_prefixes
 
     @staticmethod
@@ -415,23 +421,67 @@ class PoolPrefixPageBinder:
             out.extend(layer)
         return out
 
-    def register_prefix(self, block_hash: bytes, physical_blocks: list) -> None:
+    def register_prefix(
+        self,
+        block_hash: bytes,
+        physical_blocks: list,
+        *,
+        request_id: str,
+        generation: int,
+    ) -> None:
         layer_pages = self._normalize(physical_blocks)
         if not layer_pages:
             return
-        self._hash_to_pages[block_hash] = layer_pages
-        self._hash_to_pages.move_to_end(block_hash)
-        while len(self._hash_to_pages) > self._max_prefixes:
-            evicted_hash, _ = self._hash_to_pages.popitem(last=False)
-            logger.debug(
-                "pool_prefix_binder: LRU evicted hash %s (cap=%d)",
-                (
-                    evicted_hash.hex()[:16]
-                    if isinstance(evicted_hash, bytes)
-                    else str(evicted_hash)
-                ),
-                self._max_prefixes,
-            )
+        with self.pool._lock:
+            flat = self._flatten(layer_pages)
+            if self.pool.current_generation(request_id) != generation:
+                logger.info(
+                    "pool_prefix_binder: rejected superseded prefix "
+                    "request=%s generation=%s",
+                    request_id,
+                    generation,
+                )
+                return
+            if self.pool.generation_released(request_id, generation) or not all(
+                self.pool._refcount.get(phys, 0) > 0
+                and request_id in self.pool._owners.get(phys, set())
+                for phys in flat
+            ):
+                logger.info(
+                    "pool_prefix_binder: rejected released or unowned prefix "
+                    "request=%s generation=%s",
+                    request_id,
+                    generation,
+                )
+                return
+            current = self._donor_provenance.get(block_hash)
+            if current is not None:
+                current_donor, current_generation = current
+                if generation < current_generation or (
+                    current_donor != request_id and generation == current_generation
+                ):
+                    logger.info(
+                        "pool_prefix_binder: rejected stale or ambiguous "
+                        "same-hash replacement request=%s generation=%s",
+                        request_id,
+                        generation,
+                    )
+                    return
+            self._hash_to_pages[block_hash] = layer_pages
+            self._donor_provenance[block_hash] = (request_id, generation)
+            self._hash_to_pages.move_to_end(block_hash)
+            while len(self._hash_to_pages) > self._max_prefixes:
+                evicted_hash, _ = self._hash_to_pages.popitem(last=False)
+                self._donor_provenance.pop(evicted_hash, None)
+                logger.debug(
+                    "pool_prefix_binder: LRU evicted hash %s (cap=%d)",
+                    (
+                        evicted_hash.hex()[:16]
+                        if isinstance(evicted_hash, bytes)
+                        else str(evicted_hash)
+                    ),
+                    self._max_prefixes,
+                )
         logger.debug(
             "pool_prefix_binder: registered hash %s -> %d layers / %d pages",
             block_hash.hex()[:16] if isinstance(block_hash, bytes) else str(block_hash),
@@ -440,41 +490,88 @@ class PoolPrefixPageBinder:
         )
 
     def lookup(self, block_hash: bytes) -> list[list[int]] | None:
-        pages = self._hash_to_pages.get(block_hash)
-        if pages is None:
-            return None
-        self._hash_to_pages.move_to_end(block_hash)
-        return [list(layer) for layer in pages]
-
-    def donate(self, block_hash: bytes, request_id: str) -> list[list[int]]:
-        """Return the donor's per-layer physical block ids for block_hash,
-        validating each is still resident (refcount>0). If any block was
-        evicted/reused (refcount==0 or not in pool._refcount), the entry is
-        stale — drop it and return [] so the caller falls back to SSD
-        reconstruct. Returns per-layer list[list[int]] (one list per layer).
-        """
-        pages = self.lookup(block_hash)
-        if pages is None:
-            return []
-        flat = self._flatten(pages)
         with self.pool._lock:
-            for phys in flat:
-                if self.pool._refcount.get(phys, 0) <= 0:
-                    logger.info(
-                        "pool_prefix_binder: donate miss — phys %d evicted, "
-                        "dropping stale hash entry",
-                        phys,
+            pages = self._hash_to_pages.get(block_hash)
+            if pages is None:
+                return None
+            self._hash_to_pages.move_to_end(block_hash)
+            return [list(layer) for layer in pages]
+
+    def donate(
+        self, block_hash: bytes, request_id: str, handles=None
+    ) -> list[list[int]]:
+        """Validate donor generation and ownership under the pool lock.
+
+        When handles are supplied, adopt every layer before releasing that
+        lock. This prevents donor eviction and physical-ID reuse between
+        validation and adoption.
+        """
+        with self.pool._lock:
+            pages = self.lookup(block_hash)
+            if pages is None:
+                return []
+            flat = self._flatten(pages)
+            provenance = self._donor_provenance.get(block_hash)
+            valid = provenance is not None
+            if valid:
+                donor_id, generation = provenance
+                valid = (
+                    not self.pool.generation_released(donor_id, generation)
+                    and self.pool.current_generation(donor_id) == generation
+                )
+            if valid:
+                valid = all(
+                    self.pool._refcount.get(phys, 0) > 0
+                    and donor_id in self.pool._owners.get(phys, {})
+                    for phys in flat
+                )
+            if valid and handles is not None:
+                valid = len(handles) == len(pages)
+            if not valid:
+                logger.info(
+                    "pool_prefix_binder: donate miss for request=%s; "
+                    "donor generation or block ownership changed",
+                    request_id,
+                )
+                self._hash_to_pages.pop(block_hash, None)
+                self._donor_provenance.pop(block_hash, None)
+                return []
+            if handles is not None:
+                try:
+                    for handle, layer_pages in zip(handles, pages):
+                        handle.adopt_donated(layer_pages)
+                except Exception:
+                    for handle in handles:
+                        for phys in getattr(handle, "block_table", []):
+                            self.pool.free_block(phys, handle.request_id)
+                        handle.block_table = []
+                        handle.offset = 0
+                        handle._flat_keys = None
+                        handle._flat_values = None
+                        handle._shared_pages = 0
+                    for receiver_id in {
+                        getattr(handle, "request_id", None)
+                        for handle in handles
+                        if getattr(handle, "request_id", None)
+                    }:
+                        self.pool.free_request(receiver_id)
+                    logger.exception(
+                        "pool_prefix_binder: rolled back partial donation request=%s",
+                        request_id,
                     )
-                    self._hash_to_pages.pop(block_hash, None)
-                    return []
-        logger.info(
-            "pool_prefix_binder: donate hash %s -> %d layers / %d pages request=%s",
-            block_hash.hex()[:16] if isinstance(block_hash, bytes) else str(block_hash),
-            len(pages),
-            len(flat),
-            request_id,
-        )
-        return pages
+                    raise
+            logger.info(
+                "pool_prefix_binder: donate hash %s -> %d layers / %d pages request=%s",
+                (
+                    block_hash.hex()[:16]
+                    if isinstance(block_hash, bytes)
+                    else str(block_hash)
+                ),
+                len(pages),
+                len(flat),
+                request_id,
+            )
+            return pages
 
 
 class PrefixPageBinder:

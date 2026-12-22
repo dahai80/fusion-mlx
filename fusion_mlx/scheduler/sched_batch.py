@@ -89,7 +89,9 @@ def _requeue_prefill_after_metal_kill(self, request: Request, exc: Exception) ->
     request.prompt_cache = None
     request.block_table = None
     request.cached_tokens = 0
+    request.cached_prefix_tokens = 0
     request.remaining_tokens = request.prompt_token_ids
+    self._prefix_cache_prepared.discard(rid)
     request.status = RequestStatus.WAITING
     time.sleep(wait)
     self.waiting.appendleft(request)
@@ -1745,6 +1747,9 @@ def _insert_prefilled_request(
             _pc_rid = getattr(state.cache[0], "request_id", None)
             if _pc_rid is not None:
                 request._fusion_pool_id = _pc_rid
+                request._fusion_pool_generation = getattr(
+                    state.cache[0], "_registry_generation", None
+                )
 
         # CoW donor registration: record this request's prefilled prefix
         # chain-hash -> per-layer GPU phys block ids so a later same-prefix
