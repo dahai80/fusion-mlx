@@ -52,6 +52,7 @@ from ._common import (
     _release_engine,
     _resolve_engine,
     _resolve_engine_with_identity,
+    _select_adapter_path,
     logger,
 )
 from .grammar import _compile_grammar_for_request
@@ -366,6 +367,9 @@ async def _stream_chat_generator(
         sampling.max_tokens, model_name, prompt_token_estimate=prompt_token_estimate
     )
     request_id = request_id or f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    from ...admin.cache_namespaces import REGISTRY
+
+    cache_namespace = REGISTRY.resolve(principal)
 
     # SSE keepalive: prevent client/proxy timeout during long inference
     from ...server import get_settings
@@ -517,6 +521,7 @@ async def _stream_chat_generator(
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
+            cache_namespace=cache_namespace,
             # #2000: tenant namespace for the radix prefix cache; None keeps
             # the legacy globally-shared cache behavior.
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
@@ -894,6 +899,7 @@ async def _stream_chat_generator(
             prefix_cache_hit=(cached_prefix_tokens > 0 if request.prefix_id else None),
             cached_prefix_tokens=(cached_prefix_tokens if request.prefix_id else None),
             prefix_id=request.prefix_id,
+            cache_namespace=cache_namespace,
             # #2018: identity rides the terminal chunk only.
             execution_identity=execution_identity,
         )
@@ -1034,7 +1040,11 @@ async def _stream_chat(
     from ...server import resolve_model_with_profile
 
     model_name, profile_overrides = resolve_model_with_profile(request.model)
-    adapter_path = getattr(request, "adapters", None)
+    adapter_path = _select_adapter_path(
+        model_name,
+        getattr(request, "adapters", None),
+        getattr(request, "adapter_id", None),
+    )
 
     # #2018: identity-pinned or adapter-bearing requests resolve through
     # the identity-returning wrapper; mismatches fail closed as 409 BEFORE

@@ -38,6 +38,9 @@ class _FakeService:
     def set_engine_pool(self, pool):
         self._pool = pool
 
+    def set_adapter_registry(self, registry):
+        self._adapter_registry = registry
+
     def _resolve_model_path(self, model_id):
         entry = self._pool.get_entry(model_id)
         if entry is not None and hasattr(entry, "model_path"):

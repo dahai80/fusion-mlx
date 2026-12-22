@@ -95,6 +95,7 @@ from .accuracy_bench import router as accuracy_bench_router
 from .adapter_pool_route import router as adapter_pool_router
 from .auth_routes import router as auth_routes_router
 from .bench import router as bench_router
+from .cache_namespaces import router as cache_namespaces_router
 from .canvas_routes import init_canvas
 from .canvas_routes import router as canvas_router
 from .fine_tune_route import (
@@ -112,6 +113,7 @@ from .migrate_route import router as migrate_router
 from .model_manager_route import router as model_manager_router
 from .models_route import router as models_router
 from .ms_download import router as ms_download_router
+from .operations_route import router as operations_router
 from .oq import router as oq_router
 from .pool_route import router as pool_router
 from .prefix_cache_route import router as prefix_cache_router
@@ -134,6 +136,8 @@ router.include_router(models_router)
 router.include_router(model_manager_router)
 router.include_router(pool_router)
 router.include_router(prefix_cache_router)
+router.include_router(cache_namespaces_router)
+router.include_router(operations_router)
 router.include_router(terminal_usage_router)
 # #1914 part 3 (#1947): real-weights ppl eval + quant-variant discovery.
 from .eval_route import router as eval_router

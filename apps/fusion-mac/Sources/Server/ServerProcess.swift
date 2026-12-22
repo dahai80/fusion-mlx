@@ -113,6 +113,7 @@ final class ServerProcess: @unchecked Sendable {
 
     private(set) var state: State = .stopped
     private var process: Process?
+    private(set) var generatedAPIKey: String?
     private var logHandle: FileHandle?
     private var healthTask: Task<Void, Never>?
     private var consecutiveFailures = 0
@@ -275,6 +276,15 @@ final class ServerProcess: @unchecked Sendable {
     private func doStart() throws {
         try ensureDir(basePath)
         try ensureDir(logURL.deletingLastPathComponent())
+        let configuredKey = (try? AppConfig.readSettings(
+            basePath: basePath.path
+        ).apiKey) ?? generatedAPIKey
+        if configuredKey?.isEmpty != false {
+            generatedAPIKey = try ManagedAuthBootstrap.prepare(
+                basePath: basePath,
+                configuredKey: configuredKey
+            )
+        }
         consecutiveFailures = 0
         lastAuxiliaryHealthyAt = nil
 
@@ -288,7 +298,7 @@ final class ServerProcess: @unchecked Sendable {
         let proc = Process()
         proc.executableURL = runtime.executable
         proc.arguments = makeArguments()
-        proc.environment = runtime.makeEnvironment()
+        proc.environment = spawnEnvironment()
         proc.standardOutput = handle
         proc.standardError  = handle
         proc.terminationHandler = { [weak self] term in
@@ -453,10 +463,30 @@ final class ServerProcess: @unchecked Sendable {
 
     // MARK: - Internal — helpers
 
+    func spawnEnvironment() -> [String: String] {
+        var environment = runtime.makeEnvironment()
+        let bootstrap = basePath.appendingPathComponent(ManagedAuthBootstrap.filename)
+        if FileManager.default.fileExists(atPath: bootstrap.path) {
+            environment[ManagedAuthBootstrap.environmentKey] = bootstrap.path
+            NSLog("FusionMLX: managed child will consume one-time auth bootstrap at %@", bootstrap.path)
+        } else {
+            environment.removeValue(forKey: ManagedAuthBootstrap.environmentKey)
+            NSLog("FusionMLX: managed child starts without one-time auth bootstrap")
+        }
+        return environment
+    }
+
+    func spawnArgumentsForTests() -> [String] {
+        makeArguments()
+    }
+
     private func makeArguments() -> [String] {
         let env = ProcessInfo.processInfo.environment
         if let dev = env["FUSION_DEV_SERVER_SCRIPT"], !dev.isEmpty {
-            return [dev, "--host", bindAddress, "--port", String(port)]
+            return [
+                dev, "--host", bindAddress, "--port", String(port),
+                "--base-path", basePath.path,
+            ]
         }
         return [
             "-m", "fusion_mlx.cli", "serve",

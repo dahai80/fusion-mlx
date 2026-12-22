@@ -1,0 +1,15 @@
+{
+  "leases": [],
+  "prefixes": [],
+  "zones": [],
+  "metrics": null,
+  "training_active": null,
+  "requests": [],
+  "availability": {
+    "prefixes": "empty",
+    "leases": "empty",
+    "metrics": "unavailable",
+    "training": "unavailable",
+    "requests": "empty"
+  }
+}

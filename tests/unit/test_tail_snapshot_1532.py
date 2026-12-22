@@ -113,6 +113,23 @@ def _request(token_count: int, vlm: bool = False) -> SimpleNamespace:
 
 
 class TestTailHash:
+    def test_namespace_isolated_and_default_compatible(self):
+        ids = list(range(99))
+        legacy = BoundarySnapshotSSDStore.compute_tail_prefix_hash(
+            ids, _BLOCK_SIZE, _MODEL_NAME
+        )
+        assert (
+            BoundarySnapshotSSDStore.compute_tail_prefix_hash(
+                ids, _BLOCK_SIZE, _MODEL_NAME, cache_namespace="default"
+            )
+            == legacy
+        )
+        canary = BoundarySnapshotSSDStore.compute_tail_prefix_hash(
+            ids, _BLOCK_SIZE, _MODEL_NAME, cache_namespace="canary"
+        )
+        assert canary[0] != legacy[0]
+        assert canary[1] == legacy[1]
+
     def test_deterministic_and_tc(self):
         a = _tail_keyed(_PROMPT_LEN - 1)
         b = _tail_keyed(_PROMPT_LEN - 1)
@@ -297,6 +314,31 @@ class TestArraysCacheStateMigration1670:
 
 
 class TestWarmStart:
+    def test_namespace_cannot_reuse_default_tail(self, tmp_path):
+        fake, store = _fake_self(tmp_path)
+        try:
+            tail_hash, tc = _tail_keyed(_PROMPT_LEN - 1)
+            assert store.save_prefix(
+                tail_hash, tc, _make_extracted(tc), _extract_fn, _MODEL_NAME
+            )
+            assert _wait_for(store, tail_hash, tc)
+            request = _request(_PROMPT_LEN)
+            request.cache_namespace = "canary"
+            assert _try_tail_snapshot_warm_start(fake, request) is False
+            canary_hash, canary_tc = BoundarySnapshotSSDStore.compute_tail_prefix_hash(
+                request.prompt_token_ids[:tc],
+                _BLOCK_SIZE,
+                _MODEL_NAME,
+                cache_namespace="canary",
+            )
+            assert store.save_prefix(
+                canary_hash, canary_tc, _make_extracted(tc), _extract_fn, _MODEL_NAME
+            )
+            assert _wait_for(store, canary_hash, canary_tc)
+            assert _try_tail_snapshot_warm_start(fake, request) is True
+        finally:
+            store.shutdown()
+
     def test_success_sets_kickoff_fields(self, tmp_path):
         fake, store = _fake_self(tmp_path)
         try:

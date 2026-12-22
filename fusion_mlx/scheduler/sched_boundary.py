@@ -370,7 +370,10 @@ def _maybe_capture_boundary_snapshot(self, request: Request, uid: int) -> None:
             # (which don't set _model_cache_sig) on the raw model_name.
             _model_sig = getattr(self, "_model_cache_sig", "") or self.config.model_name
             _prefix_hashes = self._boundary_snapshot_store.compute_prefix_chain_hashes(
-                _prefix_tokens, block_size, _model_sig
+                _prefix_tokens,
+                block_size,
+                _model_sig,
+                cache_namespace=getattr(request, "cache_namespace", "default"),
             )
             if _prefix_hashes:
                 self._boundary_snapshot_store.save_prefix(
@@ -435,7 +438,10 @@ def _maybe_capture_tail_snapshot(
 
     _model_sig = getattr(self, "_model_cache_sig", "") or self.config.model_name
     keyed = self._boundary_snapshot_store.compute_tail_prefix_hash(
-        prompt_ids[:token_count], block_size, _model_sig
+        prompt_ids[:token_count],
+        block_size,
+        _model_sig,
+        cache_namespace=getattr(request, "cache_namespace", "default"),
     )
     if keyed is None:
         return
@@ -574,7 +580,10 @@ def _try_tail_snapshot_warm_start(self, request: Request) -> bool:
     tc = prompt_len - 1
     _model_sig = getattr(self, "_model_cache_sig", "") or self.config.model_name
     keyed = self._boundary_snapshot_store.compute_tail_prefix_hash(
-        prompt_ids[:tc], block_size, _model_sig
+        prompt_ids[:tc],
+        block_size,
+        _model_sig,
+        cache_namespace=getattr(request, "cache_namespace", "default"),
     )
     if keyed is None:
         return False
@@ -645,7 +654,10 @@ def _try_prefix_snapshot_warm_start(self, request: Request) -> bool:
     # CS-4 (#811 audit 0906): pass the content signature (see save site).
     _model_sig = getattr(self, "_model_cache_sig", "") or self.config.model_name
     prefix_hashes = self._boundary_snapshot_store.compute_prefix_chain_hashes(
-        request.prompt_token_ids, block_size, _model_sig
+        request.prompt_token_ids,
+        block_size,
+        _model_sig,
+        cache_namespace=getattr(request, "cache_namespace", "default"),
     )
     if not prefix_hashes:
         return False
@@ -672,6 +684,7 @@ def _try_prefix_snapshot_warm_start(self, request: Request) -> bool:
         loaded,
         model_cache_config=None,
         boundary_snapshots={matched_tc: loaded},
+        cache_namespace=getattr(request, "cache_namespace", "default"),
         **_tenant_cache_kwargs_for(
             self.block_aware_cache, getattr(request, "tenant_id", None)
         ),

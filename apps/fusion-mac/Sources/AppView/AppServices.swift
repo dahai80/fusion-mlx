@@ -47,8 +47,10 @@ final class AppServices: NSObject {
     /// app-scoped store; SwiftUI needs the lifetime promoted manually.
     let throughputBench = ThroughputBenchScreenVM()
     let accuracyBench   = AccuracyBenchScreenVM()
+    let realEval        = RealEvalScreenVM()
     /// callers: AppView.swift screen(for:), FineTuneScreen; API: /admin/api/fine-tune/*
     let fineTune        = FineTuneScreenVM()
+    let agentCanvas     = AgentCanvasScreenVM()
     // callers: AppView screen(for:), MigrationWizardScreen; API: /admin/api/migrate/*
     let migration       = MigrationWizardVM()
 
@@ -61,6 +63,9 @@ final class AppServices: NSObject {
 
     @ObservationIgnored
     private weak var server: ServerProcess?
+
+    @ObservationIgnored
+    var authenticatedHealthCheck: ((String, Int, String?) async throws -> Void)?
 
     init(config: AppConfig = .default, server: ServerProcess? = nil) {
         self.config = config
@@ -122,9 +127,99 @@ final class AppServices: NSObject {
 
     var hasServer: Bool { server != nil }
 
+    func rotateManagedAPIKey(_ newKey: String) async throws {
+        guard !newKey.isEmpty else { return }
+        let old = config
+        var updated = old
+        updated.apiKey = newKey
+        client.configure(host: updated.host, port: updated.port, apiKey: newKey)
+        do {
+            if let server {
+                try updated.save()
+                await server.stop()
+                switch try server.start() {
+                case .started, .alreadyRunning:
+                    break
+                case .portConflict:
+                    throw RotationError.restartFailed("Port \(server.port) is occupied")
+                }
+            }
+            _ = try await authenticateAfterStart(updated, poll: server != nil)
+            server?.recordAuxiliaryHealthSuccess()
+            config = updated
+        } catch {
+            let original = error
+            client.configure(host: old.host, port: old.port, apiKey: old.apiKey)
+            do {
+                if server != nil {
+                    try old.save()
+                    await server?.stop()
+                    _ = try server?.start()
+                }
+                _ = try await authenticateAfterStart(old, poll: server != nil)
+                server?.recordAuxiliaryHealthSuccess()
+                config = old
+            } catch {
+                config = old
+                NSLog("FusionMLX: API key rotation failed and rollback failed: \(error)")
+                throw RotationError.rollbackFailed(
+                    original: original.fusionDescription,
+                    rollback: error.fusionDescription
+                )
+            }
+            throw original
+        }
+    }
+
+    private func authenticateAfterStart(_ candidate: AppConfig, poll: Bool) async throws {
+        let fresh = FusionClient(
+            host: candidate.host,
+            port: candidate.port,
+            apiKey: candidate.apiKey
+        )
+        let attempts = poll ? 60 : 1
+        for attempt in 0..<attempts {
+            try Task.checkCancellation()
+            do {
+                if let authenticatedHealthCheck {
+                    try await authenticatedHealthCheck(candidate.host, candidate.port, candidate.apiKey)
+                } else {
+                    try await fresh.authenticate()
+                }
+                NSLog("FusionMLX: authenticated managed server after key rotation")
+                return
+            } catch {
+                if attempt == attempts - 1 { throw error }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    enum RotationError: LocalizedError {
+        case restartFailed(String)
+        case rollbackFailed(original: String, rollback: String)
+
+        var errorDescription: String? {
+            switch self {
+            case .restartFailed(let reason):
+                return "The managed server could not be restarted: \(reason)"
+            case .rollbackFailed(let original, let rollback):
+                return "Key rotation failed: \(original). The previous configuration was restored on disk, but server recovery failed: \(rollback)"
+            }
+        }
+    }
+
     @discardableResult
     func startServer() throws -> ServerProcess.StartResult? {
-        try server?.start()
+        if let server, config.apiKey?.isEmpty != false {
+            let key = try ManagedAuthBootstrap.prepare(
+                basePath: server.basePath, configuredKey: config.apiKey
+            )
+            var updated = config
+            updated.apiKey = key
+            updateConfig(updated)
+        }
+        return try server?.start()
     }
 
     func stopServer() async {

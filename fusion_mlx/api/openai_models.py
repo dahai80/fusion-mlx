@@ -329,6 +329,7 @@ class ChatCompletionRequest(BaseModel):
     # request is routed to a derived engine entry keyed by (model, adapter)
     # so each adapter gets its own loaded model instance.
     adapters: str | None = None
+    adapter_id: str | None = None
     # D-ANTHRO-VALIDATION F11 parity: messages=[] must 400, not 500.
     messages: list[Message] = Field(min_length=1)
     temperature: float | None = Field(None, ge=0.0, le=2.0)
@@ -722,6 +723,7 @@ class CompletionRequest(BaseModel):
     # Optional LoRA adapter path (mlx-lm server-compatible). See
     # ChatCompletionRequest.adapters for routing semantics.
     adapters: str | None = None
+    adapter_id: str | None = None
     # #2018: identity-pinned execution expectations (see
     # ChatCompletionRequest for semantics).
     expected_model_path: str | None = None

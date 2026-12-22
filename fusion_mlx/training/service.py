@@ -412,6 +412,8 @@ class FineTuneJob:
     cond: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     def to_dict(self) -> dict:
+        from ..admin.memory_lease import MANAGER
+
         return {
             "job_id": self.job_id,
             "model_id": self.model_id,
@@ -427,6 +429,7 @@ class FineTuneJob:
             "error": self.error,
             "attempts": self.attempts,
             "distributed": self.distributed,
+            "leases": MANAGER.snapshot(self.job_id),
             "source_execution_identity": self.source_execution_identity,
             "child_adapter_identity": self.child_adapter_identity,
         }
@@ -564,7 +567,7 @@ class _ProgressCallback(_BaseProgressCallback):
         try:
             from ..admin.memory_lease import gate_for_job
 
-            gate_for_job(self._job.job_id)
+            gate_for_job(self._job.job_id, event.get("step"))
         except Exception as exc:
             from ..admin.memory_lease import MemoryLeasePreempted
 
@@ -618,6 +621,9 @@ def _apply_progress_event(job: FineTuneJob, event: dict):
         )
     elif etype == "val_loss":
         job.progress.val_loss = event.get("val_loss", 0.0)
+    from ..admin.memory_lease import gate_for_job
+
+    gate_for_job(job.job_id, event.get("step"))
     job.events.append(event)
 
 
@@ -1026,6 +1032,7 @@ class FineTuneService:
         self._current_job_id: str | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._engine_pool = None
+        self._adapter_registry = None
         self._running = False
         # M-P3-3 (#0908 audit): hold strong refs to ensure_future tasks —
         # asyncio only weak-references Tasks; GC can cancel mid-training.
@@ -1096,6 +1103,9 @@ class FineTuneService:
 
     def set_engine_pool(self, pool):
         self._engine_pool = pool
+
+    def set_adapter_registry(self, registry):
+        self._adapter_registry = registry
 
     def set_loop(self, loop: asyncio.AbstractEventLoop):
         self._loop = loop
@@ -1177,16 +1187,17 @@ class FineTuneService:
             logger.info(f"Fine-tune job cancelled (queued): {job_id}")
             return True
         if job.status == JobStatus.RUNNING:
+            from .abort import request_abort
+
+            request_abort(job_id, "Training job cancelled by user")
             # #1186: in process mode the child must die with the job, or the
             # GPU keeps training a cancelled run for hours.
             self._kill_training_process()
             job.status = JobStatus.CANCELLED
             job.terminal = True
             job.finished_at = time.time()
-            self._current_job_id = None
             self._notify_job(job)
             self._persist_jobs()
-            self._process_queue()
             logger.info(f"Fine-tune job cancelled (running): {job_id}")
             return True
         return False
@@ -1313,16 +1324,44 @@ class FineTuneService:
         _t.add_done_callback(self._pending_tasks.discard)
 
     async def _run_job(self, job: FineTuneJob):
+        from ..admin.memory_lease import MANAGER
+        from .mem_preflight import resolve_training_budget_bytes
+
+        requested_gb = float(job.config.memory_limit_gb)
+        if requested_gb == 0:
+            budget, reason = resolve_training_budget_bytes(
+                job_id=job.job_id,
+                memory_limit_gb=0.0,
+                model_path=self._resolve_model_path(job.model_id),
+                needs_reference=False,
+            )
+            if reason is not None or budget <= 0:
+                raise RuntimeError(reason or "Training memory budget is unavailable")
+            requested_gb = budget / 1024**3
+        lease = None
         try:
+            lease = await asyncio.to_thread(
+                MANAGER.acquire,
+                job.job_id,
+                requested_gb,
+                0.0,
+                os.getpid(),
+            )
             if job.config.execution_mode == "process":
                 await self._run_job_in_process(job)
             else:
                 await asyncio.to_thread(self._execute_training, job)
+            if job.status == JobStatus.CANCELLED:
+                logger.info("Fine-tune job %s stopped after cancellation", job.job_id)
+                return
             self._mark_job_completed(job)
         except TrainingProcessKilled as exc:
             # #1186: child died without reporting — apply the kill policy.
             self._handle_training_killed(job, exc)
         except Exception as exc:
+            if job.status == JobStatus.CANCELLED:
+                logger.info("Fine-tune job %s stopped after cancellation", job.job_id)
+                return
             logger.exception(f"Fine-tune job {job.job_id} failed: {exc}")
             job.status = JobStatus.FAILED
             job.error = format_job_error(exc)
@@ -1331,6 +1370,8 @@ class FineTuneService:
             self._persist_jobs()
             self._notify_job(job)
         finally:
+            if lease is not None:
+                MANAGER.release(lease.lease_id)
             self._proc = None
             self._child_kill_note = None
             self._current_job_id = None
@@ -1631,8 +1672,14 @@ class FineTuneService:
             raise ValueError(f"Adapter weights missing: {weights}")
         if self._engine_pool is None:
             raise RuntimeError("Engine pool not initialized")
-        engine = await self._engine_pool.get_engine(model_id, adapter_path=adapter_path)
-        derived_key = f"{model_id}::lora::{adapter_path}"
+        if self._adapter_registry is not None:
+            entry = await self._adapter_registry.mount(
+                self._engine_pool, adapter_name, adapter_path, model_id
+            )
+            derived_key = self._adapter_registry._engine_key(entry)
+        else:
+            await self._engine_pool.get_engine(model_id, adapter_path=adapter_path)
+            derived_key = f"{model_id}::lora::{adapter_path}"
         logger.info(f"Serving adapter {model_id}/{adapter_name} as {derived_key}")
         return {
             "served_model_id": derived_key,
@@ -1647,6 +1694,18 @@ class FineTuneService:
             return False
         if self._engine_pool is None:
             return False
+        if self._adapter_registry is not None:
+            entry = self._adapter_registry.get(adapter_name)
+            if (
+                entry is None
+                or entry.state == "retired"
+                or entry.base_model != model_id
+                or entry.adapter_path != adapter_path
+            ):
+                return False
+            await self._adapter_registry.retire_live(self._engine_pool, adapter_name)
+            logger.info(f"Retired adapter lifecycle: {model_id}/{adapter_name}")
+            return True
         derived_key = f"{model_id}::lora::{adapter_path}"
         entry = self._engine_pool.get_entry(derived_key)
         if entry is None or entry.engine is None:

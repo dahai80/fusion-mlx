@@ -271,6 +271,31 @@ class TestEngineCoreAddRequest:
                 engine.close()
 
     @pytest.mark.asyncio
+    async def test_add_request_preserves_cache_namespace(
+        self, mock_model, mock_tokenizer
+    ):
+        with patch("fusion_mlx.engine_core.get_registry") as mock_registry:
+            mock_registry.return_value.acquire.return_value = True
+            engine = EngineCore(model=mock_model, tokenizer=mock_tokenizer)
+            captured = {}
+            try:
+                await engine.start()
+
+                def _capture(request):
+                    captured["namespace"] = request.cache_namespace
+
+                engine.scheduler.add_request = MagicMock(side_effect=_capture)
+                await engine.add_request(
+                    prompt="Hello",
+                    request_id="namespace-request",
+                    cache_namespace="canary",
+                )
+                assert captured["namespace"] == "canary"
+            finally:
+                await engine.stop()
+                engine.close()
+
+    @pytest.mark.asyncio
     async def test_add_request_creates_collector(self, mock_model, mock_tokenizer):
         with patch("fusion_mlx.engine_core.get_registry") as mock_registry:
             mock_registry.return_value.acquire.return_value = True

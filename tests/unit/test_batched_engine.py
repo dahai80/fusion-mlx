@@ -382,6 +382,143 @@ class TestBatchedEngineStreamingCleanup:
         assert fake_engine.aborted_request_id == "request-1"
 
 
+class TestBatchedEngineNamespacePropagation:
+    @pytest.mark.asyncio
+    async def test_generate_forwards_namespace_to_core_and_output(self):
+        from fusion_mlx.engines.batched import BatchedEngine
+
+        class CapturingCore:
+            def __init__(self):
+                self.generate_kwargs = None
+
+            async def generate(self, **kwargs):
+                self.generate_kwargs = kwargs
+                return SimpleNamespace(
+                    output_text="done",
+                    prompt_tokens=1,
+                    completion_tokens=1,
+                    finish_reason="stop",
+                    tool_calls=None,
+                    cached_tokens=0,
+                    logprobs=None,
+                    new_token_ids=[],
+                    time_to_first_token=None,
+                )
+
+        core = CapturingCore()
+        engine = BatchedEngine(model_name="test-model")
+        engine._loaded = True
+        engine._engine = core
+
+        output = await engine.generate("hello", cache_namespace="canary")
+
+        assert core.generate_kwargs["cache_namespace"] == "canary"
+        assert output.cache_namespace == "canary"
+
+    @pytest.mark.asyncio
+    async def test_stream_generate_forwards_namespace_to_core_and_output(self):
+        from fusion_mlx.engines.batched import BatchedEngine
+
+        class CapturingCore(FakeStreamingCore):
+            def __init__(self):
+                super().__init__()
+                self.add_kwargs = None
+
+            async def add_request(self, **kwargs):
+                self.add_kwargs = kwargs
+                return "request-1"
+
+        core = CapturingCore()
+        engine = BatchedEngine(model_name="test-model")
+        engine._loaded = True
+        engine._engine = core
+
+        stream = engine.stream_generate("hello", cache_namespace="canary")
+        output = await stream.__anext__()
+        await stream.aclose()
+
+        assert core.add_kwargs["cache_namespace"] == "canary"
+        assert output.cache_namespace == "canary"
+
+    @pytest.mark.asyncio
+    async def test_stream_chat_kv_handoff_forwards_namespace(self):
+        from fusion_mlx.engines.batched import BatchedEngine
+
+        core = FakeStreamingCore()
+        core.add_kwargs = None
+
+        async def add_request(**kwargs):
+            core.add_kwargs = kwargs
+            return "request-1"
+
+        core.add_request = add_request
+        core.scheduler = SimpleNamespace(import_kv_state=MagicMock())
+        engine = BatchedEngine(model_name="test-model")
+        engine._loaded = True
+        engine._engine = core
+        engine._tokenizer = SimpleNamespace(encode=lambda text: [1, 2, 3])
+        engine._apply_chat_template = MagicMock(return_value="hello")
+
+        stream = engine.stream_chat(
+            [{"role": "user", "content": "hello"}],
+            kv_handoff=SimpleNamespace(kv_buffers={}),
+            cache_namespace="canary",
+        )
+        output = await stream.__anext__()
+        await stream.aclose()
+
+        assert core.add_kwargs["cache_namespace"] == "canary"
+        assert output.cache_namespace == "canary"
+
+    @pytest.mark.asyncio
+    async def test_chat_kv_handoff_returns_namespace(self):
+        from fusion_mlx.engines.batched import BatchedEngine
+
+        engine = BatchedEngine(model_name="test-model")
+        engine._loaded = True
+        engine._tokenizer = SimpleNamespace(encode=lambda text: [1, 2, 3])
+        engine._apply_chat_template = MagicMock(return_value="hello")
+        result = SimpleNamespace(
+            output_text="done",
+            prompt_tokens=3,
+            completion_tokens=1,
+            finish_reason="stop",
+            tool_calls=None,
+            cached_tokens=0,
+        )
+        engine._engine = SimpleNamespace()
+
+        async def decode(*args):
+            return result
+
+        engine._engine.decode_with_handoff = decode
+        output = await engine.chat(
+            [{"role": "user", "content": "hello"}],
+            kv_handoff=SimpleNamespace(kv_buffers={}),
+            cache_namespace="canary",
+        )
+        assert output.cache_namespace == "canary"
+
+    @pytest.mark.asyncio
+    async def test_chat_prefill_only_returns_namespace(self):
+        from fusion_mlx.engines.batched import BatchedEngine
+
+        engine = BatchedEngine(model_name="test-model")
+        engine._loaded = True
+        engine._apply_chat_template = MagicMock(return_value="hello")
+
+        async def prefill(*args):
+            return {"kv_state": {}}
+
+        engine._engine = SimpleNamespace(prefill=prefill)
+        output = await engine.chat(
+            [{"role": "user", "content": "hello"}],
+            prefill_only=True,
+            cache_namespace="canary",
+        )
+        assert output.cache_namespace == "canary"
+
+
 class TestBatchedEngineHasActiveRequests:
     """P0-5: has_active_requests must read _active_contexts, not the
     nonexistent _output_collectors."""

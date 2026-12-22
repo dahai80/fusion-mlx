@@ -2,8 +2,15 @@
 # #1981: per-request prefix/radix cache hit telemetry for shared role prefixes.
 # Logging stays at the existing terminal usage boundary; no token/text logging.
 import logging
+import threading
+import time
+from collections import deque
+from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_REQUEST_EVIDENCE: deque[dict[str, Any]] = deque(maxlen=256)
+_EVIDENCE_LOCK = threading.Lock()
 
 
 def prompt_cache_usage_fields(
@@ -30,6 +37,10 @@ def log_prompt_cache_usage(
     cached_tokens: int,
     cache_source: str | None = None,
     stream: bool = False,
+    completion_tokens: int = 0,
+    cache_namespace: str = "default",
+    finish_reason: str | None = None,
+    **ignored: Any,
 ) -> dict[str, int | bool | None]:
     fields = prompt_cache_usage_fields(prompt_tokens, cached_tokens)
     prompt = max(0, int(prompt_tokens or 0))
@@ -48,4 +59,34 @@ def log_prompt_cache_usage(
         hit_ratio,
         cache_source or "none",
     )
+    aborted = str(finish_reason or "").lower() == "abort"
+    record = {
+        "request_id": str(request_id)[:256],
+        "model": str(model)[:256],
+        "cached_tokens": hit,
+        "prompt_cache_hit_tokens": hit,
+        "prompt_cache_miss_tokens": int(fields["prompt_cache_miss_tokens"] or 0),
+        "prompt_tokens": prompt,
+        "completion_tokens": max(0, int(completion_tokens or 0)),
+        "status": "aborted" if aborted else "succeeded",
+        "aborted": aborted,
+        "partial": aborted,
+        "cache_namespace": str(cache_namespace or "default")[:128],
+        "timestamp": time.time(),
+    }
+    with _EVIDENCE_LOCK:
+        _REQUEST_EVIDENCE.append(record)
     return fields
+
+
+def request_evidence_snapshot(limit: int = 100) -> list[dict[str, Any]]:
+    bounded = max(0, min(int(limit), 256))
+    with _EVIDENCE_LOCK:
+        if bounded == 0:
+            return []
+        return [dict(record) for record in list(_REQUEST_EVIDENCE)[-bounded:]]
+
+
+def reset_request_evidence() -> None:
+    with _EVIDENCE_LOCK:
+        _REQUEST_EVIDENCE.clear()

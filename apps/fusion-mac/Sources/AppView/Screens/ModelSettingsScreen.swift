@@ -51,6 +51,10 @@ struct ModelSettingsScreen: View {
                 BasicTab(vm: vm, client: services.client)
             case .advanced:
                 AdvancedTab(vm: vm, client: services.client)
+            case .cache:
+                ModelCacheOperationsTab(modelID: modelID, client: services.client)
+            case .adapters:
+                ModelAdaptersOperationsTab(modelID: modelID, client: services.client)
             }
 
             if let error = vm.lastError {

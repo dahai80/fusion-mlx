@@ -128,6 +128,8 @@ class Request:
     cached_tokens: int = 0
     # #1983: optional project/role prefix tag and its matched block length.
     prefix_id: str | None = None
+    cache_namespace: str = "default"
+    adapter_cache_identity: str = ""
     cached_prefix_tokens: int = 0
     remaining_tokens: list[int] | None = None
 
@@ -211,9 +213,12 @@ class Request:
 
     @property
     def vlm_extra_keys_for_cache(self) -> tuple[str, ...] | None:
+        keys = []
+        if self.adapter_cache_identity:
+            keys.append(f"adapter:{self.adapter_cache_identity}")
         if self.vlm_image_hash:
-            return (self.vlm_image_hash,)
-        return None
+            keys.append(self.vlm_image_hash)
+        return tuple(keys) or None
 
     @property
     def vlm_extra_key_token_start_for_cache(self) -> int | None:
@@ -227,7 +232,12 @@ class Request:
     ) -> list[tuple[int, tuple[str, ...]]] | None:
         if not self.vlm_cache_key_ranges:
             return None
-        return [(start, (h,)) for start, h in self.vlm_cache_key_ranges]
+        adapter_keys = (
+            (f"adapter:{self.adapter_cache_identity}",)
+            if self.adapter_cache_identity
+            else ()
+        )
+        return [(start, (*adapter_keys, h)) for start, h in self.vlm_cache_key_ranges]
 
     @property
     def num_output_tokens(self) -> int:
@@ -311,6 +321,7 @@ class RequestOutput:
     cached_tokens: int = 0
     cached_prefix_tokens: int = 0
     prefix_id: str | None = None
+    cache_namespace: str = "default"
     error: str | None = None
     error_code: str | None = None
     error_metadata: dict | None = None

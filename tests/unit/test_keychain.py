@@ -155,7 +155,7 @@ def test_save_writes_keychain_no_plaintext(tmp_path, monkeypatch):
     s = Settings(api_key="will-be-keychain")
     s._save_sync(tmp_path / "settings.json")
     on_disk = json.loads((tmp_path / "settings.json").read_text())
-    assert on_disk["api_key"] is None
+    assert on_disk["auth"]["api_key"] is None
     assert saved["key"] == "will-be-keychain"
 
 
@@ -166,4 +166,4 @@ def test_save_falls_back_when_keychain_off(tmp_path, monkeypatch):
     s = Settings(api_key="plain-kept")
     s._save_sync(tmp_path / "settings.json")
     on_disk = json.loads((tmp_path / "settings.json").read_text())
-    assert on_disk["api_key"] == "plain-kept"
+    assert on_disk["auth"]["api_key"] == "plain-kept"

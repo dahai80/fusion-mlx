@@ -24,6 +24,7 @@ _router = APIRouter(prefix="/api/memory", tags=["admin-memory"])
 @_router.get("/limits")
 async def get_memory_limits(is_admin: bool = Depends(require_admin)):
     from ..pool.memory_enforcer import (
+        _WIRED_LIMIT_KERNEL_HEADROOM_BYTES,
         get_effective_metal_cap_bytes,
         get_iogpu_wired_limit_bytes,
     )
@@ -49,6 +50,8 @@ async def get_memory_limits(is_admin: bool = Depends(require_admin)):
             "fusionmlx_wired_limit_request_bytes", 0
         ),
         "wired_headroom_env": "FUSION_MLX_WIRED_HEADROOM_GB",
+        "wired_headroom_bytes": _WIRED_LIMIT_KERNEL_HEADROOM_BYTES,
+        "wired_headroom_gib": _WIRED_LIMIT_KERNEL_HEADROOM_BYTES / 1024**3,
         "ssd_cold_kv_config": {
             "settings_key": "cache.paged_ssd_cache_dir",
             "alias_key": "cache.ssd_cache_dir",

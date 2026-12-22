@@ -1213,6 +1213,7 @@ class RequestContext:
 @dataclass
 class EngineConfig:
     model_name: str = ""
+    adapter_path: str = ""
     scheduler_config: Any | None = None
     step_interval: float = 0.05
     stream_interval: int = 1
@@ -1301,6 +1302,12 @@ class EngineCore:
         from .scheduler import Scheduler, SchedulerConfig
 
         scheduler_config = self.config.scheduler_config or SchedulerConfig()
+        if self.config.adapter_path:
+            from .cache.model_fingerprint import adapter_model_cache_identity
+
+            scheduler_config.adapter_cache_identity = adapter_model_cache_identity(
+                self.config.model_name, self.config.adapter_path
+            )
         self.scheduler: Scheduler | None = None
         _sched_result: list = []
 
@@ -2436,6 +2443,8 @@ class EngineCore:
         resume_cached_tokens: int = 0,
         priority: int = 0,
         prefix_id: str | None = None,
+        cache_namespace: str = "default",
+        adapter_cache_identity: str = "",
         tenant_id: str | None = None,
     ) -> str:
         # P1-7: reject new requests once stop() has torn the engine down.
@@ -2467,6 +2476,8 @@ class EngineCore:
             vlm_cache_key_ranges=vlm_cache_key_ranges,
             priority=int(priority),
             prefix_id=prefix_id,
+            cache_namespace=cache_namespace,
+            adapter_cache_identity=adapter_cache_identity,
             tenant_id=tenant_id,
         )
         # Disconnect KV resume: seed externally-loaded KV (from a disk

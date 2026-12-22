@@ -289,6 +289,7 @@ async def completions(
         chat_req = ChatCompletionRequest(
             model=request.model,
             adapters=request.adapters,
+            adapter_id=request.adapter_id,
             # #2018: forward execution-identity expectations so pinned
             # completions resolve through the identity-returning wrapper.
             expected_model_path=request.expected_model_path,

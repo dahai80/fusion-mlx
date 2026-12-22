@@ -21,6 +21,27 @@ enum AdminAPI {
     static let hotCacheClear   = "\(prefix)/hot-cache/clear"
     static let logs            = "\(prefix)/logs"
 
+    static let operations       = "\(prefix)/operations"
+    static let memoryLimits     = "/api/memory/limits"
+    static let evalJobs         = "\(prefix)/eval/jobs"
+    static let evalQuantVariants = "\(prefix)/eval/quant-variants"
+    static func evalJobCancel(_ id: String) -> String {
+        "\(evalJobs)/\(adapterPath(id))/cancel"
+    }
+    static let hotAdapters      = "\(prefix)/adapters"
+    private static func adapterPath(_ id: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        return id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
+    }
+    static func hotAdapterActivate(_ id: String) -> String {
+        "\(hotAdapters)/\(adapterPath(id))/activate"
+    }
+    static func hotAdapterRetire(_ id: String) -> String {
+        "\(hotAdapters)/\(adapterPath(id))/retire"
+    }
+    static let prefixCachePins  = "\(prefix)/prefix-cache/pins"
+
     static let models          = "\(prefix)/models"
     static func loadModel(_ id: String) -> String   { "\(models)/\(id)/load" }
     static func unloadModel(_ id: String) -> String { "\(models)/\(id)/unload" }

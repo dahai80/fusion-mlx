@@ -1,0 +1,39 @@
+{
+  "jobs": [
+    {
+      "job_id": "ppl-eval-1",
+      "status": "succeeded",
+      "model": "test-model",
+      "request": {
+        "job_id": "ppl-eval-1",
+        "model": "test-model",
+        "dataset_path": "/Users/test/eval.jsonl",
+        "window": 2048,
+        "max_windows": 2,
+        "lease_gb": 8.0,
+        "min_lease_gb": 0.0
+      },
+      "result": {
+        "model": "test-model",
+        "dataset": "eval",
+        "duration_s": 12.5,
+        "ppl": 4.25,
+        "tokens_evaluated": 512,
+        "windows": 2
+      },
+      "error": "",
+      "error_code": "",
+      "created_at": 100.0,
+      "started_at": 101.0,
+      "finished_at": 102.0,
+      "lease": {
+        "lease_id": "lease-1",
+        "job_id": "ppl-eval-1",
+        "step": 2,
+        "granted_gb": 8.0,
+        "directive": "RUN",
+        "heartbeat_age_s": 0.0
+      }
+    }
+  ]
+}

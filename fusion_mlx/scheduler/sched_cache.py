@@ -122,6 +122,8 @@ def _async_store_cache_worker(
     extra_key_token_start: int | None,
     extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None,
     prefix_id: str | None = None,
+    cache_namespace: str = "default",
+    prefix_role: str = "system",
     tenant_id: str | None = None,
 ) -> None:
     """Run store_cache + paged_cache cleanup off the inference thread.
@@ -177,6 +179,7 @@ def _async_store_cache_worker(
             extra_keys=extra_keys,
             extra_key_token_start=extra_key_token_start,
             extra_key_ranges=extra_key_ranges,
+            cache_namespace=cache_namespace,
             **_tenant_cache_kwargs_for(self.block_aware_cache, tenant_id),
         )
         if block_table is None and self.paged_cache_manager is not None:
@@ -184,7 +187,12 @@ def _async_store_cache_worker(
         if prefix_id and block_table is not None:
             pin = getattr(self.block_aware_cache, "pin_prefix", None)
             if callable(pin):
-                if pin(prefix_id, block_table):
+                if pin(
+                    prefix_id,
+                    block_table,
+                    cache_namespace=cache_namespace,
+                    prefix_role=prefix_role,
+                ):
                     request = self.requests.get(request_id)
                     if request is not None:
                         request.prefix_id = prefix_id

@@ -1,0 +1,40 @@
+{
+  "leases": [],
+  "prefixes": [],
+  "zones": [],
+  "metrics": {
+    "prefix_cache": {
+      "hits": 0,
+      "misses": 0
+    }
+  },
+  "training_active": 0,
+  "requests": [
+    {
+      "request_id": "req-zero",
+      "model": "test-model",
+      "cached_tokens": 0,
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "status": "completed",
+      "aborted": false,
+      "partial": false,
+      "cache_namespace": "default",
+      "timestamp": 0.0,
+      "prompt_cache_hit": false,
+      "prefix_cache_hit": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    }
+  ],
+  "availability": {
+    "prefixes": "empty",
+    "leases": "empty",
+    "metrics": "available",
+    "training": "available",
+    "requests": "available"
+  }
+}

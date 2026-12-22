@@ -82,6 +82,7 @@ def compute_block_hash(
     token_ids: list[int],
     extra_keys: tuple[Any, ...] | None = None,
     model_name: str | None = None,
+    cache_namespace: str = "default",
 ) -> BlockHash:
     """
     Compute hash for a block based on its content and parent block.
@@ -99,6 +100,11 @@ def compute_block_hash(
         Content-based hash for this block
     """
     hasher = hashlib.sha256()
+    namespace = str(cache_namespace or "default")
+    if namespace != "default":
+        hasher.update(b"fusion-mlx-namespace-v1\0")
+        hasher.update(namespace.encode("utf-8"))
+        hasher.update(b"\0")
 
     # Include model name first to isolate caches between different models
     if model_name:
@@ -1053,6 +1059,7 @@ class PagedCacheManager(CacheManager):
         num_cached_blocks: int,
         num_full_blocks: int,
         extra_keys: tuple[Any, ...] | None = None,
+        cache_namespace: str = "default",
     ) -> None:
         """
         Cache full blocks for prefix caching (vLLM style).
@@ -1095,6 +1102,7 @@ class PagedCacheManager(CacheManager):
                     block_tokens,
                     extra_keys=extra_keys,
                     model_name=self.model_name,
+                    cache_namespace=cache_namespace,
                 )
                 block.block_hash = block_hash
                 block.parent_hash = parent_hash
@@ -1112,6 +1120,7 @@ class PagedCacheManager(CacheManager):
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
         claim: bool = False,
+        cache_namespace: str = "default",
     ) -> tuple[list[CacheBlock], int]:
         # #1354 audit H3: with claim=True the caller's reference is taken
         # inside the paged locks, in the same hold as the hash lookup. The
@@ -1153,6 +1162,7 @@ class PagedCacheManager(CacheManager):
                     block_tokens,
                     extra_keys=block_extra_keys,
                     model_name=self.model_name,
+                    cache_namespace=cache_namespace,
                 )
 
                 # Look up in cache
@@ -1246,6 +1256,7 @@ class PagedCacheManager(CacheManager):
                         token_ids[partial_start : partial_start + tc],
                         extra_keys=block_extra_keys,
                         model_name=self.model_name,
+                        cache_namespace=cache_namespace,
                     )
                     if candidate_hash == block.block_hash:
                         best_block = block
@@ -1273,6 +1284,7 @@ class PagedCacheManager(CacheManager):
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
     ) -> tuple[int, CacheBlock | None]:
         # #1532 follow-up: fetch_cache's prefix-index hit path returns full
         # blocks only — the index keys on block-chunk-aligned chain hashes, so
@@ -1318,6 +1330,7 @@ class PagedCacheManager(CacheManager):
                     token_ids[matched_len : matched_len + tc],
                     extra_keys=block_extra_keys,
                     model_name=self.model_name,
+                    cache_namespace=cache_namespace,
                 )
                 if candidate_hash == block.block_hash:
                     best_block = block
@@ -1366,6 +1379,7 @@ class PagedCacheManager(CacheManager):
         tokens: list[int],
         parent_hash: BlockHash | None = None,
         extra_keys: tuple[Any, ...] | None = None,
+        cache_namespace: str = "default",
     ) -> CacheBlock | None:
         """
         Find a cached block matching the given tokens using chain hash.
@@ -1387,6 +1401,7 @@ class PagedCacheManager(CacheManager):
                 tokens,
                 extra_keys=extra_keys,
                 model_name=self.model_name,
+                cache_namespace=cache_namespace,
             )
             block = self.cached_block_hash_to_block.get_block(block_hash)
             if block:
@@ -1403,6 +1418,7 @@ class PagedCacheManager(CacheManager):
         tokens: list[int],
         parent_hash: BlockHash | None = None,
         extra_keys: tuple[Any, ...] | None = None,
+        cache_namespace: str = "default",
     ) -> None:
         """
         Register a block's hash for deduplication using chain hash.
@@ -1422,6 +1438,7 @@ class PagedCacheManager(CacheManager):
                 tokens,
                 extra_keys=extra_keys,
                 model_name=self.model_name,
+                cache_namespace=cache_namespace,
             )
             block.block_hash = block_hash
             self.cached_block_hash_to_block.insert(block_hash, block)
@@ -1504,6 +1521,7 @@ class PagedCacheManager(CacheManager):
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
     ) -> tuple[list[int], list[int]]:
         """
         Find shared prefix blocks for a token sequence.
@@ -1515,6 +1533,7 @@ class PagedCacheManager(CacheManager):
             extra_keys=extra_keys,
             extra_key_token_start=extra_key_token_start,
             extra_key_ranges=extra_key_ranges,
+            cache_namespace=cache_namespace,
         )
 
         shared_block_ids = [b.block_id for b in cached_blocks]

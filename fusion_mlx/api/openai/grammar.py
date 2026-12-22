@@ -221,6 +221,7 @@ def _gen_to_internal(
         request_id=request_id,
         model=model,
         logprobs=getattr(gen, "logprobs", None),
+        cache_namespace=getattr(gen, "cache_namespace", "default"),
         model_load_duration=getattr(gen, "model_load_duration", None),
         time_to_first_token=getattr(gen, "time_to_first_token", None),
         generation_tokens_per_second=(

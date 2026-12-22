@@ -127,6 +127,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installWindowObservers()
+        // UI-test headless-environment hook: the main Window scene uses
+        // .defaultLaunchBehavior(.suppressed), so XCUITest flows that drive
+        // the sidebar need an explicit way to open it — and a restored
+        // offscreen frame (stale display geometry) would hide the window's
+        // accessibility tree, so clamp it back on screen.
+        if UserDefaults.standard.bool(forKey: "FusionMLXOpenMainOnLaunch") {
+            DispatchQueue.main.async { [weak self] in
+                self?.presentAppView()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let window = self?.mainAppViewWindow() else { return }
+                let visible = NSScreen.screens.first?.visibleFrame
+                    ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+                if !visible.intersects(window.frame) {
+                    let origin = NSPoint(
+                        x: visible.midX - window.frame.width / 2,
+                        y: visible.midY - window.frame.height / 2
+                    )
+                    window.setFrameOrigin(origin)
+                }
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
         services.updates.setTerminateForUpdate { [weak self] in
             if let self {
                 self.requestQuit()
@@ -150,7 +173,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let config = AppConfig.load()
         services.updateConfig(config)
 
-        if AppConfig.hasExistingConfig {
+        if isRunningUnitTests {
+            NSLog("FusionMLX: skipping managed server bootstrap during unit tests")
+        } else if AppConfig.hasExistingConfig {
             // Returning user. AppConfig.load() picks the highest-priority
             // file (`~/.fusion-mlx/settings.json` first, Library config.json
             // second) and stamps `config.source` so future saves route to

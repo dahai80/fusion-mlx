@@ -88,11 +88,23 @@ class ContentBlockIndex:
         return total
 
     @staticmethod
-    def block_hash(tokens, num_kv_heads, head_dim, rope_base, rope_scale):
+    def block_hash(
+        tokens,
+        num_kv_heads,
+        head_dim,
+        rope_base,
+        rope_scale,
+        cache_namespace="default",
+    ):
         # Pure content: token ids + kv geometry + rope params. No position,
         # no parent hash, no dtype (same model = same dtype for the same
         # window; geometry + rope params already gate cross-model reuse).
         h = hashlib.sha256()
+        namespace = str(cache_namespace or "default")
+        if namespace != "default":
+            h.update(b"fusion-mlx-namespace-v1\0")
+            h.update(namespace.encode("utf-8"))
+            h.update(b"\0")
         h.update(struct.pack(f">{len(tokens)}q", *tokens))
         h.update(
             struct.pack(
@@ -111,9 +123,17 @@ class ContentBlockIndex:
         rope_base,
         rope_scale,
         src_start_pos,
+        cache_namespace="default",
     ):
         tokens = tuple(int(t) for t in tokens)
-        key = self.block_hash(tokens, num_kv_heads, head_dim, rope_base, rope_scale)
+        key = self.block_hash(
+            tokens,
+            num_kv_heads,
+            head_dim,
+            rope_base,
+            rope_scale,
+            cache_namespace,
+        )
         block_bytes = self._nbytes(keys, values)
         self._blocks[key] = ContentBlock(
             tokens, keys, values, rope_base, rope_scale, src_start_pos
@@ -131,9 +151,24 @@ class ContentBlockIndex:
         )
         return key
 
-    def lookup(self, tokens, num_kv_heads, head_dim, rope_base, rope_scale):
+    def lookup(
+        self,
+        tokens,
+        num_kv_heads,
+        head_dim,
+        rope_base,
+        rope_scale,
+        cache_namespace="default",
+    ):
         tokens = tuple(int(t) for t in tokens)
-        probe = self.block_hash(tokens, num_kv_heads, head_dim, rope_base, rope_scale)
+        probe = self.block_hash(
+            tokens,
+            num_kv_heads,
+            head_dim,
+            rope_base,
+            rope_scale,
+            cache_namespace,
+        )
         block = self._blocks.get(probe)
         if block is None:
             logger.debug("content block miss: %d tokens", len(tokens))
@@ -240,7 +275,12 @@ class ContentCacheAdapter:
         return (True, float(rope_base), scale, int(n_kv), int(head_dim))
 
     def store_block(
-        self, block_tokens, block_kv_data, src_start_pos, layer_cache_types
+        self,
+        block_tokens,
+        block_kv_data,
+        src_start_pos,
+        layer_cache_types,
+        cache_namespace="default",
     ):
         # Store one full block's per-layer K/V from extracted cache states.
         # Gates: enabled, all layers plain KVCache, per-layer state is an
@@ -296,6 +336,7 @@ class ContentCacheAdapter:
             self.rope_base,
             self.rope_scale,
             src_start_pos,
+            cache_namespace,
         )
 
     def _log_gate(self, reason):
@@ -303,7 +344,7 @@ class ContentCacheAdapter:
             self._gate_logged = True
             logger.info("content block store gated: %s", reason)
 
-    def warm_start(self, prompt_token_ids):
+    def warm_start(self, prompt_token_ids, cache_namespace="default"):
         # Returns (cache_list, cached_tokens) or None. Builds cache covering
         # [0, covered) where covered = (full content blocks accounted) * bs,
         # with the miss region prefilled synchronously and suffix blocks
@@ -327,6 +368,7 @@ class ContentCacheAdapter:
                 self.head_dim,
                 self.rope_base,
                 self.rope_scale,
+                cache_namespace,
             )
             if blk is None:
                 first_miss = i
@@ -345,6 +387,7 @@ class ContentCacheAdapter:
                 self.head_dim,
                 self.rope_base,
                 self.rope_scale,
+                cache_namespace,
             )
             if blk is None:
                 if suffix_hits:

@@ -1142,7 +1142,9 @@ Native SwiftUI app with menu bar integration:
 
 - One-click model launch and server control
 - Quantization mode toggle: **oQ Online** (sensitivity-based) / **MLX Recipe** (pre-tuned plans)
-- **Fine-Tune screen** - LoRA / DORA training with advanced config, live progress, adapter management
+- **Fine-Tune screen** - LoRA / DORA training with advanced config, live progress, adapter management, read-only lease snapshots
+- **Real-weight evaluation** - durable PPL jobs with quant-variant picker, lease display and sanitized result history
+- **Agent Canvas** - native host for the web graph editor; save/load through the real canvas bridge with the shared authenticated session
 - Throughput & accuracy benchmarking
 - Auto-update from GitHub Releases
 - Model management and downloads

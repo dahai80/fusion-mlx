@@ -16,6 +16,36 @@ source_of_truth:
 
 ## [Unreleased]
 
+## [0.10.97] - 2026-12-21 — native macOS app capability catch-up + Agent Canvas route fix
+
+(0.10.89 through 0.10.96 sections below also ship in this release; they were
+changelogged per-version but never tagged or published — PyPI max is 0.10.88.)
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| `POST /admin/api/eval/jobs/{job_id}/cancel` returns 202 with the cancelling snapshot immediately (marks the job, cancels the task) instead of blocking until the worker finishes | on | none — clients that polled job status are unaffected; only the cancel response shape/status changed |
+| `/admin/api/operations` lease entries now carry the real `MemoryLeaseManager.snapshot()` key set (`lease_id`, `pid`, `min_gb`, `granted_gb`, `step`, `heartbeat_age_s`, `age_s`); phantom keys (`kind`, `status`, `reserved_gb`, `owner`, `acquired_at`, `heartbeat_at`, `expires_at`, `updated_at`) are gone | on | none — keys were never emitted by the manager |
+| Scheduler init defaults the zone quota on when zones are configured | on | disable the zone quota in config |
+| PPL eval workers run on a dedicated service executor instead of the default thread pool, so heartbeats cannot starve under concurrent jobs | on | none |
+
+### Added
+- Native macOS app (apps/fusion-mac) surfaces durable real-weight evaluation: the Accuracy screen starts PPL jobs through the server-owned eval contract (POST /admin/api/eval/jobs), polls job snapshots at 2s active / 8s idle cadence, renders lease status, and persists only sanitized results (PPL, NLL/token, token and window counts, job ID) — model/dataset paths and lease data never leave the job snapshot.
+- Fine-tune screen renders server-owned lease snapshots read-only (lease ID, granted memory, step, directive, heartbeat age); the client never synthesizes heartbeats, fencing tokens or lease policy.
+- Agent Canvas routed in the app's Tools sidebar: the WebKit view loads the configured client endpoint with the shared persistent cookie store (admin session cookie reuse; no API key in JavaScript or URLs), and native Save/Load drive the real canvas contract — Save reads `getGraphData()` over the JavaScript bridge and POSTs /admin/api/canvas/graphs, Load fetches the selected graph and calls `loadGraphData()` — with bilingual loading, failure and empty states.
+
+### Fixed
+- Canvas routes were double-prefixed under `/admin/admin/...` (canvas router carried its own `/admin` prefix while mounted inside the admin router) and GET /admin/canvas returned 500 (`unhashable type: 'dict'`) because the page used the removed `TemplateResponse(name, context)` signature. Routes now mount at `/admin/canvas` and `/admin/api/canvas/graphs*`, and the page uses `TemplateResponse(request, name, context)`. Covered by tests/unit/test_admin_canvas_routes.py.
+- `POST /admin/api/eval/jobs/{job_id}/cancel` awaited the worker task, so the HTTP request blocked until the whole eval finished and the worker was never actually cancelled. The endpoint now marks the job cancelling, cancels the task and returns 202 immediately; completion is observed via the job status poll.
+- PPL eval workers ran on the default thread pool while blocking that pool thread on the heartbeat future, whose coroutine schedules back onto the same pool — with enough concurrent jobs every thread was a blocked worker and heartbeats deadlocked. Workers now run on a dedicated `ServerJobService` executor.
+- `/admin/api/operations` projected a lease shape (`kind`/`status`/`reserved_gb`/`owner`/timestamps) that `MemoryLeaseManager.snapshot()` never emits; the allowlist and the Swift `MemoryLeaseDTO` now mirror the real snapshot keys (fencing token deliberately excluded).
+
+### Changed
+- Eval DTO maps the production `tokens_evaluated` result key; the app skips managed-server bootstrap under XCTest so test runs never touch production settings.
+
+
+
 ### Added
 - mlx 0.33.0 compatibility for the Inkling-2 block-drafter ring write: `mx.array.__setitem__` with an advanced index separated by slices changed semantics in mlx 0.33.0 (the setter now validates against the advanced-dim-first getter shape, where mlx 0.32.x accepted the in-place layout), which broke `test_block_drafter_prefix_cache_roundtrip`, `test_batch_generator_dynamic_concurrency_switching`, and `test_context_copy_integration_in_block_drafter_cycle` on any environment installing mlx>=0.33. The drafter's ring KV write now goes through `_write_ring_rows`, which uses basic slicing only (identical token-order overwrite semantics on both mlx versions, including ring wraparound), with a dedicated regression suite in `tests/unit/test_block_drafter_ring_write.py` verified on mlx 0.32.4 and 0.33.0.
 - Execution identity contract (issue #2018): chat/completions requests can pin execution with `expected_model_path` / `expected_snapshot_revision` / `expected_engine_generation` / `expected_adapter_sha256`; pinned and adapter-bearing requests resolve through the identity-returning pool path, fail closed with 409 `execution_identity_mismatch` before generation on any mismatch (digests are checked against current file bytes, not stored state), bypass the response cache (only-if-cached + pinned returns 504 `execution_identity_uncacheable`), and return `execution_identity` evidence in the response body, the streaming terminal chunk, and the `X-Fusion-Execution-Identity` header. `n>1` fan-out children must agree on identity or the merged response fails 409. New verified adapter reload endpoint `POST /admin/api/fine-tune/adapters/load` hashes current weights bytes, refuses active leases, and re-loads idle residents under the base model-graph lock. Warm-start SFT gains pinned parent/base validation before eviction/spawn, file-only child digest revalidation before weight load, a hard parent/output alias rejection, verified child artifact hashing at completion (`source_execution_identity` / `child_adapter_identity` on the job), and explicit 409 rejection of identity-pinned distributed submissions. See `docs/execution-identity.md`.

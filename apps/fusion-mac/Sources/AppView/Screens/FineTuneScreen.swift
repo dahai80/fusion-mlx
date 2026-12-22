@@ -376,9 +376,39 @@ private struct ActiveJobSection: View {
                     MetricPill(label: "ETA", value: formatDuration(progress.eta_seconds))
                 }
             }
+            if let leases = job.leases, !leases.isEmpty {
+                LeaseSnapshotRows(leases: leases)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 12)
+    }
+}
+
+private struct LeaseSnapshotRows: View {
+    let leases: [EvalLeaseDTO]
+    @Environment(\.fusionTheme) private var theme
+
+    var body: some View {
+        ForEach(leases, id: \.leaseId) { lease in
+            HStack(spacing: 12) {
+                Text(String(localized: "finetune.lease.granted",
+                            defaultValue: "Granted memory",
+                            bundle: .l10n,
+                            comment: "Fine-tune server lease memory"))
+                Text(lease.grantedGb.map { String(format: "%.1f GB", $0) } ?? "—")
+                Text(String(localized: "finetune.lease.heartbeat",
+                            defaultValue: "Heartbeat age",
+                            bundle: .l10n,
+                            comment: "Fine-tune server lease heartbeat age"))
+                Text(lease.heartbeatAgeSeconds.map { String(format: "%.1f s", $0) } ?? "—")
+                if let directive = lease.directive, !directive.isEmpty {
+                    Text("\(String(localized: "finetune.lease.directive", defaultValue: "Directive", bundle: .l10n, comment: "Fine-tune server lease directive")): \(directive)")
+                }
+            }
+            .font(.fusionText(10))
+            .foregroundStyle(theme.textSecondary)
+        }
     }
 }
 
@@ -454,7 +484,7 @@ private struct JobRow: View {
                     Text(job.model_id)
                         .font(.fusionText(12, weight: .medium))
                         .foregroundStyle(theme.text)
-                    Text(job.config.fine_tune_type.uppercased())
+                    Text((job.config?.fine_tune_type ?? "lora").uppercased())
                         .font(.fusionText(9.5, weight: .semibold))
                         .foregroundStyle(theme.accentText)
                         .padding(.horizontal, 5)
@@ -462,7 +492,7 @@ private struct JobRow: View {
                         .background(theme.accent.opacity(0.15))
                         .clipShape(Capsule())
                 }
-                Text(job.dataset)
+                Text(job.dataset ?? job.model_id)
                     .font(.fusionText(10.5))
                     .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
@@ -470,8 +500,14 @@ private struct JobRow: View {
 
             Spacer(minLength: 0)
 
-            if !job.error.isEmpty {
-                Text(job.error)
+            if let leases = job.leases, !leases.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    LeaseSnapshotRows(leases: leases)
+                }
+            }
+
+            if let error = job.error, !error.isEmpty {
+                Text(error)
                     .font(.fusionText(10))
                     .foregroundStyle(.red)
                     .lineLimit(1)

@@ -53,16 +53,32 @@ _vlm_service = None
 _dpo_service = None
 _reward_service = None
 _voice_service = None
+_adapter_registry = None
+
+
+def _adapter_registry_path():
+    from pathlib import Path
+
+    return Path.home() / ".fusion-mlx" / "adapters" / "registry.jsonl"
+
 
 _router = APIRouter()
 
 
-def set_fine_tune_context(pool, service=None):
-    global _engine_pool_ref, _fine_tune_service
+def set_fine_tune_context(pool, service=None, adapter_registry=None):
+    global _engine_pool_ref, _fine_tune_service, _adapter_registry
     _engine_pool_ref = pool
     _fine_tune_service = service
+    if adapter_registry is not None:
+        _adapter_registry = adapter_registry
+    elif _adapter_registry is None:
+        from fusion_mlx.adapter.multi_lora import MultiLoRARegistry
+
+        _adapter_registry = MultiLoRARegistry(str(_adapter_registry_path()))
     if service is not None and pool is not None:
         service.set_engine_pool(pool)
+    if service is not None:
+        service.set_adapter_registry(_adapter_registry)
 
 
 def set_grpo_context(pool, service=None):
@@ -168,6 +184,7 @@ def _get_service():
         _fine_tune_service = FineTuneService()
         if _engine_pool_ref is not None:
             _fine_tune_service.set_engine_pool(_engine_pool_ref)
+        _fine_tune_service.set_adapter_registry(_get_adapter_registry())
     return _fine_tune_service
 
 
@@ -596,6 +613,142 @@ async def stream_fine_tune_progress(
 # =============================================================================
 
 
+def _get_adapter_registry():
+    global _adapter_registry
+    if _adapter_registry is None:
+        from fusion_mlx.adapter.multi_lora import MultiLoRARegistry
+
+        _adapter_registry = MultiLoRARegistry(str(_adapter_registry_path()))
+    return _adapter_registry
+
+
+def _live_adapter_pool():
+    return _get_engine_pool() or _engine_pool_ref
+
+
+@_router.get("/api/adapters")
+async def list_live_adapters(is_admin: bool = Depends(require_admin)):
+    return {
+        "adapters": [
+            entry.to_dict() for entry in _get_adapter_registry().list_adapters()
+        ]
+    }
+
+
+@_router.post("/api/adapters")
+async def mount_live_adapter(
+    request: Request,
+    is_admin: bool = Depends(require_admin),
+):
+    body = await request.json()
+    _check_adapter_lease(body)
+    registry = _get_adapter_registry()
+    adapter_id = str(body.get("adapter_id") or "").strip()
+    if not adapter_id:
+        raise HTTPException(status_code=422, detail="adapter_id required")
+    try:
+        pool = _get_engine_pool()
+        if pool is None:
+            pool = _engine_pool_ref
+        entry = await registry.mount(
+            pool,
+            adapter_id,
+            str(body.get("adapter_path") or ""),
+            str(body.get("base_model") or ""),
+        )
+        if body.get("lease_id"):
+            try:
+                _check_adapter_lease(body)
+            except HTTPException:
+                await _compensate_adapter_mount(registry, entry)
+                raise
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        if "already registered" in str(exc):
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return entry.to_dict()
+
+
+async def _compensate_adapter_mount(registry, entry) -> None:
+    try:
+        await registry.remove_live(_live_adapter_pool(), entry.adapter_id)
+    except Exception:
+        logger.exception("adapter lease compensation failed for %s", entry.adapter_id)
+        raise
+
+
+@_router.post("/api/adapters/{adapter_id}/activate")
+async def activate_live_adapter(
+    adapter_id: str,
+    request: Request,
+    is_admin: bool = Depends(require_admin),
+):
+    body = await request.json()
+    _check_adapter_lease(body)
+    registry = _get_adapter_registry()
+    snapshot = registry.snapshot(adapter_id)
+    if snapshot["entry"] is None:
+        raise HTTPException(status_code=404, detail="adapter not found")
+    try:
+        entry = await registry.activate_live(
+            _live_adapter_pool(), adapter_id, float(body.get("traffic_share", 0))
+        )
+        if body.get("lease_id"):
+            try:
+                _check_adapter_lease(body)
+            except HTTPException:
+                registry.restore(snapshot)
+                raise
+    except HTTPException:
+        raise
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="adapter not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return entry.to_dict()
+
+
+@_router.post("/api/adapters/{adapter_id}/retire")
+async def retire_live_adapter(
+    adapter_id: str,
+    request: Request,
+    is_admin: bool = Depends(require_admin),
+):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    _check_adapter_lease(body)
+    registry = _get_adapter_registry()
+    snapshot = registry.snapshot(adapter_id)
+    if snapshot["entry"] is None:
+        raise HTTPException(status_code=404, detail="adapter not found")
+    entry = registry.get(adapter_id)
+    try:
+        await registry.retire_live(_live_adapter_pool(), adapter_id)
+        if body.get("lease_id"):
+            try:
+                _check_adapter_lease(body)
+            except HTTPException:
+                await registry.remount(_live_adapter_pool(), snapshot)
+                raise
+    except HTTPException:
+        raise
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="adapter not found") from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return entry.to_dict()
+
+
 @_router.get("/api/fine-tune/adapters")
 async def list_adapters(
     model_id: str = "",
@@ -715,12 +868,35 @@ async def unload_adapter(
         body = {}
     _check_adapter_lease(body)
     svc = _get_service()
+    registry = getattr(svc, "_adapter_registry", None)
+    snapshot = registry.snapshot(adapter_name) if registry is not None else None
     ok = await svc.unload_adapter_engine(model_id, adapter_name)
     if not ok:
         raise HTTPException(
             status_code=404,
             detail=f"Adapter engine not found or not loaded: {model_id}/{adapter_name}",
         )
+    if body.get("lease_id"):
+        try:
+            _check_adapter_lease(body)
+        except HTTPException:
+            logger.warning(
+                "adapter lease revoked mid-unload, restoring %s/%s",
+                model_id,
+                adapter_name,
+            )
+            try:
+                if registry is not None and snapshot is not None:
+                    await registry.remount(_live_adapter_pool(), snapshot)
+                else:
+                    await svc.serve_adapter(model_id, adapter_name)
+            except Exception:
+                logger.exception(
+                    "compensation remount failed for %s/%s",
+                    model_id,
+                    adapter_name,
+                )
+            raise
     return {"status": "unloaded"}
 
 

@@ -210,6 +210,9 @@ class OpenAIAdapter(BaseAdapter):
             prompt_tokens=response.prompt_tokens,
             cached_tokens=response.cached_tokens,
             cache_source=getattr(response, "cache_source", "") or None,
+            completion_tokens=response.completion_tokens,
+            cache_namespace=getattr(response, "cache_namespace", "default"),
+            finish_reason=finish_reason,
         )
         return ChatCompletionResponse(
             id=response.request_id or f"chatcmpl-{uuid.uuid4().hex[:12]}",
@@ -330,6 +333,9 @@ class OpenAIAdapter(BaseAdapter):
                 prompt_tokens=chunk.prompt_tokens,
                 cached_tokens=chunk.cached_tokens,
                 cache_source=getattr(chunk, "cache_source", None),
+                completion_tokens=chunk.completion_tokens,
+                cache_namespace=getattr(chunk, "cache_namespace", "default"),
+                finish_reason=chunk.finish_reason,
                 stream=True,
             )
             # #1915 RFC-012 stage 1a: cached vs uncached prompt reported

@@ -4,7 +4,7 @@ import SwiftUI
 @Observable
 final class ModelSettingsScreenVM {
     enum Section: String, Hashable, CaseIterable, Sendable {
-        case profiles, basic, advanced
+        case profiles, basic, advanced, cache, adapters
 
         var label: String {
             switch self {
@@ -23,6 +23,16 @@ final class ModelSettingsScreenVM {
                               defaultValue: "Advanced",
                               bundle: .l10n,
                               comment: "Segmented control label for the Advanced tab")
+            case .cache:
+                return String(localized: "model.section.cache",
+                              defaultValue: "Cache",
+                              bundle: .l10n,
+                              comment: "Segmented control label for the model prefix cache tab")
+            case .adapters:
+                return String(localized: "model.section.adapters",
+                              defaultValue: "Adapters",
+                              bundle: .l10n,
+                              comment: "Segmented control label for the model adapters tab")
             }
         }
     }

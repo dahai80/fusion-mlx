@@ -1,23 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Admin eval plane (#1914 part 3, #1947).
 
-POST /api/eval/ppl — real-weights perplexity for one model, orchestrated
-through the memory-lease plane (#1936): acquire before the load, release
-in a finally. The lease also gives the router its training-active signal.
-GET /api/eval/quant-variants — discover on-disk quantization variants so
-external benches never hardcode quant names.
-"""
-
+import asyncio
 import logging
-import os
-import time
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
-from ..eval_ppl import compute_ppl, discover_quant_variants, load_dataset_text
+from ..eval_ppl import discover_quant_variants
+from . import eval_jobs
 from .auth import require_admin
-from .memory_lease import MANAGER, LeaseDenied
+from .memory_lease import LeaseDenied as LeaseDenied  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +20,14 @@ _router = APIRouter(prefix="/api/eval", tags=["admin-eval"])
 class PplEvalRequest(BaseModel):
     model: str
     dataset_path: str | None = None
-    window: int = 2048
-    max_windows: int | None = None
-    # Lease plane: GB the eval expects to hold. Default covers a 0.6B-4B
-    # eval load; callers may raise for bigger models.
+    window: int = Field(default=2048, ge=2)
+    max_windows: int | None = Field(default=None, ge=1)
     lease_gb: float = 8.0
     min_lease_gb: float = 0.0
+
+
+class EvalJobRequest(PplEvalRequest):
+    pass
 
 
 @_router.get("/quant-variants")
@@ -43,66 +38,64 @@ async def get_quant_variants(
     return {"model": model, "variants": discover_quant_variants(model)}
 
 
+@_router.post("/jobs")
+async def create_eval_job(
+    req: EvalJobRequest,
+    is_admin: bool = Depends(require_admin),
+):
+    job_id = await eval_jobs.create_eval_job(req.model_dump())
+    return {"job_id": job_id}
+
+
+@_router.get("/jobs")
+async def list_eval_jobs(is_admin: bool = Depends(require_admin)):
+    return {"jobs": eval_jobs.get_eval_job_service().list_jobs()}
+
+
+@_router.get("/jobs/{job_id}")
+async def get_eval_job(job_id: str, is_admin: bool = Depends(require_admin)):
+    job = await eval_jobs.get_eval_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Eval job not found")
+    return job
+
+
+@_router.post("/jobs/{job_id}/cancel")
+async def cancel_eval_job(job_id: str, is_admin: bool = Depends(require_admin)):
+    try:
+        snapshot = await eval_jobs.cancel_eval_job(job_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Eval job not found")
+    return JSONResponse(status_code=202, content=snapshot)
+
+
 @_router.post("/ppl")
 async def run_ppl_eval(
     req: PplEvalRequest,
     is_admin: bool = Depends(require_admin),
 ):
-    text, dataset_label = load_dataset_text(req.dataset_path)
-
-    job_id = f"ppl-eval-{int(time.time())}"
+    service = eval_jobs.get_eval_job_service()
+    job_id = await service.create_eval_job(req.model_dump())
+    task = service._tasks[job_id]
     try:
-        lease = MANAGER.acquire(
-            job_id=job_id,
-            requested_gb=req.lease_gb,
-            min_gb=req.min_lease_gb,
-            pid=os.getpid(),
-        )
-    except LeaseDenied as exc:
-        raise exc
-
-    lease_id = lease.lease_id
-    started = time.monotonic()
-    model = None
-    try:
-        from mlx_lm import load as mlx_lm_load
-
-        logger.info("ppl-eval: loading model=%s (job=%s)", req.model, job_id)
-        model, tokenizer = mlx_lm_load(req.model)
-        result = compute_ppl(
-            model,
-            tokenizer,
-            text,
-            window=req.window,
-            max_windows=req.max_windows,
-        )
-        duration = time.monotonic() - started
-        return {
-            "model": req.model,
-            "dataset": dataset_label,
-            "duration_s": round(duration, 3),
-            "lease_id": lease_id,
-            "job_id": job_id,
-            **result,
-        }
-    except LeaseDenied:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        if not task.done():
+            await service.cancel(job_id)
         raise
-    except Exception as exc:
-        logger.error("ppl-eval failed model=%s: %s", req.model, exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"ppl eval failed: {exc}")
-    finally:
-        if model is not None:
-            del model
-            try:
-                import mlx.core as mx
-
-                mx.clear_cache()
-            except Exception:
-                pass
-        try:
-            MANAGER.release(lease_id)
-        except Exception:
-            logger.warning("ppl-eval: lease release failed lease=%s", lease_id)
+    job = service.snapshot(job_id)
+    http_error = service._http_errors.get(job_id)
+    if http_error is not None:
+        raise http_error
+    if job["status"] == "succeeded":
+        result = {"model": job["model"], **job["result"]}
+        result.setdefault("dataset", "injected-worker")
+        return {**result, "lease_id": job["lease"]["lease_id"], "job_id": job_id}
+    if job["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail="PPL eval was cancelled")
+    if job["error_code"] == "insufficient_memory":
+        raise HTTPException(status_code=503, detail=job["error"])
+    raise HTTPException(status_code=500, detail=f"ppl eval failed: {job['error']}")
 
 
 router = _router
