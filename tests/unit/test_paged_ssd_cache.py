@@ -4234,9 +4234,9 @@ class TestCloseIdempotent:
         count_after_first = _ACTIVE_MANAGERS_BY_CACHE_DIR.get(mgr._cache_dir_key, 0)
         mgr.close()
         count_after_second = _ACTIVE_MANAGERS_BY_CACHE_DIR.get(mgr._cache_dir_key, 0)
-        assert count_after_first == count_after_second, (
-            "double close must not double-decrement active manager count"
-        )
+        assert (
+            count_after_first == count_after_second
+        ), "double close must not double-decrement active manager count"
 
     def test_double_close_no_duplicate_sentinel(self, tmp_path: Path):
         mgr = PagedSSDCacheManager(
@@ -4324,9 +4324,9 @@ class TestEngineCloseOrdering:
         mgr.close()
 
         ok_after = mgr.save_block(b"\x02" * 32, tensors, {}, {})
-        assert ok_after is False, (
-            "save after close must be rejected even if drain has not started"
-        )
+        assert (
+            ok_after is False
+        ), "save after close must be rejected even if drain has not started"
 
     def test_concurrent_save_and_close_race(self, tmp_path: Path):
         import threading
@@ -4419,9 +4419,9 @@ class TestEngineCloseOwnership:
                 # The drain must see an OPEN manager: a manager the engine
                 # already closed rejects every late save_block.
                 self.calls.append("shutdown-drain")
-                assert self.paged_ssd_cache_manager._shutting_down is False, (
-                    "scheduler drain ran against an already-closed manager"
-                )
+                assert (
+                    self.paged_ssd_cache_manager._shutting_down is False
+                ), "scheduler drain ran against an already-closed manager"
                 self.paged_ssd_cache_manager.close()
                 self.calls.append("shutdown-closed-mgr")
 
@@ -4484,9 +4484,9 @@ class TestEngineCloseOwnership:
 
             def shutdown(self):
                 # Drain-time invariant: the manager is still open here.
-                assert self.paged_ssd_cache_manager._shutting_down is False, (
-                    "manager was closed by EngineCore before scheduler drain"
-                )
+                assert (
+                    self.paged_ssd_cache_manager._shutting_down is False
+                ), "manager was closed by EngineCore before scheduler drain"
                 self.calls.append("shutdown")
 
             def deep_reset(self):
@@ -4496,9 +4496,9 @@ class TestEngineCloseOwnership:
         engine = self._bare_engine(sched)
         engine.close()
         mgr = sched.paged_ssd_cache_manager
-        assert mgr.close_calls == 0, (
-            "EngineCore.close must not close the manager; the scheduler owns it"
-        )
+        assert (
+            mgr.close_calls == 0
+        ), "EngineCore.close must not close the manager; the scheduler owns it"
         assert sched.calls[-2:] == ["shutdown", "deep_reset"]
 
     def test_abandoned_teardown_leaves_manager_open(self, monkeypatch):
