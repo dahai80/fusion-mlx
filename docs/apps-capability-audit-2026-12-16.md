@@ -3,13 +3,15 @@ doc_id: fusion-mlx/docs/apps-capability-audit-2026-12-16
 product: fusion-mlx
 class: core
 entry: service
-doc_type: report
+doc_type: guide
 title: { zh: "fusion-mac 能力审计 2026-12-16", en: "apps/fusion-mac Capability Audit 2026-12-16" }
 audience: engineer
 status: draft
 version: 0.10.97
 updated: 2026-12-16
 owner: "@dahai"
+source_of_truth:
+  - docs/apps-capability-audit-2026-12-16.md
 ---
 
 # apps/fusion-mac Capability Audit — 2026-12-16
