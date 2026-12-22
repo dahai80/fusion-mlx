@@ -348,7 +348,10 @@ def test_release_prefix_removes_pinned_prefix_index_ownership(mx):
 
 def test_real_named_pin_respects_namespace_and_release():
     cache = _make_cache()
-    table = MagicMock(block_ids=[cache.paged_cache.allocate_block().block_id])
+    table = MagicMock(
+        block_ids=[cache.paged_cache.allocate_block().block_id],
+        generation=cache.paged_cache._generation,
+    )
     assert cache.pin_prefix(
         "shared", table, cache_namespace="canary", prefix_role="system"
     )
