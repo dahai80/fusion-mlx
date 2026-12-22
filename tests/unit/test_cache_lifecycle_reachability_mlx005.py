@@ -143,9 +143,9 @@ class TestPagedGeometryChange:
             "expected live blocks to be re-marked free after geometry change "
             "(stale block_table/offset vs reset free_list)"
         )
-        assert paged.block_table[: len(live_blocks)] == live_blocks, (
-            "stale block_table entries survive the geometry change"
-        )
+        assert (
+            paged.block_table[: len(live_blocks)] == live_blocks
+        ), "stale block_table entries survive the geometry change"
 
     def test_geometry_change_drops_offset_alignment(self):
         paged = FusionPagedKVCache(block_size=16, num_blocks=8)
