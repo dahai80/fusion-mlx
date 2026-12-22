@@ -280,9 +280,9 @@ def test_chat_adapter_id_is_resolved_once_for_acquire_and_release(
 
     calls = []
 
-    async def resolve(model, adapter_path=None, adapter_id=None):
-        calls.append(("resolve", adapter_path, adapter_id))
-        return None
+    async def resolve(model, adapter_path=None, expected=None):
+        calls.append(("resolve", adapter_path, None))
+        return None, None
 
     async def release(model, adapter_path=None):
         calls.append(("release", adapter_path))
@@ -291,7 +291,7 @@ def test_chat_adapter_id_is_resolved_once_for_acquire_and_release(
     monkeypatch.setitem(
         chat._select_adapter_path.__globals__, "_adapter_registry", None
     )
-    monkeypatch.setattr(chat, "_resolve_engine", resolve)
+    monkeypatch.setattr(chat, "_resolve_engine_with_identity", resolve)
     monkeypatch.setattr(chat, "_release_engine", release)
     monkeypatch.setattr(
         "fusion_mlx.server.resolve_model_with_profile",
@@ -329,9 +329,9 @@ async def test_streaming_adapter_id_is_resolved_once_for_acquire_and_release(
 
     calls = []
 
-    async def resolve(model, adapter_path=None, adapter_id=None):
-        calls.append(("resolve", adapter_path, adapter_id))
-        return None
+    async def resolve(model, adapter_path=None, expected=None):
+        calls.append(("resolve", adapter_path, None))
+        return None, None
 
     async def release(model, adapter_path=None):
         calls.append(("release", adapter_path))
@@ -340,7 +340,7 @@ async def test_streaming_adapter_id_is_resolved_once_for_acquire_and_release(
     monkeypatch.setitem(
         streaming._select_adapter_path.__globals__, "_adapter_registry", None
     )
-    monkeypatch.setattr(streaming, "_resolve_engine", resolve)
+    monkeypatch.setattr(streaming, "_resolve_engine_with_identity", resolve)
     monkeypatch.setattr(streaming, "_release_engine", release)
     monkeypatch.setattr(
         "fusion_mlx.server.resolve_model_with_profile",
