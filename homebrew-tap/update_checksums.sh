@@ -21,37 +21,22 @@ fi
 # sha256 replacement keyed on the surrounding url/resource block, not on
 # placeholder tokens (the committed template carries real values, so a
 # placeholder sed silently no-ops and repins nothing — root cause of #1964).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Repin logic lives in repin.py (unit-tested in tests/unit/test_homebrew_repin.py).
+# Wheel repins are keyed on filename so the synthetic template URL
+# (packages/py3/m/mlx/...) is replaced by the real PyPI hashed URL + sha.
 set_url_sha() {
     local url="$1"
     local sha="$2"
-    python3 - "$FORMULA" "$url" "$sha" <<'PY'
-import re, sys
-path, url, sha = sys.argv[1:4]
-s = open(path).read()
-pat = re.compile(r'(url "' + re.escape(url) + r'"\n\s*sha256 ")[0-9a-f]{64}')
-s2, n = pat.subn(lambda m: m.group(1) + sha, s)
-if n != 1:
-    print(f"ERROR: expected exactly 1 sha256 after url {url}, found {n}", file=sys.stderr)
-    sys.exit(1)
-open(path, "w").write(s2)
-PY
+    python3 "$SCRIPT_DIR/repin.py" url "$FORMULA" "$url" "$sha"
     log "  ${url##*/} → ${sha:0:12}..."
 }
 
 set_resource_sha() {
     local name="$1"
     local sha="$2"
-    python3 - "$FORMULA" "$name" "$sha" <<'PY'
-import re, sys
-path, name, sha = sys.argv[1:4]
-s = open(path).read()
-pat = re.compile(r'(resource "' + re.escape(name) + r'" do(?:(?!resource ")[\s\S])*?sha256 ")[0-9a-f]{64}')
-s2, n = pat.subn(lambda m: m.group(1) + sha, s)
-if n != 1:
-    print(f"ERROR: expected exactly 1 sha256 in resource {name}, found {n}", file=sys.stderr)
-    sys.exit(1)
-open(path, "w").write(s2)
-PY
+    python3 "$SCRIPT_DIR/repin.py" resource "$FORMULA" "$name" "$sha"
     log "  resource ${name} → ${sha:0:12}..."
 }
 

@@ -56,6 +56,9 @@ class TestRequeueHelper:
         req = _make_request(n_tokens=10)
         req.prompt_cache = ["stale"]
         req.cached_tokens = 6
+        req.prefix_id = "spec-hash"
+        req.cached_prefix_tokens = 96
+        sched._prefix_cache_prepared.add(req.request_id)
         req.remaining_tokens = list(range(6, 10))
         req.status = RequestStatus.RUNNING
         with patch.object(sched, "_release_paged_cache_for_request") as rel:
@@ -64,6 +67,8 @@ class TestRequeueHelper:
         assert req.prompt_cache is None
         assert req.block_table is None
         assert req.cached_tokens == 0
+        assert req.cached_prefix_tokens == 0
+        assert req.request_id not in sched._prefix_cache_prepared
         assert req.remaining_tokens == req.prompt_token_ids
         assert req.status == RequestStatus.WAITING
         assert req.prefill_interactivity_retries == 1

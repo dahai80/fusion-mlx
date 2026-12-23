@@ -1765,6 +1765,8 @@ class VLMBatchedEngine(BaseEngine):
             vlm_image_hash=vlm_image_hash,
             vlm_cache_key_start=vlm_cache_key_start,
             vlm_cache_key_ranges=vlm_cache_key_ranges,
+            prefix_id=kwargs.pop("prefix_id", None),
+            prefix_tokens=kwargs.pop("prefix_tokens", None),
         )
         _elapsed = time.perf_counter() - _t0
         # Decode-span rate (#1692): exclude queue + prefill from the window.
@@ -1795,6 +1797,8 @@ class VLMBatchedEngine(BaseEngine):
             finish_reason=output.finish_reason,
             tool_calls=output.tool_calls,
             cached_tokens=output.cached_tokens,
+            cached_prefix_tokens=getattr(output, "cached_prefix_tokens", 0),
+            prefix_id=getattr(output, "prefix_id", None),
             # #1763: mirror BatchedEngine.generate — per-token logprob
             # vectors copied to host on the producer thread.
             logprobs=_host_logprobs(output.logprobs),
@@ -1864,6 +1868,8 @@ class VLMBatchedEngine(BaseEngine):
             vlm_cache_key_start=vlm_cache_key_start,
             vlm_cache_key_ranges=vlm_cache_key_ranges,
             streaming=True,
+            prefix_id=kwargs.pop("prefix_id", None),
+            prefix_tokens=kwargs.pop("prefix_tokens", None),
             **specprefill_kwargs,
         )
         finished_normally = False
@@ -1930,6 +1936,8 @@ class VLMBatchedEngine(BaseEngine):
                     finish_reason=output.finish_reason,
                     tool_calls=output.tool_calls,
                     cached_tokens=output.cached_tokens,
+                    cached_prefix_tokens=getattr(output, "cached_prefix_tokens", 0),
+                    prefix_id=getattr(output, "prefix_id", None),
                     # #1763: per-chunk logprobs + token ids, mirroring
                     # BatchedEngine.stream_generate.
                     logprobs=_host_logprobs(output.logprobs),

@@ -23,6 +23,8 @@ class FakeRequest:
         self.max_tokens = max_tokens
         self.cached_tokens = 0
         self.batch_uid = "req-001"
+        self.cached_prefix_tokens = 96
+        self.prefix_id = "spec-hash"
         self.output_text = ""
         self.last_activity_at = 0.0
         self.arrival_time = 0.0
@@ -310,9 +312,23 @@ class TestEmitSpecTokens:
                 found_length = True
         assert found_length
 
+    def test_preserves_tagged_prefix_on_pre_and_final_outputs(self):
+        req = FakeRequest(rid="req-001")
+        sched = FakeScheduler(running={"req-001": req})
+        result = _emit_spec_tokens(sched, "req-001", [50, 2])
+        assert len(result) == 2
+        assert result[0].cached_tokens == 0
+        for output in result:
+            assert output.prefix_id == "spec-hash"
+            assert output.cached_prefix_tokens == 96
+
     def test_updates_gen_next_tokens(self):
         req = FakeRequest()
+        req.batch_uid = 1
         sched = FakeScheduler(running={"req-001": req})
+        sched.batch_generator._generation_batch.uids = [1]
+        sched.batch_generator._generation_batch.tokens = [[42]]
         result = _emit_spec_tokens(sched, "req-001", [50, 51, 52])
         bg = sched.batch_generator
         assert bg._generation_batch._next_tokens is not None
+        assert bg._generation_batch.tokens == [[42, 50, 51]]

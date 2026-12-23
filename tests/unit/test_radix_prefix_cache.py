@@ -8,6 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from fusion_mlx.cache.paged_cache import PagedCacheManager
+from fusion_mlx.cache.prefix_cache import BlockCacheEntry
 from fusion_mlx.cache.radix_prefix_cache import RadixPrefixCache, _RadixNode
 
 
@@ -542,3 +544,112 @@ class TestBlockFreedCallback:
         bt, remaining = cache.fetch_cache("c", [1, 2, 3, 4, 5, 6, 7, 8])
         assert bt is None, "detached node must not serve reallocated block_id"
         assert remaining == [1, 2, 3, 4, 5, 6, 7, 8]
+
+
+class TestBlockClaimOwnership:
+    def test_multi_block_fetch_claims_each_matching_block(self):
+        paged = PagedCacheManager(block_size=4, max_blocks=8, initial_blocks=8)
+        blocks = paged.get_new_blocks(2)
+        for block in blocks:
+            block.token_count = 4
+            block.block_hash = b"hash-" + bytes([block.block_id])
+        cache, _ = _make_cache(block_size=4)
+        cache.paged_cache = paged
+        cache._kv_cache.paged_cache = paged
+        first = _RadixNode(key=(1, 2, 3, 4), block_id=blocks[0].block_id)
+        second = _RadixNode(key=(5, 6, 7, 8), block_id=blocks[1].block_id)
+        first.children[(5, 6, 7, 8)] = second
+        cache._root.children[(1, 2, 3, 4)] = first
+
+        table, remaining = cache.fetch_cache("r2", [1, 2, 3, 4, 5, 6, 7, 8])
+
+        assert remaining == []
+        assert table.block_ids == [block.block_id for block in blocks]
+        assert table.block_hashes == [block.block_hash for block in blocks]
+        assert table.block_epochs == [
+            paged._block_allocation_epochs[block.block_id] for block in blocks
+        ]
+        assert [block.ref_count for block in blocks] == [2, 2]
+        assert paged.release_table_for_eviction(table) == 2
+        assert [block.ref_count for block in blocks] == [1, 1]
+
+    def test_clear_releases_valid_claim_without_touching_recycled_tail(self):
+        paged = PagedCacheManager(block_size=4, max_blocks=8, initial_blocks=8)
+        blocks = paged.get_new_blocks(2)
+        for index, block in enumerate(blocks):
+            paged.register_block_hash(block, [index * 4 + 1])
+            block.token_count = 4
+        first = _RadixNode(key=(1, 2, 3, 4), block_id=blocks[0].block_id)
+        second = _RadixNode(key=(5, 6, 7, 8), block_id=blocks[1].block_id)
+        cache, _ = _make_cache(block_size=4)
+        cache.paged_cache = paged
+        cache._kv_cache.paged_cache = paged
+        cache._root.children[1] = first
+        cache._root.children[5] = second
+        table = paged.create_block_table("r2")
+        for block in blocks:
+            paged.claim_block_for_table(table, block)
+            table.block_ids.append(block.block_id)
+            table.num_tokens += block.token_count
+        cache._request_tables["r2"] = BlockCacheEntry(
+            block_table=table, last_access=cache._now()
+        )
+        paged.free_block_queue.popleft_n(paged.free_block_queue.num_free_blocks)
+        paged.free_block(blocks[1].block_id)
+        assert paged.free_block(blocks[1].block_id) is True
+        replacement = paged.allocate_block()
+        paged.register_block_hash(replacement, [9, 10, 11, 12])
+
+        cache.clear_request_entry("r2")
+
+        assert blocks[0].ref_count == 1
+        assert replacement.ref_count == 1
+        assert paged.get_block_table("r2") is None
+        assert table.block_ids == []
+
+
+class _RacyAllocated(dict):
+    # Simulates the eviction race: pops the victim block on its second
+    # .get() call. The fetch walk is the first reader, the claim loop the
+    # second — exactly the interleaving the #1989 review flagged.
+    def __init__(self, victim, source):
+        super().__init__(source)
+        self.victim = victim
+        self.victim_gets = 0
+
+    def get(self, key, default=None):
+        if key == self.victim:
+            self.victim_gets += 1
+            if self.victim_gets == 2:
+                super().pop(self.victim, None)
+        return super().get(key, default)
+
+
+class TestMidClaimEvictionTruncation:
+    def test_evicted_tail_block_truncates_match_instead_of_raising(self):
+        # #1989 review: eviction frees a matched block between the trie walk
+        # and the claim loop (paged hash lock is outside the radix cache
+        # lock). The fetch must keep the certified prefix, not raise
+        # ValueError into add_request.
+        cache, paged = _make_cache(block_size=4)
+        tokens = [10, 11, 12, 13, 14, 15, 16, 17]
+        cache.store_cache("r1", tokens, cache_data=[])
+        paged.allocated_blocks = _RacyAllocated(victim=1, source=paged.allocated_blocks)
+
+        bt, remaining = cache.fetch_cache("r2", tokens)
+        assert bt is not None
+        assert len(bt.block_ids) == 1
+        assert bt.num_tokens == 4
+        assert remaining == tokens[4:]
+        assert cache.get_stats()["hits"] == 1
+
+    def test_evicted_head_block_falls_back_to_miss(self):
+        cache, paged = _make_cache(block_size=4)
+        tokens = [10, 11, 12, 13]
+        cache.store_cache("r1", tokens, cache_data=[])
+        paged.allocated_blocks = _RacyAllocated(victim=0, source=paged.allocated_blocks)
+
+        bt, remaining = cache.fetch_cache("r2", tokens)
+        assert bt is None
+        assert remaining == tokens
+        assert cache.get_stats()["misses"] == 1

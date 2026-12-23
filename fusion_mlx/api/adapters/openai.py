@@ -200,8 +200,12 @@ class OpenAIAdapter(BaseAdapter):
             # automatic radix hit/miss split (from cached_tokens) is retained
             # alongside; only the tag-scoped trio is overridden.
             _prompt_cache.update(
-                prefix_cache_hit=getattr(response, "prefix_cache_hit", None),
-                cached_prefix_tokens=getattr(response, "cached_prefix_tokens", None),
+                # Legacy outputs without tagged fields normalize to False/0
+                # so clients never see null tagged usage on a tagged request.
+                prefix_cache_hit=bool(getattr(response, "prefix_cache_hit", False)),
+                cached_prefix_tokens=int(
+                    getattr(response, "cached_prefix_tokens", 0) or 0
+                ),
                 prefix_id=getattr(response, "prefix_id", None),
             )
         log_prompt_cache_usage(
@@ -240,7 +244,8 @@ class OpenAIAdapter(BaseAdapter):
                     cached_tokens=min(
                         (
                             getattr(response, "cached_prefix_tokens", None)
-                            if getattr(response, "prefix_id", None)
+                            if getattr(response, "cached_prefix_tokens", None)
+                            is not None
                             else (response.cached_tokens or 0)
                         ),
                         response.prompt_tokens or 0,
@@ -345,8 +350,11 @@ class OpenAIAdapter(BaseAdapter):
             _prefix_id = getattr(chunk, "prefix_id", None)
             if _prefix_id:
                 _prompt_cache.update(
-                    prefix_cache_hit=getattr(chunk, "prefix_cache_hit", None),
-                    cached_prefix_tokens=getattr(chunk, "cached_prefix_tokens", None),
+                    # Legacy chunks without tagged fields normalize to False/0.
+                    prefix_cache_hit=bool(getattr(chunk, "prefix_cache_hit", False)),
+                    cached_prefix_tokens=int(
+                        getattr(chunk, "cached_prefix_tokens", 0) or 0
+                    ),
                     prefix_id=_prefix_id,
                 )
             response.usage = Usage(

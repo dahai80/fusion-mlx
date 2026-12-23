@@ -525,6 +525,7 @@ async def _stream_chat_generator(
             # #2000: tenant namespace for the radix prefix cache; None keeps
             # the legacy globally-shared cache behavior.
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
+            prefix_tokens=request.prefix_tokens,
         )
         # Prefill-phase keepalive: engine yields nothing before first token,
         # so long prefills left the stream silent past client idle timeouts.
