@@ -552,15 +552,31 @@ class BlockAwarePrefixCache(CacheManager):
             "BatchTurboQuantKVCache": "KVCache",
             "K8V4TurboQuantKVCache": "KVCache",
         }
-        return [wrapper_to_canonical.get(ct, ct) for ct in layer_cache_types]
+        # Issue #2075: bit-suffixed TQ subclasses collapse to KVCache too.
+        canonical = []
+        for ct in layer_cache_types:
+            if ct in wrapper_to_canonical:
+                canonical.append(wrapper_to_canonical[ct])
+            elif ct.startswith(("TurboQuantKVCacheB", "BatchTurboQuantKVCacheB")):
+                canonical.append("KVCache")
+            else:
+                canonical.append(ct)
+        return canonical
 
     @staticmethod
     def _is_turboquant_type(cache_type: str) -> bool:
-        return cache_type in (
+        # Issue #2075: make_turboquant_kv_cache mints per-bits subclasses
+        # (TurboQuantKVCacheB4, BatchTurboQuantKVCacheB8, ...) whose class
+        # name carries the bit width. Exact-name matching missed every
+        # bit-suffixed variant, so live TQ layers fell into the plain
+        # KVCache slicing branch and were dropped from stored blocks.
+        if cache_type in (
             "TurboQuantKVCache",
             "BatchTurboQuantKVCache",
             "K8V4TurboQuantKVCache",
-        )
+        ):
+            return True
+        return cache_type.startswith(("TurboQuantKVCacheB", "BatchTurboQuantKVCacheB"))
 
     def _radix_reservation_size(self, cache_data: list[Any]) -> int:
         from .content_block_index import ContentBlockIndex
@@ -988,12 +1004,7 @@ class BlockAwarePrefixCache(CacheManager):
                     layer_state.get(
                         "class_name", layer_state.get("cache_type", "KVCache")
                     )
-                    if layer_state.get("class_name", "")
-                    in (
-                        "TurboQuantKVCache",
-                        "BatchTurboQuantKVCache",
-                        "K8V4TurboQuantKVCache",
-                    )
+                    if self._is_turboquant_type(layer_state.get("class_name", ""))
                     else layer_state.get("cache_type", "KVCache")
                 )
                 for layer_state in cache_data
@@ -1597,11 +1608,7 @@ class BlockAwarePrefixCache(CacheManager):
 
                 handler = CacheTypeRegistry.get_handler_by_class_name(cache_type_name)
 
-                if cache_type_name in (
-                    "TurboQuantKVCache",
-                    "BatchTurboQuantKVCache",
-                    "K8V4TurboQuantKVCache",
-                ):
+                if self._is_turboquant_type(cache_type_name):
                     # TurboQuant v2: NamedTuple state from mlx-vlm
                     from ..turboquant_kv import _slice_state_range, _state_length
 
@@ -2848,11 +2855,7 @@ class BlockAwarePrefixCache(CacheManager):
                     continue
 
                 # === TurboQuantKVCache: concat NamedTuple states, reconstruct ===
-                if cache_type_name in (
-                    "TurboQuantKVCache",
-                    "BatchTurboQuantKVCache",
-                    "K8V4TurboQuantKVCache",
-                ):
+                if self._is_turboquant_type(cache_type_name):
                     from ..turboquant_kv import _concat_state
 
                     key_states, value_states = [], []

@@ -772,6 +772,10 @@ class TestDiscoverHfCacheAudioHfFormat:
         assert _is_hf_cache_mlx_compatible(d, "openai/whisper-tiny") is True
 
     def test_is_hf_cache_mlx_compatible_rejects_hf_format_llm(self, tmp_path):
+        # #2042 flipped this pin: see TestDiscoverHfCacheTextLmHfFormat —
+        # generic HF-format LlamaForCausalLM is natively loadable by mlx_lm
+        # and must be admitted. Kept as a pointer so the old expectation
+        # does not silently resurface.
         from fusion_mlx.pool.model_discovery import _is_hf_cache_mlx_compatible
 
         d = tmp_path / "hf-llm"
@@ -781,4 +785,107 @@ class TestDiscoverHfCacheAudioHfFormat:
         )
         self._write_hf_safetensors(d / "model.safetensors", fmt="pt")
 
-        assert _is_hf_cache_mlx_compatible(d, "someorg/llama-7b") is False
+        assert _is_hf_cache_mlx_compatible(d, "someorg/llama-7b") is True
+
+
+class TestDiscoverHfCacheTextLmHfFormat:
+    """#2042: ordinary upstream text checkpoints (e.g. Qwen/Qwen3-8B bf16)
+    ship HF-format safetensors (metadata {"format": "pt"}) with no mlx name
+    marker, but mlx_lm.utils.load_model() loads these architectures natively.
+    _is_hf_cache_mlx_compatible must admit them, while a partially downloaded
+    indexed shard set is never registered as loadable.
+    """
+
+    @staticmethod
+    def _write_hf_safetensors(path: Path, fmt: str = "pt") -> None:
+        import numpy as np
+        from safetensors.numpy import save_file
+
+        save_file(
+            {"w": np.zeros((1,), dtype=np.float32)}, str(path), metadata={"format": fmt}
+        )
+
+    def test_is_hf_cache_mlx_compatible_accepts_hf_format_text_lm(self, tmp_path):
+        from fusion_mlx.pool.model_discovery import _is_hf_cache_mlx_compatible
+
+        d = tmp_path / "hf-qwen"
+        d.mkdir()
+        (d / "config.json").write_text(
+            json.dumps(
+                {
+                    "architectures": ["Qwen3ForCausalLM"],
+                    "model_type": "qwen3",
+                    "torch_dtype": "bfloat16",
+                }
+            )
+        )
+        self._write_hf_safetensors(d / "model.safetensors", fmt="pt")
+
+        assert _is_hf_cache_mlx_compatible(d, "Qwen/Qwen3-8B") is True
+
+    def test_is_hf_cache_mlx_compatible_accepts_hf_format_llm(self, tmp_path):
+        # Flip of the pre-#2042 pin: generic LlamaForCausalLM with
+        # HF-format weights is natively loadable by mlx_lm and must be
+        # admitted, not rejected.
+        from fusion_mlx.pool.model_discovery import _is_hf_cache_mlx_compatible
+
+        d = tmp_path / "hf-llm"
+        d.mkdir()
+        (d / "config.json").write_text(
+            json.dumps({"architectures": ["LlamaForCausalLM"], "model_type": "llama"})
+        )
+        self._write_hf_safetensors(d / "model.safetensors", fmt="pt")
+
+        assert _is_hf_cache_mlx_compatible(d, "someorg/llama-7b") is True
+
+    def test_is_hf_cache_mlx_compatible_rejects_incomplete_indexed_shards(
+        self, tmp_path
+    ):
+        from fusion_mlx.pool.model_discovery import _is_hf_cache_mlx_compatible
+
+        d = tmp_path / "hf-partial"
+        d.mkdir()
+        (d / "config.json").write_text(
+            json.dumps({"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3"})
+        )
+        self._write_hf_safetensors(d / "model-00001-of-00002.safetensors", fmt="pt")
+        (d / "model.safetensors.index.json").write_text(
+            json.dumps(
+                {
+                    "metadata": {"total_size": 2},
+                    "weight_map": {
+                        "a": "model-00001-of-00002.safetensors",
+                        "b": "model-00002-of-00002.safetensors",
+                    },
+                }
+            )
+        )
+
+        assert _is_hf_cache_mlx_compatible(d, "Qwen/Qwen3-8B") is False
+
+    def test_is_hf_cache_mlx_compatible_rejects_incomplete_index_by_repo_name(
+        self, tmp_path
+    ):
+        # Completeness gate applies to the repo-name admission path too:
+        # a partial mlx-community snapshot must not be registered.
+        from fusion_mlx.pool.model_discovery import _is_hf_cache_mlx_compatible
+
+        d = tmp_path / "hf-partial-mlx"
+        d.mkdir()
+        (d / "config.json").write_text(
+            json.dumps({"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3"})
+        )
+        self._write_hf_safetensors(d / "model-00001-of-00002.safetensors", fmt="pt")
+        (d / "model.safetensors.index.json").write_text(
+            json.dumps(
+                {
+                    "metadata": {"total_size": 2},
+                    "weight_map": {
+                        "a": "model-00001-of-00002.safetensors",
+                        "b": "model-00002-of-00002.safetensors",
+                    },
+                }
+            )
+        )
+
+        assert _is_hf_cache_mlx_compatible(d, "mlx-community/Qwen3-8B-4bit") is False
