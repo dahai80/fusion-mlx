@@ -144,3 +144,44 @@ class TestNoDeadlockComposition:
         paged.evict_lru_blocks(1)
         assert done.wait(timeout=10), "store worker deadlocked against eviction"
         t.join(timeout=1)
+
+
+class TestTableReleaseFlushes:
+    # #1989 review: delete_block_table / release_table_blocks_for_eviction
+    # (free=True) / truncate_table_for_eviction queue content-invalidations
+    # but never flushed them, delaying radix/prefix detachment of freed
+    # blocks until some unrelated flush.
+    def _manager_with_block(self):
+        mgr = PagedCacheManager(block_size=4, max_blocks=8, initial_blocks=8)
+        block = mgr.allocate_block()
+        block.block_hash = b"h1"
+        table = mgr.create_block_table("r1")
+        mgr.add_block_to_table(table, block, 4)
+        return mgr, block, table
+
+    def test_delete_block_table_flushes(self):
+        mgr, block, _ = self._manager_with_block()
+        fired = []
+        mgr.register_block_freed_callback(fired.append)
+        mgr.delete_block_table("r1")
+        assert mgr._pending_content_invalidated == []
+        assert fired == [block.block_id]
+
+    def test_release_table_free_flushes(self):
+        mgr, block, table = self._manager_with_block()
+        fired = []
+        mgr.register_block_freed_callback(fired.append)
+        mgr.release_table_blocks_for_eviction(table, free=True)
+        assert mgr._pending_content_invalidated == []
+        assert fired == [block.block_id]
+
+    def test_truncate_table_flushes(self):
+        mgr, block, table = self._manager_with_block()
+        block2 = mgr.allocate_block()
+        block2.block_hash = b"h2"
+        mgr.add_block_to_table(table, block2, 4)
+        fired = []
+        mgr.register_block_freed_callback(fired.append)
+        mgr.truncate_table_for_eviction(table, keep_blocks=1, num_tokens=4)
+        assert mgr._pending_content_invalidated == []
+        assert block2.block_id in fired

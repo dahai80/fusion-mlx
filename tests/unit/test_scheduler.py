@@ -2842,6 +2842,58 @@ class TestPeriodicClearGating:
         assert scheduler._periodic_clear_threshold_bytes() == 2 * 1024**3
 
 
+class TestMiniMaxPartialCacheAlignment:
+    def test_alignment_truncation_preserves_recycled_block_owner(self):
+        from fusion_mlx.cache.paged_cache import PagedCacheManager
+        from fusion_mlx.scheduler.sched_cache import (
+            _align_minimax_m3_partial_cache_to_prefill_step,
+        )
+
+        paged = PagedCacheManager(block_size=4, max_blocks=8, initial_blocks=8)
+        blocks = paged.get_new_blocks(3)
+        table = paged.create_block_table("minimax-alignment")
+        for index, block in enumerate(blocks):
+            paged.register_block_hash(block, [index * 4 + 1])
+            paged.add_block_to_table(table, block, 4)
+            paged.increment_ref(block.block_id)
+        paged.free_block_queue.popleft_n(paged.free_block_queue.num_free_blocks)
+        paged.free_block(blocks[-1].block_id)
+        assert paged.free_block(blocks[-1].block_id) is True
+        replacement = paged.allocate_block()
+        replacement.block_hash = b"replacement"
+        cache = type("MiniMaxM3KVCache", (), {})()
+        cache.trim = MagicMock(return_value=4)
+        scheduler = SimpleNamespace(
+            config=SimpleNamespace(paged_cache_block_size=4, prefill_step_size=8),
+            paged_cache_manager=paged,
+            _trim_prompt_cache_by_tokens=lambda cache_list, count: cache_list[0].trim(
+                count
+            )
+            == 4,
+        )
+        scheduler._cache_tree_has_class_name = (
+            Scheduler._cache_tree_has_class_name.__get__(scheduler)
+        )
+        request = SimpleNamespace(
+            request_id="minimax-alignment",
+            prompt_cache=[cache],
+            block_table=table,
+            prompt_token_ids=list(range(16)),
+        )
+
+        assert (
+            _align_minimax_m3_partial_cache_to_prefill_step(scheduler, request) is True
+        )
+        assert table.block_ids == [block.block_id for block in blocks[:2]]
+        assert table.block_hashes == [block.block_hash for block in blocks[:2]]
+        assert table.block_epochs == [
+            paged._block_allocation_epochs[block.block_id] for block in blocks[:2]
+        ]
+        assert table.num_tokens == 8
+        assert replacement.ref_count == 1
+        cache.trim.assert_called_once_with(4)
+
+
 class TestExtractCacheStatesCacheList:
     """Tests for CacheList handling in _extract_cache_states."""
 
@@ -3322,6 +3374,10 @@ class TestGenerationOverflowRecovery:
     ):
         scheduler = self._make_scheduler(mock_model, mock_tokenizer, count=3)
         scheduler.config.max_num_seqs = 8
+        for request in scheduler.running.values():
+            request.prefix_id = "spec-hash"
+            request.cached_prefix_tokens = 96
+            scheduler._prefix_cache_prepared.add(request.request_id)
 
         with patch("fusion_mlx.scheduler.sched_step._sync_and_clear_cache"):
             output = scheduler.step()
@@ -3342,6 +3398,8 @@ class TestGenerationOverflowRecovery:
             assert request.output_token_ids == []
             assert request.output_text == ""
             assert request.num_computed_tokens == 0
+            assert request.cached_prefix_tokens == 0
+            assert request.request_id not in scheduler._prefix_cache_prepared
         assert scheduler._effective_max_num_seqs() == 1
 
     def test_generation_overflow_fails_after_serial_retry(
@@ -3389,6 +3447,30 @@ class TestGenerationOverflowRecovery:
 
 class TestStoreCacheAdmissionBackpressure:
     """Tests for store-cache admission backpressure (#1684)."""
+
+    def test_invalid_cache_resets_tagged_prefix_accounting(
+        self, mock_model, mock_tokenizer
+    ):
+        scheduler = Scheduler(model=mock_model, tokenizer=mock_tokenizer)
+        request = self._make_request("req-invalid-cache")
+        self._queue_request(scheduler, request)
+        request.prefix_id = "spec-hash"
+        request.cached_prefix_tokens = 96
+        request.prompt_cache = [SimpleNamespace()]
+        scheduler._prefix_cache_prepared.add(request.request_id)
+        scheduler._validate_cache = MagicMock(return_value=False)
+        scheduler._prepare_prefix_cache_for_request = MagicMock()
+        scheduler._ensure_batch_generator = MagicMock()
+        scheduler.batch_generator = MagicMock()
+        scheduler.batch_generator.insert.return_value = [11]
+
+        scheduled, rejected = scheduler._schedule_waiting()
+        assert scheduled == [request]
+        assert rejected == []
+        assert request.cached_tokens == 0
+        assert request.cached_prefix_tokens == 0
+        assert request.request_id not in scheduler._prefix_cache_prepared
+        assert scheduler.batch_generator.insert.call_args.kwargs["caches"] is None
 
     def _make_request(self, request_id: str = "req-store-gate") -> Request:
         return Request(

@@ -560,7 +560,9 @@ def _schedule_waiting(
             cache_to_use = None
             request.prompt_cache = None
             request.cached_tokens = 0
+            request.cached_prefix_tokens = 0
             request.remaining_tokens = request.prompt_token_ids
+            self._prefix_cache_prepared.discard(request.request_id)
             tokens_to_process = request.prompt_token_ids
         elif cache_to_use is not None:
             restore_cache = getattr(self.model, "restore_cache", None)
@@ -1238,6 +1240,9 @@ def _schedule_waiting(
                 _pc_rid = getattr(cache_to_use[0], "request_id", None)
                 if _pc_rid is not None:
                     request._fusion_pool_id = _pc_rid
+                    request._fusion_pool_generation = getattr(
+                        cache_to_use[0], "_registry_generation", None
+                    )
 
             # CoW donor registration (mirror of _insert_prefilled_request):
             # record prefix chain-hash -> per-layer GPU phys blocks for

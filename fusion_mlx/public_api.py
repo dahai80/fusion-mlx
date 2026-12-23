@@ -53,6 +53,7 @@ from .scheduler.video_unified_scheduler import (
 from .server import Server, create_app
 from .video.latentsync_mlx.pipeline import LipsyncPipelineMLX
 from .video.musetalk_mlx import MuseTalkPipeline
+from .video.musetalk_mlx.utils.weights import load_native, save_native
 from .video.pulid_mlx.pipeline import PuLIDPipeline
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,8 @@ __all__ = [
     "LipsyncPipelineMLX",
     "MuseTalkPipeline",
     "PuLIDPipeline",
+    "save_native",
+    "load_native",
     "RealESRGANConfig",
     "RRDBNet",
     "super_resolve",
