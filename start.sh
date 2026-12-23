@@ -81,7 +81,7 @@ resolve_hf_mirror() {
 resolve_api_key() {
     if [[ -f "${SETTINGS}" ]]; then
         local key
-        key=$(python3 -c "import json; d=json.load(open('${SETTINGS}')); print(d.get('auth',{}).get('api_key',''))" 2>/dev/null || echo "")
+        key=$(python3 -c "import json; d=json.load(open('${SETTINGS}')); print(d.get('auth',{}).get('api_key') or '')" 2>/dev/null || echo "")
         if [[ -n "${key}" ]]; then
             API_KEY="${key}"
             return 0
