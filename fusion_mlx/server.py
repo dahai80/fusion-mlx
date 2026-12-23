@@ -34,6 +34,7 @@ from starlette.responses import StreamingResponse
 
 from ._version import __version__
 from .admin.auth import require_admin
+from .admin.eval_route import router as eval_router
 from .admin.routes import router as admin_router
 from .api.anthropic_routes import router as anthropic_router
 from .api.anthropic_routes import set_anthropic_context
@@ -528,9 +529,35 @@ def _bootstrap_first_run_key(
     # generate one, persist it to settings.json, and log it once. Returns
     # (key, source); (None, "none") when generation is skipped (anonymous
     # override set or persistence unavailable → caller keeps prior behavior).
+    # Anonymous mode also consumes stale managed bootstrap so it cannot
+    # unexpectedly rotate credentials on the next authenticated launch.
+    bootstrap_env = os.environ.get("FUSION_MLX_BOOTSTRAP_AUTH_FILE", "").strip()
+    bootstrap_path = (
+        Path(bootstrap_env) if bootstrap_env else settings_dir / "bootstrap-auth.json"
+    )
     if os.environ.get("FUSION_ALLOW_ANONYMOUS", "").strip():
+        from .auth_bootstrap import consume_bootstrap_api_key
+
+        consume_bootstrap_api_key(bootstrap_path)
         return None, "none"
     settings_path = settings_dir / "settings.json"
+    if bootstrap_path.exists() or bootstrap_env:
+        from .auth_bootstrap import consume_bootstrap_api_key, persist_api_key
+
+        managed_key = consume_bootstrap_api_key(bootstrap_path)
+        if settings.api_key:
+            logger.info(
+                "auth: explicit API key takes precedence; removed stale managed bootstrap"
+            )
+            return None, "none"
+        if managed_key is None:
+            raise RuntimeError("auth: managed bootstrap is missing a valid API key")
+        if existing_key := _existing_key_candidates(settings_path):
+            if managed_key not in existing_key:
+                logger.warning("auth: managed bootstrap replaces an existing local key")
+        settings.api_key = managed_key
+        persist_api_key(settings_path, managed_key)
+        return managed_key, "managed"
     existing = _existing_key_candidates(settings_path)
     if existing:
         # A key exists under a schema Settings.load does not map (legacy
@@ -547,17 +574,9 @@ def _bootstrap_first_run_key(
     generated = secrets.token_urlsafe(32)
     settings.api_key = generated
     try:
-        # Lossless persist: merge the generated key into the raw JSON
-        # instead of rewriting the file through Settings.save, which only
-        # round-trips the fields the model knows about.
-        data: dict[str, Any] = {}
-        if settings_path.exists():
-            loaded = json.loads(settings_path.read_text())
-            if isinstance(loaded, dict):
-                data = loaded
-        data["api_key"] = generated
-        settings_path.parent.mkdir(parents=True, exist_ok=True)
-        settings_path.write_text(json.dumps(data, indent=2) + "\n")
+        from .auth_bootstrap import persist_api_key
+
+        persist_api_key(settings_path, generated)
     except Exception:
         # Fail visibly: an unpersisted generated key would lock the operator
         # out on restart with no way to recover it.
@@ -1816,6 +1835,7 @@ class Server:
             ("config_reload", config_reload_router, None),
             ("runtime_config", runtime_config_router, None),
             ("admin", admin_router, None),
+            ("eval", eval_router, None),
             ("cluster", cluster_router, None),
             ("decisions", decisions_router, None),
             # #1489: shell-module manifest endpoints — always-on (modality
@@ -2838,13 +2858,19 @@ class Server:
         set_models_context(self.pool)
 
         # Wire fine-tune service
-        from .admin.fine_tune_route import set_fine_tune_context
+        from .admin.fine_tune_route import _get_adapter_registry, set_fine_tune_context
         from .training.service import FineTuneService
 
         _fine_tune_svc = FineTuneService()
         _fine_tune_svc.set_engine_pool(self.pool)
         _fine_tune_svc.set_loop(asyncio.get_running_loop())
-        set_fine_tune_context(self.pool, _fine_tune_svc)
+        _adapter_registry = _get_adapter_registry()
+        set_fine_tune_context(
+            self.pool, _fine_tune_svc, adapter_registry=_adapter_registry
+        )
+        from .api.openai._common import set_openai_adapter_registry
+
+        set_openai_adapter_registry(_adapter_registry)
         self._training_services.append(_fine_tune_svc)
 
         # Wire activation readout + guarded delta apply (#1751)
@@ -3065,6 +3091,8 @@ class Server:
 
         # Preload models from PRELOAD_MODELS env var or settings.json
         await self._preload_models()
+
+        await _adapter_registry.reconcile(self.pool)
 
         # Load prefix cache from disk (best-effort)
         try:
@@ -3301,6 +3329,13 @@ class Server:
                     exc_info=True,
                 )
         self._training_services.clear()
+
+        try:
+            from .admin.eval_jobs import shutdown_eval_jobs
+
+            await shutdown_eval_jobs()
+        except Exception:
+            logger.error("Eval job shutdown failed", exc_info=True)
 
         # ENG-02 (#0909 audit): wrap pool.shutdown() in try/except so a
         # failure here doesn't skip prefix cache save, temp cleanup, and

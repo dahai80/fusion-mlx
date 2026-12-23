@@ -88,23 +88,45 @@ def test_quant_variant_discovery(tmp_path, monkeypatch):
     assert bare["quantized"] is False
 
 
+def test_compute_ppl_reports_each_completed_window():
+    steps = []
+    compute_ppl(
+        lambda src: mx.zeros((1, src.shape[1], 100)),
+        _StubTokenizer(),
+        "x" * 4000,
+        window=64,
+        max_windows=2,
+        progress_callback=steps.append,
+    )
+    assert steps == [1, 2]
+
+
 async def test_ppl_endpoint_plumbing(tmp_path, monkeypatch):
     # Endpoint contract: lease acquired + released, weights really loaded
     # via mlx_lm.load, dataset labeled, counters surfaced.
-    from fusion_mlx.admin import eval_route
+    from fusion_mlx.admin import eval_jobs, eval_route
+    from fusion_mlx.admin.memory_lease import MANAGER
 
-    fake_model = lambda src: mx.zeros((1, src.shape[1], 100))
-    fake_tok = _StubTokenizer()
-    with patch("mlx_lm.load", return_value=(fake_model, fake_tok)) as fake_load:
-        resp = await eval_route.run_ppl_eval(
-            eval_route.PplEvalRequest(
-                model="Qwen3-0.6B-4bit-fused",
-                max_windows=2,
-                window=64,
-                lease_gb=0.0,
-            ),
-            is_admin=True,
-        )
+    service = eval_jobs.EvalJobService(
+        store_path=tmp_path / "eval-jobs.json", worker=eval_jobs.run_ppl_worker
+    )
+    eval_jobs.set_eval_job_service(service)
+    try:
+        fake_model = lambda src: mx.zeros((1, src.shape[1], 100))
+        fake_tok = _StubTokenizer()
+        with patch("mlx_lm.load", return_value=(fake_model, fake_tok)) as fake_load:
+            resp = await eval_route.run_ppl_eval(
+                eval_route.PplEvalRequest(
+                    model="Qwen3-0.6B-4bit-fused",
+                    max_windows=2,
+                    window=64,
+                    lease_gb=1.0,
+                ),
+                is_admin=True,
+            )
+    finally:
+        await service.shutdown()
+        eval_jobs.set_eval_job_service(None)
     assert fake_load.called
     assert fake_load.call_args[0][0] == "Qwen3-0.6B-4bit-fused"
     assert resp["model"] == "Qwen3-0.6B-4bit-fused"
@@ -112,16 +134,16 @@ async def test_ppl_endpoint_plumbing(tmp_path, monkeypatch):
     assert resp["windows"] == 2
     assert resp["lease_id"]
     # Lease released in the finally path.
-    assert eval_route.MANAGER.leases_for_job(resp["job_id"]) == []
+    assert MANAGER.leases_for_job(resp["job_id"]) == []
 
 
 async def test_ppl_endpoint_denied_lease_propagates_503(tmp_path, monkeypatch):
     from fastapi import HTTPException
 
-    from fusion_mlx.admin import eval_route
+    from fusion_mlx.admin import eval_jobs, eval_route
 
     class _DeniedManager:
-        def acquire(self, **kwargs):
+        def acquire(self, *args, **kwargs):
             raise eval_route.LeaseDenied(
                 status_code=503, detail={"error": "insufficient_memory"}
             )
@@ -129,10 +151,20 @@ async def test_ppl_endpoint_denied_lease_propagates_503(tmp_path, monkeypatch):
         def release(self, lease_id):
             return True
 
-    monkeypatch.setattr(eval_route, "MANAGER", _DeniedManager())
-    with pytest.raises(HTTPException) as exc:
-        await eval_route.run_ppl_eval(
-            eval_route.PplEvalRequest(model="m", lease_gb=0.0),
-            is_admin=True,
-        )
+    service = eval_jobs.EvalJobService(
+        store_path=tmp_path / "eval-jobs.json",
+        worker=eval_jobs.run_ppl_worker,
+        manager=_DeniedManager(),
+    )
+    eval_jobs.set_eval_job_service(service)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await eval_route.run_ppl_eval(
+                eval_route.PplEvalRequest(model="m", lease_gb=1.0),
+                is_admin=True,
+            )
+    finally:
+        await service.shutdown()
+        eval_jobs.set_eval_job_service(None)
     assert exc.value.status_code == 503
+    assert exc.value.detail == {"error": "insufficient_memory"}

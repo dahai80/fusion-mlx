@@ -329,6 +329,7 @@ class ChatCompletionRequest(BaseModel):
     # request is routed to a derived engine entry keyed by (model, adapter)
     # so each adapter gets its own loaded model instance.
     adapters: str | None = None
+    adapter_id: str | None = None
     # D-ANTHRO-VALIDATION F11 parity: messages=[] must 400, not 500.
     messages: list[Message] = Field(min_length=1)
     temperature: float | None = Field(None, ge=0.0, le=2.0)
@@ -419,7 +420,9 @@ class ChatCompletionRequest(BaseModel):
     # still rejects nan/inf/bool defensively before the route runs.
     logit_bias: dict[str, float] | None = None
     # #1983: mark shared project context for radix prefix reuse/pinning.
-    prefix_id: str | None = Field(default=None, max_length=256)
+    prefix_id: str | None = Field(default=None, min_length=1, max_length=256)
+    # Token count of the shared prompt prefix; must align to a complete cache block.
+    prefix_tokens: int | None = Field(default=None, gt=0)
     # Issue #226: optional client-supplied session id for per-session usage stats.
     session_id: str | None = None
     # #2018: identity-pinned execution expectations. Any supplied field
@@ -429,6 +432,14 @@ class ChatCompletionRequest(BaseModel):
     expected_snapshot_revision: str | None = None
     expected_engine_generation: str | None = None
     expected_adapter_sha256: str | None = None
+
+    @field_validator("prefix_id")
+    @classmethod
+    def _validate_prefix_id(cls, v):
+        if v is not None and not v.strip():
+            logger.warning("ChatCompletionRequest rejected blank prefix_id")
+            raise ValueError("prefix_id must contain non-whitespace characters")
+        return v
 
     @field_validator("top_logprobs")
     @classmethod
@@ -660,6 +671,7 @@ class Usage(BaseUsage):
     prompt_cache_hit: bool | None = None
     prompt_cache_hit_tokens: int | None = None
     prompt_cache_miss_tokens: int | None = None
+
     # #1983: when a prefix_id is supplied these report that tagged prefix,
     # not the automatically matched radix prefix.
     prefix_cache_hit: bool | None = None
@@ -722,6 +734,7 @@ class CompletionRequest(BaseModel):
     # Optional LoRA adapter path (mlx-lm server-compatible). See
     # ChatCompletionRequest.adapters for routing semantics.
     adapters: str | None = None
+    adapter_id: str | None = None
     # #2018: identity-pinned execution expectations (see
     # ChatCompletionRequest for semantics).
     expected_model_path: str | None = None

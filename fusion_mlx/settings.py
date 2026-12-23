@@ -165,7 +165,7 @@ class Settings:
         except Exception:
             logger.warning("keychain: save-path check failed, keeping plaintext")
         data = {
-            "api_key": save_api_key,
+            "auth": {"api_key": save_api_key},
             "sub_keys": [
                 {
                     "name": k.name,

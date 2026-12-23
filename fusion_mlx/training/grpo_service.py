@@ -34,6 +34,7 @@ from fusion_mlx.training.service import (
     ADAPTER_BASE_DIR,
     JobStatus,
     format_job_error,
+    lora_scale,
 )
 
 logger = logging.getLogger(__name__)
@@ -429,7 +430,7 @@ class GRPOService:
         lora_params = {
             "rank": cfg.lora_rank,
             "dropout": cfg.lora_dropout,
-            "scale": cfg.lora_alpha,
+            "scale": lora_scale(cfg.lora_alpha, cfg.lora_rank),
         }
         linear_to_lora_layers(model, cfg.lora_layers, lora_params, use_dora=False)
         # #1564: policy resume — load a staged adapter's weights into the
@@ -498,7 +499,7 @@ class GRPOService:
             "num_layers": cfg.lora_layers,
             "lora_parameters": {
                 "rank": cfg.lora_rank,
-                "scale": cfg.lora_alpha,
+                "scale": lora_scale(cfg.lora_alpha, cfg.lora_rank),
                 "dropout": cfg.lora_dropout,
             },
             "fine_tune_type": "lora",

@@ -64,6 +64,7 @@ from ._common import (
     _release_engine,
     _resolve_engine,
     _resolve_engine_with_identity,
+    _select_adapter_path,
     logger,
     router,
 )
@@ -289,7 +290,11 @@ async def _run_chat(
 
     _start = time.perf_counter()
     model_name, profile_overrides = resolve_model_with_profile(request.model)
-    adapter_path = getattr(request, "adapters", None)
+    adapter_path = _select_adapter_path(
+        model_name,
+        getattr(request, "adapters", None),
+        getattr(request, "adapter_id", None),
+    )
 
     async def _release() -> None:
         await _release_engine(model_name, adapter_path=adapter_path)
@@ -446,6 +451,9 @@ async def _run_chat(
         sampling.max_tokens, model_name, prompt_token_estimate=prompt_token_estimate
     )
     request_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    from ...admin.cache_namespaces import REGISTRY
+
+    cache_namespace = REGISTRY.resolve(principal)
 
     try:
         ct_kwargs = dict(getattr(request, "chat_template_kwargs", {}) or {})
@@ -494,10 +502,12 @@ async def _run_chat(
             logprobs=bool(getattr(sampling, "logprobs", False)),
             top_logprobs=getattr(sampling, "top_logprobs", None),
             prefix_id=request.prefix_id,
+            cache_namespace=cache_namespace,
             # #2000: tenant namespace for the radix prefix cache. Only set
             # when FUSION_TENANT_ISOLATION is enabled; None keeps the legacy
             # globally-shared cache behavior.
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
+            prefix_tokens=request.prefix_tokens,
         )
         gen = await engine.chat(**_gen_kwargs)
         # R12-4 (#514): strict json_schema post-generate validation +
@@ -537,6 +547,8 @@ async def _run_chat(
                     "stop": sampling.stop,
                     "chat_template_kwargs": ct_kwargs if ct_kwargs else None,
                     "compiled_grammar": compiled_grammar,
+                    "prefix_id": request.prefix_id,
+                    "prefix_tokens": request.prefix_tokens,
                 }
                 logger.info(
                     "Strict json_schema mode active on /v1/chat/completions "
@@ -1009,8 +1021,22 @@ async def chat_completions(
                 headers={"X-Cache": "BYPASS"},
             )
     if not request.stream and not _identity_pinned:
+        from ...admin.cache_namespaces import REGISTRY
+        from ...cache.model_fingerprint import adapter_model_cache_identity
         from ...cache.response_cache import CachePolicy, get_response_cache
 
+        cache_namespace = REGISTRY.resolve(principal)
+        response_adapter_path = _select_adapter_path(
+            request.model,
+            getattr(request, "adapters", None),
+            getattr(request, "adapter_id", None),
+        )
+        response_cache_model = request.model.split("::lora::", 1)[0]
+        response_adapter_identity = (
+            f"adapter:{adapter_model_cache_identity(response_cache_model, response_adapter_path)}"
+            if response_adapter_path
+            else ""
+        )
         cache = get_response_cache()
         http_headers = dict(http_request.headers)
         _cache_policy = cache.resolve_policy(request.temperature, http_headers)
@@ -1034,7 +1060,8 @@ async def chat_completions(
                     _rf.model_dump() if hasattr(_rf, "model_dump") else _rf
                 ),
                 seed=request.seed,
-                adapters=getattr(request, "adapters", None),
+                adapters=response_adapter_identity,
+                cache_namespace=cache_namespace or "default",
                 chat_template_kwargs=getattr(request, "chat_template_kwargs", None),
             )
             cached = cache.get(_cache_key)

@@ -92,7 +92,9 @@ def _stale_reschedule_zero_output(self, rid: str, req: Any, output: Any) -> None
     req.num_computed_tokens = 0
     req.prompt_cache = None
     req.cached_tokens = 0
+    req.cached_prefix_tokens = 0
     req.remaining_tokens = req.prompt_token_ids
+    self._prefix_cache_prepared.discard(rid)
     req.think_prefix_sent = False
     req.status = RequestStatus.WAITING
     req.batch_uid = None
@@ -128,7 +130,11 @@ def _sync_paged_pool_active(self) -> None:
         if getattr(pool, "_evict_cb", None) is None:
             from ..custom_kernels.fusion_paged_kv import invalidate_request
 
-            pool.set_evict_callback(invalidate_request)
+            pool.set_evict_callback(
+                lambda request_id, generation, p=pool: invalidate_request(
+                    request_id, pool=p, generation=generation
+                )
+            )
         # Namespace fix (#955): the pool tags blocks with the per-request
         # pool id (pool_N from _fusion_make_cache_pool), NOT the scheduler
         # request_id (UUID). Passing UUIDs to set_active_ids left every
@@ -139,7 +145,15 @@ def _sync_paged_pool_active(self) -> None:
         # stored on each running request as _fusion_pool_id at insert
         # time (sched_schedule._schedule_waiting / sched_batch._insert).
         active_pool_ids: set[str] = set()
-        for req in self.running.values():
+        lifecycle_requests = list(self.running.values())
+        for attr in ("waiting", "prefilling"):
+            pending = getattr(self, attr, None)
+            if pending is None:
+                continue
+            lifecycle_requests.extend(
+                pending.values() if isinstance(pending, dict) else pending
+            )
+        for req in lifecycle_requests:
             _pid = getattr(req, "_fusion_pool_id", None)
             if _pid:
                 active_pool_ids.add(_pid)
@@ -150,9 +164,9 @@ def _sync_paged_pool_active(self) -> None:
         # _GLOBAL_CACHE_REGISTRY leaks cache handles + pool blocks forever
         # on any request that exits without an explicit evict. Pass the
         # full active set (running keys) so sweep drops stale entries.
-        from ..custom_kernels.fusion_paged_kv import sweep_registry
+        from ..custom_kernels.fusion_paged_kv import sweep_active_pool
 
-        sweep_registry(active_pool_ids)
+        sweep_active_pool(active_pool_ids, pool)
     except Exception as e:
         logger.debug("paged_kv pool active-sync failed: %s", e)
 
@@ -258,16 +272,44 @@ def _step_impl(self) -> SchedulerOutput:
         # Advance in-flight chunked prefills (one chunk per request).
         # Must run before _schedule_waiting() so that completing prefills
         # are inserted into BatchGenerator before the decode step.
+        self._fusion_mixed_step_count = 0
+        self._fusion_mixed_decode_tokens = 0
+        self._fusion_mixed_prefill_tokens = 0
+        self._fusion_mixed_wall_s = 0.0
+        mixed_forward = self._run_mixed_prefill_step
         # #2037: reset before the advance so stale counts from a prior step
         # never classify this step as mixed when no chunks ran.
         self._last_step_prefill_chunks = 0
         chunked_scheduled: list[Request] = []
         chunked_rejected: list[RequestOutput] = []
-        if self.prefilling:
-            self._advance_chunked_prefills(chunked_scheduled, chunked_rejected)
+        scheduled_rejected: list[list[Request] | list[RequestOutput]] = []
 
-        # Schedule waiting requests
-        scheduled, rejected = self._schedule_waiting()
+        def schedule_prefills():
+            if self.prefilling:
+                self._advance_chunked_prefills(
+                    chunked_scheduled,
+                    chunked_rejected,
+                    mixed_forward=mixed_forward,
+                )
+            scheduled_rejected.extend(
+                self._schedule_waiting(mixed_forward=mixed_forward)
+            )
+
+        mixed_scheduling_start = time.perf_counter()
+        mixed_executed = mixed_forward(schedule_prefills)
+        mixed_wall_s = time.perf_counter() - mixed_scheduling_start
+        self._fusion_mixed_wall_s = mixed_wall_s
+        if mixed_executed is False:
+            if self.prefilling:
+                self._advance_chunked_prefills(chunked_scheduled, chunked_rejected)
+            scheduled_rejected.extend(self._schedule_waiting())
+        scheduled, rejected = scheduled_rejected
+        if self._fusion_mixed_step_count:
+            _prof = getattr(self, "_step_profile", None)
+            if _prof is not None:
+                _prof["mixed_merges"] += self._fusion_mixed_step_count
+                _prof["mixed_wall_s"] += mixed_wall_s
+                _prof["mixed_prefill_tokens"] += self._fusion_mixed_prefill_tokens
         # Merge chunked-prefill completions into the scheduled list.
         if chunked_scheduled:
             scheduled = chunked_scheduled + scheduled
@@ -343,6 +385,8 @@ def _step_impl(self) -> SchedulerOutput:
                     _step_had_prefill = False
                 else:
                     responses = list(bg.next_generated())
+                if self._fusion_mixed_step_count:
+                    _step_had_prefill = True
             else:
                 responses = []
             _decode_dt = time.perf_counter() - _decode_t0
@@ -1693,7 +1737,9 @@ def _handle_generation_overflow(self, output: SchedulerOutput) -> None:
             req.num_computed_tokens = 0
             req.prompt_cache = None
             req.cached_tokens = 0
+            req.cached_prefix_tokens = 0
             req.remaining_tokens = req.prompt_token_ids
+            self._prefix_cache_prepared.discard(rid)
             req.think_prefix_sent = False
             req.status = RequestStatus.WAITING
             req.batch_uid = None

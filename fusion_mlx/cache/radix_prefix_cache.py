@@ -83,6 +83,7 @@ class RadixPrefixCache:
         paged_cache_manager: PagedCacheManager,
         paged_ssd_cache_manager: Any | None = None,
         paged_ssd_turboquant: bool = False,
+        prefix_quota_bytes: int | None = None,
     ):
         self.model = model
         self.model_key = id(model)
@@ -100,6 +101,7 @@ class RadixPrefixCache:
             paged_cache_manager=paged_cache_manager,
             paged_ssd_cache_manager=paged_ssd_cache_manager,
             paged_ssd_turboquant=paged_ssd_turboquant,
+            prefix_quota_bytes=prefix_quota_bytes,
         )
         self.paged_ssd_cache = self._kv_cache.paged_ssd_cache
 
@@ -109,11 +111,15 @@ class RadixPrefixCache:
         # content and fetch_cache would serve the wrong KV (#807 P0-1).
         paged_cache_manager.register_block_freed_callback(self._on_block_freed)
 
-        self._root = _RadixNode(last_access=time.monotonic())
+        self._roots: dict[str, _RadixNode] = {
+            "default": _RadixNode(last_access=time.monotonic())
+        }
         # request_id -> BlockCacheEntry (block table tracking)
         self._request_tables: dict[str, BlockCacheEntry] = {}
         # node -> block_id reverse index for eviction
         self._node_index: dict[int, _RadixNode] = {}
+        self._block_tokens: dict[int, tuple[int, ...]] = {}
+        self._block_token_paths: dict[tuple[str, int], tuple[int, ...]] = {}
         # #2000: exact token-id prefixes that stay globally shared (static
         # kernel System Prompts registered by the deployment). Sorted at
         # registration time is unnecessary — longest match is computed per
@@ -136,6 +142,28 @@ class RadixPrefixCache:
         # vs PagedCacheManager's caller). A threading.Lock serializes index
         # access; the previous asyncio.Lock was never acquired anywhere.
         self._cache_lock = threading.Lock()
+        self._prefix_pins = None
+        self._prefix_pins_lock = threading.Lock()
+        self.tagged_hits = 0
+        self.tagged_misses = 0
+        self.tagged_tokens_saved = 0
+
+    @property
+    def _root(self) -> _RadixNode:
+        return self._roots["default"]
+
+    @_root.setter
+    def _root(self, node: _RadixNode) -> None:
+        self._roots["default"] = node
+
+    def _root_for(self, cache_namespace: str) -> _RadixNode:
+        namespace = str(cache_namespace or "default")
+        root = self._roots.get(namespace)
+        if root is None:
+            root = _RadixNode(last_access=time.monotonic())
+            self._roots[namespace] = root
+            logger.info("radix namespace initialized: %s", namespace)
+        return root
 
     # ------------------------------------------------------------------ utils
 
@@ -148,6 +176,9 @@ class RadixPrefixCache:
         # treat the reallocated block_id as a valid KV pointer (#807 P0-1).
         with self._cache_lock:
             node = self._node_index.pop(block_id, None)
+            self._block_tokens.pop(block_id, None)
+            for key in [key for key in self._block_token_paths if key[1] == block_id]:
+                self._block_token_paths.pop(key, None)
             if node is not None:
                 node.block_id = None
                 if node.tenant is not None:
@@ -225,6 +256,11 @@ class RadixPrefixCache:
             "tokens_matched_total": self._tokens_matched_total,
             "tokens_requested_total": self._tokens_requested_total,
             "active_requests": len(self._request_tables),
+            "pinned": self.get_pinned_prefix_stats(),
+            "pinned_blocks": self.get_pinned_prefix_stats()["blocks"],
+            "tagged_hits": self.tagged_hits,
+            "tagged_misses": self.tagged_misses,
+            "tagged_tokens_saved": self.tagged_tokens_saved,
             "lookup_p50_seconds": p50,
             "lookup_p99_seconds": p99,
             **paged_stats,
@@ -245,12 +281,25 @@ class RadixPrefixCache:
             cleared = len(self._request_tables) + len(self._node_index)
             self._request_tables.clear()
             self._node_index.clear()
+            self._block_tokens.clear()
+            self._block_token_paths.clear()
             self._tenant_nodes.clear()
-            self._root = _RadixNode(last_access=time.monotonic())
+            self._shared_prefixes.clear()
+            self._roots = {"default": _RadixNode(last_access=time.monotonic())}
+        with self._prefix_pins_lock:
+            if self._prefix_pins is not None:
+                logger.info(
+                    "radix prefix pins discarded with cache clear: count=%d",
+                    len(self._prefix_pins._pins),
+                )
+                self._prefix_pins = None
         self._kv_cache.clear()
         self._hits = 0
         self._misses = 0
         self._tokens_saved = 0
+        self.tagged_hits = 0
+        self.tagged_misses = 0
+        self.tagged_tokens_saved = 0
         self._tokens_matched_total = 0
         self._tokens_requested_total = 0
         self._lookup_latencies.clear()
@@ -260,6 +309,9 @@ class RadixPrefixCache:
         self._hits = 0
         self._misses = 0
         self._tokens_saved = 0
+        self.tagged_hits = 0
+        self.tagged_misses = 0
+        self.tagged_tokens_saved = 0
         self._tokens_matched_total = 0
         self._tokens_requested_total = 0
         self._lookup_latencies.clear()
@@ -267,16 +319,133 @@ class RadixPrefixCache:
     def __len__(self) -> int:
         return len(self._request_tables)
 
-    def pin_prefix(self, prefix_id: str, block_table: BlockTable) -> bool:
-        from .pinned_prefix import PinnedPrefixRegistry
+    def pin_prefix(
+        self,
+        prefix_id: str,
+        block_table: BlockTable,
+        cache_namespace: str = "default",
+        prefix_role: str = "system",
+    ) -> bool:
+        pinned = self._kv_cache.pin_prefix(
+            prefix_id,
+            block_table,
+            cache_namespace=cache_namespace,
+            prefix_role=prefix_role,
+        )
+        self._prefix_pins = self._kv_cache._prefix_pins
+        return bool(pinned)
 
-        if getattr(self, "_prefix_pins", None) is None:
-            self._prefix_pins = PinnedPrefixRegistry(self.paged_cache)
-        return self._prefix_pins.pin(prefix_id, list(block_table.block_ids)) is not None
+    def _detach_token_prefix(self, tokens: tuple[int, ...], namespace: str) -> None:
+        with self._cache_lock:
+            node = self._roots.get(namespace)
+            if node is None:
+                return
+            nodes = []
+            for _start, _end, block_key in self._block_slices(list(tokens)):
+                child = node.children.get(block_key)
+                if child is None or child.key != block_key:
+                    return
+                nodes.append(child)
+                node = child
+            terminal = nodes[-1]
+            for target in reversed(nodes):
+                if target is not terminal and target.children:
+                    break
+                bid = target.block_id
+                if bid is not None and self._node_index.get(bid) is target:
+                    self._node_index.pop(bid, None)
+                    self._block_tokens.pop(bid, None)
+                    self._block_token_paths.pop((namespace, bid), None)
+                target.block_id = None
+                if target.children:
+                    break
+                parent = target.parent
+                if (
+                    parent is not None
+                    and parent.children.get(target.parent_key) is target
+                ):
+                    del parent.children[target.parent_key]
 
-    def release_prefix(self, prefix_id: str) -> bool:
+    def release_prefix(
+        self,
+        prefix_id: str,
+        cache_namespace: str = "default",
+        prefix_role: str = "system",
+    ) -> bool:
         pins = getattr(self, "_prefix_pins", None)
-        return pins.release(prefix_id) if pins is not None else False
+        if pins is None:
+            return False
+        previous = pins.get(
+            prefix_id, cache_namespace=cache_namespace, prefix_role=prefix_role
+        )
+        if previous is None:
+            return False
+        released = self._kv_cache.release_prefix(
+            prefix_id,
+            cache_namespace=cache_namespace,
+            prefix_role=prefix_role,
+        )
+        if released:
+            terminal = self._block_token_paths.get(
+                (cache_namespace, previous.block_ids[-1])
+            )
+            if terminal is not None:
+                self._detach_token_prefix(terminal, cache_namespace)
+        return released
+
+    def pin_named_prefix(
+        self,
+        prefix_id: str,
+        block_table: BlockTable,
+        *,
+        prefix_tokens: int | None = None,
+        tokens: list[int] | None = None,
+        extra_keys: tuple[Any, ...] | None = None,
+        extra_key_token_start: int | None = None,
+        extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+    ) -> bool:
+        with self._prefix_pins_lock:
+            if self._prefix_pins is None:
+                from .pinned_prefix import PinnedPrefixRegistry
+
+                self._prefix_pins = PinnedPrefixRegistry(self.paged_cache)
+            return self._pin_named_prefix(
+                self._prefix_pins,
+                prefix_id,
+                block_table,
+                prefix_tokens=prefix_tokens,
+                tokens=tokens,
+                extra_keys=extra_keys,
+                extra_key_token_start=extra_key_token_start,
+                extra_key_ranges=extra_key_ranges,
+            )
+
+    def _pin_named_prefix(self, pins, prefix_id, block_table, **kwargs) -> bool:
+        return BlockAwarePrefixCache._pin_named_prefix(
+            self, pins, prefix_id, block_table, **kwargs
+        )
+
+    def match_named_prefix(
+        self,
+        prefix_id: str,
+        tokens: list[int],
+        extra_keys: tuple[Any, ...] | None = None,
+        extra_key_token_start: int | None = None,
+        extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+    ) -> int:
+        with self._prefix_pins_lock:
+            return self._match_named_prefix(
+                prefix_id,
+                tokens,
+                extra_keys=extra_keys,
+                extra_key_token_start=extra_key_token_start,
+                extra_key_ranges=extra_key_ranges,
+            )
+
+    def _match_named_prefix(self, prefix_id, tokens, **kwargs) -> int:
+        return BlockAwarePrefixCache._match_named_prefix(
+            self, prefix_id, tokens, **kwargs
+        )
 
     def get_pinned_prefix_stats(self) -> dict:
         pins = getattr(self, "_prefix_pins", None)
@@ -371,6 +540,7 @@ class RadixPrefixCache:
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
         tenant_id: str | None = None,
     ) -> tuple[BlockTable | None, list[int]]:
         if not tokens:
@@ -388,7 +558,7 @@ class RadixPrefixCache:
         with self._cache_lock:
             matched_block_ids: list[int] = []
             matched_tokens = 0
-            node = self._root
+            node = self._root_for(cache_namespace)
             remaining_after = len(tokens)
 
             for start, end, block_key in self._block_slices(tokens):
@@ -412,13 +582,39 @@ class RadixPrefixCache:
             self._tokens_requested_total += len(tokens)
 
             if matched_block_ids:
-                block_table = self.paged_cache.create_block_table(request_id)
+                # #1989 review: eviction can free a matched block between the
+                # walk above and this claim loop (the paged hash lock is not
+                # covered by self._cache_lock). Keep only the certified
+                # prefix instead of raising into add_request.
+                certified_blocks = []
                 for bid in matched_block_ids:
-                    self.paged_cache.increment_ref(bid)
                     block = self.paged_cache.allocated_blocks.get(bid)
-                    if block:
-                        block_table.block_ids.append(bid)
-                        block_table.num_tokens += block.token_count
+                    if block is None:
+                        logger.info(
+                            "radix cache req=%s lost %d of %d matched blocks "
+                            "to eviction; truncating match",
+                            request_id,
+                            len(matched_block_ids) - len(certified_blocks),
+                            len(matched_block_ids),
+                        )
+                        break
+                    certified_blocks.append(block)
+                if not certified_blocks:
+                    self._misses += 1
+                    logger.debug(
+                        "radix cache miss req=%s tokens=%d (all matched blocks evicted)",
+                        request_id,
+                        len(tokens),
+                    )
+                    self._lookup_latencies.append(time.perf_counter() - _t0)
+                    return None, tokens
+
+                matched_tokens = len(certified_blocks) * self.block_size
+                block_table = self.paged_cache.create_block_table(request_id)
+                for block in certified_blocks:
+                    self.paged_cache.claim_block_for_table(block_table, block)
+                    block_table.block_ids.append(block.block_id)
+                    block_table.num_tokens += block.token_count
 
                 self._request_tables[request_id] = BlockCacheEntry(
                     block_table=block_table, last_access=self._now()
@@ -455,6 +651,7 @@ class RadixPrefixCache:
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
         tenant_id: str | None = None,
     ) -> BlockTable | None:
         if not tokens:
@@ -467,18 +664,30 @@ class RadixPrefixCache:
         # Delegate KV persistence OUTSIDE the index lock: BlockAware.store_cache
         # may free a block on persistence failure, which fires the block-freed
         # callback back into this cache — holding the lock here would deadlock.
-        block_table = self._kv_cache.store_cache(
-            request_id,
-            tokens,
-            cache_data,
-            model_cache_config=model_cache_config,
-            boundary_snapshots=boundary_snapshots,
-            extra_keys=extra_keys,
-            extra_key_token_start=extra_key_token_start,
-            extra_key_ranges=extra_key_ranges,
-        )
-        if block_table is None or not block_table.block_ids:
-            return block_table
+        # Serialize the full store/index lifecycle with clear(). The index lock
+        # stays off the delegated call because free callbacks re-enter it.
+        with self._prefix_pins_lock:
+            block_table = self._kv_cache.store_cache(
+                request_id,
+                tokens,
+                cache_data,
+                model_cache_config=model_cache_config,
+                boundary_snapshots=boundary_snapshots,
+                extra_keys=extra_keys,
+                extra_key_token_start=extra_key_token_start,
+                extra_key_ranges=extra_key_ranges,
+                cache_namespace=cache_namespace,
+            )
+            if block_table is None or not block_table.block_ids:
+                return block_table
+
+        if not self.paged_cache.is_current_table(block_table):
+            logger.warning(
+                "radix store req=%s rejected stale block table generation=%d",
+                request_id,
+                block_table.generation,
+            )
+            return None
 
         # P2-1: the indexing below assumes BlockAware returns one block_id
         # per full token block, aligned to tokens[0:]. Guard the undocumented
@@ -503,8 +712,15 @@ class RadixPrefixCache:
         # tenant identity so they live in that tenant's namespace only.
         shared_len = self._shared_prefix_len(tokens)
         salt = self._tenant_salt(tenant_id) if tenant_id else 0
-        with self._cache_lock:
-            node = self._root
+        with self._prefix_pins_lock, self._cache_lock:
+            if not self.paged_cache.is_current_table(block_table):
+                logger.warning(
+                    "radix store req=%s rejected stale block table generation=%d",
+                    request_id,
+                    block_table.generation,
+                )
+                return None
+            node = self._root_for(cache_namespace)
             inserted = 0
             full_blocks = len(block_table.block_ids)
             for start, end, block_key in self._block_slices(tokens):
@@ -530,6 +746,10 @@ class RadixPrefixCache:
                 if child.block_id is None:
                     child.block_id = bid
                     self._node_index[bid] = child
+                    self._block_tokens[bid] = block_key
+                    self._block_token_paths[(cache_namespace, bid)] = tuple(
+                        tokens[: (inserted + 1) * self.block_size]
+                    )
                 if child.tenant is not None:
                     self._tenant_nodes.setdefault(child.tenant, set()).add(child)
                 child.last_access = self._now()
@@ -566,24 +786,18 @@ class RadixPrefixCache:
             self._request_tables.pop(request_id, None)
         logger.debug("radix released cache for %s", request_id)
 
+    def clear_request_entry_no_free(self, request_id: str) -> None:
+        self._kv_cache.clear_request_entry_no_free(request_id)
+        with self._cache_lock:
+            self._request_tables.pop(request_id, None)
+
     def clear_request_entry(self, request_id: str) -> None:
         self._kv_cache.clear_request_entry(request_id)
-        # P1-3: fetch_cache registers the request in the paged cache manager
-        # (create_block_table + increment_ref). If the engine later calls
-        # clear_request_entry instead of release_cache, the paged block table
-        # was never deleted, so the matched blocks' refcounts stayed >= 1 and
-        # became permanently un-evictable. Drop the block table here so the
-        # blocks return to the shared cache (hash entries survive for reuse).
-        # delete_block_table may free blocks -> fires block-freed callback,
-        # so run it before acquiring the index lock (callback takes the lock).
-        try:
+        # Radix fetch creates only the paged manager table, not a BlockAware
+        # request entry. Release that claim exactly once when the delegate had
+        # no entry of its own to clean up.
+        if self.paged_cache.get_block_table(request_id) is not None:
             self.paged_cache.delete_block_table(request_id)
-        except Exception as e:
-            logger.debug(
-                "radix clear_request_entry: delete_block_table(%s) failed: %s",
-                request_id,
-                e,
-            )
         with self._cache_lock:
             self._request_tables.pop(request_id, None)
         logger.debug("radix cleared request entry for %s (blocks retained)", request_id)

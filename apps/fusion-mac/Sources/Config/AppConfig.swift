@@ -356,6 +356,7 @@ struct AppConfig: Sendable, Equatable, Codable {
             options: [.prettyPrinted]
         )
         try out.write(to: url, options: [.atomic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     // MARK: - Internal
@@ -375,7 +376,7 @@ struct AppConfig: Sendable, Equatable, Codable {
         try readSettings(basePath: basePath)
     }
 
-    private static func readSettings(basePath: String) throws -> ServerSettingsSlice {
+    static func readSettings(basePath: String) throws -> ServerSettingsSlice {
         let url = settingsURL(basePath: basePath)
         guard FileManager.default.fileExists(atPath: url.path) else {
             return ServerSettingsSlice()
@@ -394,7 +395,7 @@ struct AppConfig: Sendable, Equatable, Codable {
             bindAddress: bindAddr,
             port: server?["port"] as? Int,
             autoStartOnLaunch: server?["auto_start_on_launch"] as? Bool,
-            apiKey: auth?["api_key"] as? String,
+            apiKey: auth?["api_key"] as? String ?? json["api_key"] as? String,
             modelDirs: model?["model_dirs"] as? [String],
             modelDir: model?["model_dir"] as? String,
             hfEndpoint: hf?["endpoint"] as? String

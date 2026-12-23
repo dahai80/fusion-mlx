@@ -77,6 +77,7 @@ def _release_multimodal_tensors(request: "Request") -> None:
 
 def _schedule_waiting(
     self,
+    mixed_forward=None,
 ) -> tuple[list["Request"], list[RequestOutput]]:
     """
     Move requests from waiting queue to running.
@@ -559,7 +560,9 @@ def _schedule_waiting(
             cache_to_use = None
             request.prompt_cache = None
             request.cached_tokens = 0
+            request.cached_prefix_tokens = 0
             request.remaining_tokens = request.prompt_token_ids
+            self._prefix_cache_prepared.discard(request.request_id)
             tokens_to_process = request.prompt_token_ids
         elif cache_to_use is not None:
             restore_cache = getattr(self.model, "restore_cache", None)
@@ -961,7 +964,12 @@ def _schedule_waiting(
                 state.per_row_lps = per_row_lps
 
                 try:
-                    done = self._step_prefill_chunk(state)
+                    if mixed_forward is None:
+                        done = self._step_prefill_chunk(state)
+                    else:
+                        done = self._step_prefill_chunk(
+                            state, mixed_forward=mixed_forward
+                        )
                 except _PrefillAbortedError:
                     raise
                 except RuntimeError as e:
@@ -994,6 +1002,12 @@ def _schedule_waiting(
                     )
                     continue
 
+                if done and mixed_forward is not None:
+                    mixed_state = getattr(self, "_fusion_mixed_state", None)
+                    if mixed_state is not None:
+                        mixed_state["completed"].append((request, state))
+                        mixed_state["scheduled"] = scheduled
+                        continue
                 if done:
                     self._emit_final_boundary_if_needed(state)
                     _sync_and_clear_cache(self._stream)
@@ -1226,6 +1240,9 @@ def _schedule_waiting(
                 _pc_rid = getattr(cache_to_use[0], "request_id", None)
                 if _pc_rid is not None:
                     request._fusion_pool_id = _pc_rid
+                    request._fusion_pool_generation = getattr(
+                        cache_to_use[0], "_registry_generation", None
+                    )
 
             # CoW donor registration (mirror of _insert_prefilled_request):
             # record prefix chain-hash -> per-layer GPU phys blocks for

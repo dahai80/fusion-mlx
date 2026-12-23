@@ -36,6 +36,7 @@ router = APIRouter(prefix="/v1", tags=["openai"])
 # Set by server.py during startup
 _pool: Any = None
 _request_router: Any = None
+_adapter_registry: Any = None
 _adapter = OpenAIAdapter()
 log = logging.getLogger(__name__)
 
@@ -271,6 +272,12 @@ def _apply_catalog_enrichment(info) -> None:
         info.modality = extra["modality_input"]
 
 
+def set_openai_adapter_registry(registry: Any) -> None:
+    global _adapter_registry
+    _adapter_registry = registry
+    logger.info("OpenAI adapter selection wired to live registry")
+
+
 def set_openai_context(pool: EnginePool, req_router: RequestRouter) -> None:
     """Inject engine pool and request router into this module."""
     global _pool, _request_router
@@ -285,7 +292,35 @@ def set_openai_context(pool: EnginePool, req_router: RequestRouter) -> None:
         logger.debug("request semaphore init deferred", exc_info=True)
 
 
-async def _resolve_engine(model_name: str, adapter_path=None):
+def _select_adapter_path(model_name: str, adapter_path=None, adapter_id=None):
+    if adapter_path is not None:
+        if adapter_id:
+            raise ValueError("adapter_id and adapters are mutually exclusive")
+        return adapter_path
+    from ...adapter import multi_lora
+
+    registry = _adapter_registry or multi_lora.DEFAULT_REGISTRY
+    if "::lora::" in model_name:
+        base_model, alias_path = model_name.split("::lora::", 1)
+        matches = [
+            entry
+            for entry in registry.list_adapters()
+            if entry.base_model == base_model and entry.adapter_path == alias_path
+        ]
+        if not matches:
+            raise ValueError(f"adapter alias not registered: {model_name}")
+        if len(matches) > 1:
+            raise ValueError(f"ambiguous adapter alias: {model_name}")
+        entry = matches[0]
+        if entry.state == multi_lora.AdapterState.RETIRED:
+            raise ValueError(f"retired adapter alias: {model_name}")
+        return entry.adapter_path
+    entry = registry.resolve(model_name, adapter_id=adapter_id)
+    return entry.adapter_path if entry is not None else None
+
+
+async def _resolve_engine(model_name: str, adapter_path=None, adapter_id=None):
+    adapter_path = _select_adapter_path(model_name, adapter_path, adapter_id)
     return await _shared_resolve(model_name, _pool, adapter_path=adapter_path)
 
 

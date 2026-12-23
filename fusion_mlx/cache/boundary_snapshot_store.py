@@ -818,6 +818,7 @@ class BoundarySnapshotSSDStore:
         token_ids,
         block_size: int,
         model_name: str,
+        cache_namespace: str = "default",
     ) -> list[bytes]:
         """Chain-hash each full-block boundary of token_ids.
 
@@ -830,6 +831,12 @@ class BoundarySnapshotSSDStore:
             return hashes
         parent = b""
         model_bytes = model_name.encode("utf-8")
+        namespace = str(cache_namespace or "default")
+        namespace_bytes = (
+            b"fusion-mlx-namespace-v1\0" + namespace.encode("utf-8") + b"\0"
+            if namespace != "default"
+            else b""
+        )
         n_full = len(token_ids) // block_size
         for k in range(n_full):
             start = k * block_size
@@ -838,6 +845,7 @@ class BoundarySnapshotSSDStore:
             h.update(parent)
             h.update(struct.pack(f"<{len(block)}i", *block))
             h.update(model_bytes)
+            h.update(namespace_bytes)
             parent = h.digest()
             hashes.append(parent)
         return hashes
@@ -847,6 +855,7 @@ class BoundarySnapshotSSDStore:
         token_ids,
         block_size: int,
         model_name: str,
+        cache_namespace: str = "default",
     ) -> tuple[bytes, int] | None:
         """Domain-separated hash for a NON-block-aligned tail snapshot (#1532).
 
@@ -860,7 +869,7 @@ class BoundarySnapshotSSDStore:
         if not token_ids or block_size <= 0:
             return None
         chain = BoundarySnapshotSSDStore.compute_prefix_chain_hashes(
-            token_ids, block_size, model_name
+            token_ids, block_size, model_name, cache_namespace
         )
         parent = chain[-1] if chain else b""
         tail_start = (len(token_ids) // block_size) * block_size
@@ -870,6 +879,11 @@ class BoundarySnapshotSSDStore:
         h.update(b"tail")
         h.update(struct.pack(f"<{len(tail)}i", *tail))
         h.update(model_name.encode("utf-8"))
+        namespace = str(cache_namespace or "default")
+        if namespace != "default":
+            h.update(b"fusion-mlx-namespace-v1\0")
+            h.update(namespace.encode("utf-8"))
+            h.update(b"\0")
         return h.digest(), len(token_ids)
 
     def _prefix_file_path(self, prefix_hash: bytes, token_count: int) -> Path:

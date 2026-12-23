@@ -11,6 +11,7 @@ import logging
 import math
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,17 +87,128 @@ def _collect_store_arrays(data: Any, arrays: list) -> None:
 
 
 class BlockAwarePrefixCache(CacheManager):
-    def pin_prefix(self, prefix_id: str, block_table: BlockTable) -> bool:
-        # #1983: optional named retention for BlockAware/chain-hash caches.
-        from .pinned_prefix import PinnedPrefixRegistry
+    def _pin_named_prefix(
+        self,
+        pins,
+        prefix_id: str,
+        block_table: BlockTable,
+        *,
+        prefix_tokens: int | None = None,
+        tokens: list[int] | None = None,
+        extra_keys: tuple[Any, ...] | None = None,
+        extra_key_token_start: int | None = None,
+        extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
+        prefix_role: str = "system",
+    ) -> bool:
+        if (
+            prefix_tokens is None
+            or tokens is None
+            or prefix_tokens <= 0
+            or prefix_tokens % self.block_size != 0
+            or prefix_tokens > len(tokens)
+            or prefix_tokens > block_table.num_tokens
+        ):
+            logger.warning(
+                "prefix pin rejected invalid shared boundary: prefix_id=%s tokens=%s",
+                prefix_id,
+                prefix_tokens,
+            )
+            return False
+        pinned = pins.pin(
+            prefix_id,
+            list(block_table.block_ids[: prefix_tokens // self.block_size]),
+            generation=getattr(block_table, "generation", None),
+            prefix_tokens=prefix_tokens,
+            tokens=tokens,
+            cache_namespace=cache_namespace,
+            prefix_role=prefix_role,
+        )
+        if pinned is None:
+            return False
+        retained_blocks = prefix_tokens // self.block_size
+        self.paged_cache.truncate_table_for_eviction(
+            block_table, retained_blocks, prefix_tokens
+        )
+        logger.info(
+            "named prefix retained: prefix_id=%s shared_tokens=%d stored_tokens=%d",
+            prefix_id,
+            prefix_tokens,
+            len(tokens),
+        )
+        return True
 
-        if getattr(self, "_prefix_pins", None) is None:
-            self._prefix_pins = PinnedPrefixRegistry(self.paged_cache_manager)
-        return self._prefix_pins.pin(prefix_id, list(block_table.block_ids)) is not None
+    def pin_named_prefix(
+        self, prefix_id: str, block_table: BlockTable, **kwargs
+    ) -> bool:
+        # #1983: retain only the explicitly shared complete-block prefix.
+        with self._prefix_pins_lock:
+            if self._prefix_pins is None:
+                from .pinned_prefix import PinnedPrefixRegistry
+
+                self._prefix_pins = PinnedPrefixRegistry(self.paged_cache)
+            return self._pin_named_prefix(
+                self._prefix_pins, prefix_id, block_table, **kwargs
+            )
+
+    def _match_named_prefix(
+        self,
+        prefix_id: str,
+        tokens: list[int],
+        extra_keys: tuple[Any, ...] | None = None,
+        extra_key_token_start: int | None = None,
+        extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+    ) -> int:
+        pins = getattr(self, "_prefix_pins", None)
+        if pins is None:
+            return 0
+        lifecycle_lock = getattr(self.paged_cache, "_block_table_lock", None)
+        with lifecycle_lock if lifecycle_lock is not None else nullcontext():
+            pins = getattr(self, "_prefix_pins", None)
+            if pins is None:
+                return 0
+            pin = pins.get(prefix_id)
+            if (
+                pin is None
+                or pin.content_digest is None
+                or pin.tokens > len(tokens)
+                or pin.generation != getattr(self.paged_cache, "_generation", None)
+            ):
+                return 0
+            parent_hash = b""
+            for index, block_id in enumerate(pin.block_ids):
+                start = index * self.block_size
+                end = min(start + self.block_size, pin.tokens)
+                block = self.paged_cache.allocated_blocks.get(block_id)
+                if block is None or not block.block_hash:
+                    return 0
+                block_keys = resolve_block_extra_keys(
+                    end,
+                    extra_keys,
+                    extra_key_token_start,
+                    extra_key_ranges,
+                )
+                parent_hash = compute_block_hash(
+                    parent_hash,
+                    tokens[start:end],
+                    extra_keys=block_keys,
+                    model_name=self.paged_cache.model_name,
+                )
+                if parent_hash != block.block_hash:
+                    logger.warning("named prefix content mismatch: %s", prefix_id)
+                    return 0
+            return pin.tokens
+
+    def match_named_prefix(self, prefix_id: str, tokens: list[int], **kwargs) -> int:
+        with self._prefix_pins_lock:
+            return self._match_named_prefix(prefix_id, tokens, **kwargs)
 
     def release_prefix(self, prefix_id: str) -> bool:
-        pins = getattr(self, "_prefix_pins", None)
-        return pins.release(prefix_id) if pins is not None else False
+        # Hold the lifecycle lock through the paged-cache release so clear()
+        # cannot rebuild the pool between registry removal and refcount updates.
+        with self._prefix_pins_lock:
+            pins = self._prefix_pins
+            return pins.release(prefix_id) if pins is not None else False
 
     def get_pinned_prefix_stats(self) -> dict:
         pins = getattr(self, "_prefix_pins", None)
@@ -105,7 +217,6 @@ class BlockAwarePrefixCache(CacheManager):
         )
 
     """Prefix cache that uses PagedCacheManager for block-based storage.
-    Prefix cache that uses PagedCacheManager for block-based storage.
 
     Features:
     - Block-level prefix sharing (256 tokens per block)
@@ -142,6 +253,7 @@ class BlockAwarePrefixCache(CacheManager):
         paged_cache_manager: PagedCacheManager,
         paged_ssd_cache_manager: PagedSSDCacheManager | None = None,
         paged_ssd_turboquant: bool = False,
+        prefix_quota_bytes: int | None = None,
     ):
         """
         Initialize block-aware prefix cache.
@@ -160,6 +272,13 @@ class BlockAwarePrefixCache(CacheManager):
         self.paged_ssd_cache = paged_ssd_cache_manager
         self.paged_ssd_turboquant = paged_ssd_turboquant
         self.block_size = paged_cache_manager.block_size
+        from .radix_forest import NamespacedRadixForest
+
+        self.radix_forest = (
+            NamespacedRadixForest(total_quota_bytes=int(prefix_quota_bytes))
+            if prefix_quota_bytes is not None and int(prefix_quota_bytes) > 0
+            else None
+        )
 
         # #1862 serve wiring: content-addressed block index (opt-in by
         # model-config probe; disabled models are a no-op).
@@ -177,6 +296,7 @@ class BlockAwarePrefixCache(CacheManager):
         # Hash table for quick prefix lookup
         # Maps chain-hash(prefix) -> (prefix_len, block_ids, num_blocks)
         self._prefix_index: dict[bytes, tuple[int, tuple[int, ...], int]] = {}
+        self._radix_prefix_hashes: dict[bytes, tuple[bytes, ...]] = {}
 
         # Reverse index: block_id -> set of block_hashes that reference it.
         # Lets the block-freed callback detach stale _prefix_index entries whose
@@ -187,6 +307,9 @@ class BlockAwarePrefixCache(CacheManager):
         self._request_tables: dict[str, BlockCacheEntry] = {}
 
         # Statistics
+        self.tagged_hits = 0
+        self.tagged_misses = 0
+        self.tagged_tokens_saved = 0
         self._hits = 0
         self._misses = 0
         self._tokens_saved = 0
@@ -213,6 +336,8 @@ class BlockAwarePrefixCache(CacheManager):
         # O2.1 (optimization-0914 item 3): pinned block set.
         # block_id -> expiry epoch (0.0 = permanent). Pin increments
         # PagedCacheManager ref_count so LRU eviction skips the block.
+        self._prefix_pins = None
+        self._prefix_pins_lock = threading.Lock()
         self._pinned_blocks: dict[int, float] = {}
         self._last_pin_expiry_check = 0.0
         # O5.4 (optimization-0914 item 17/23): async SSD preload executor.
@@ -437,13 +562,90 @@ class BlockAwarePrefixCache(CacheManager):
             "K8V4TurboQuantKVCache",
         )
 
-    def content_warm_start(self, token_ids):
+    def _radix_reservation_size(self, cache_data: list[Any]) -> int:
+        from .content_block_index import ContentBlockIndex
+
+        keys = []
+        values = []
+        for layer in cache_data:
+            state = layer.get("state") if isinstance(layer, dict) else layer
+            if isinstance(state, (tuple, list)) and len(state) >= 2:
+                keys.append(state[0])
+                values.append(state[1])
+        return ContentBlockIndex._nbytes(keys, values)
+
+    def _radix_reservation_key(
+        self,
+        tokens: list[int],
+        extra_keys: tuple[Any, ...] | None = None,
+        cache_namespace: str = "default",
+    ) -> bytes:
+        return compute_block_hash(
+            b"",
+            tokens,
+            extra_keys=extra_keys,
+            model_name=self.paged_cache.model_name,
+            cache_namespace=cache_namespace,
+        )
+
+    def _detach_prefix_hashes(self, hashes: list[bytes]) -> None:
+        with self._cache_lock:
+            for block_hash in hashes:
+                entry = self._prefix_index.pop(block_hash, None)
+                if entry is None:
+                    continue
+                for block_id in entry[1]:
+                    references = self._block_id_to_hashes.get(block_id)
+                    if references is None:
+                        continue
+                    references.discard(block_hash)
+                    if not references:
+                        self._block_id_to_hashes.pop(block_id, None)
+            for block_hash in hashes:
+                block = self.paged_cache.cached_block_hash_to_block.get_block(
+                    block_hash
+                )
+                if block is not None and block.ref_count <= 0:
+                    self.paged_cache.evict_block_permanently(block.block_id)
+
+    def _admit_prefix_to_zone(
+        self,
+        tokens: list[int],
+        size_bytes: int,
+        extra_keys: tuple[Any, ...] | None = None,
+        cache_namespace: str = "default",
+    ) -> bool:
+        forest = getattr(self, "radix_forest", None)
+        if forest is None:
+            return True
+        prefix = self._radix_reservation_key(tokens, extra_keys, cache_namespace)
+        if prefix in self._radix_prefix_hashes:
+            return True
+        evicted = forest.evict_for(prefix, size_bytes)
+        if evicted:
+            hashes = []
+            for reservation in evicted:
+                hashes.extend(self._radix_prefix_hashes.pop(reservation, ()))
+            self._detach_prefix_hashes(hashes)
+        admitted = forest.admit(prefix, size_bytes)
+        if not admitted:
+            logger.info(
+                "prefix zone quota spill: tokens=%d bytes=%d namespace=%s",
+                len(tokens),
+                size_bytes,
+                cache_namespace,
+            )
+        return admitted
+
+    def content_warm_start(self, token_ids, cache_namespace: str = "default"):
         # #1862: admission-time warm start from the content-addressed block
         # index. Returns (cache_list, cached_tokens) or None.
         if self.content_cache is None or not self.content_cache.enabled:
             return None
         try:
-            return self.content_cache.warm_start(list(token_ids))
+            return self.content_cache.warm_start(
+                list(token_ids), cache_namespace=cache_namespace
+            )
         except Exception:
             logger.warning(
                 "content warm start failed; using normal prefix path",
@@ -458,6 +660,7 @@ class BlockAwarePrefixCache(CacheManager):
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
     ) -> tuple[BlockTable | None, list[int]]:
         """
         Find cached prefix blocks for the given tokens.
@@ -486,6 +689,7 @@ class BlockAwarePrefixCache(CacheManager):
                 extra_keys,
                 extra_key_token_start,
                 extra_key_ranges,
+                cache_namespace,
             )
         finally:
             _elapsed_ms = (time.perf_counter() - _t0) * 1000.0
@@ -498,6 +702,7 @@ class BlockAwarePrefixCache(CacheManager):
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
     ) -> tuple[BlockTable | None, list[int]]:
         # #1080: split from fetch_cache so the try/finally latency wrapper
         # in fetch_cache captures every return path without duplicating the
@@ -515,6 +720,7 @@ class BlockAwarePrefixCache(CacheManager):
             extra_key_token_start=extra_key_token_start,
             extra_key_ranges=extra_key_ranges,
             claim=True,
+            cache_namespace=cache_namespace,
         )
         remaining = tokens[shared_prefix_tokens:]
 
@@ -525,7 +731,9 @@ class BlockAwarePrefixCache(CacheManager):
         # that only partially de-duplicates silently truncates every later
         # hit (#1299 follow-up).
         with self._cache_lock:
-            best_match = self._find_best_prefix_match(tokens, extra_keys=extra_keys)
+            best_match = self._find_best_prefix_match(
+                tokens, extra_keys=extra_keys, cache_namespace=cache_namespace
+            )
         index_prefix_tokens = best_match[0] if best_match else 0
 
         if best_match and index_prefix_tokens > shared_prefix_tokens:
@@ -572,7 +780,7 @@ class BlockAwarePrefixCache(CacheManager):
                             live_prefix_len,
                         )
                         break
-                    self.paged_cache.increment_ref(block_id)
+                    self.paged_cache.claim_block_for_table(block_table, block)
                     block_table.block_ids.append(block_id)
                     block_table.num_tokens += block.token_count
                     live_prefix_len += block.token_count
@@ -605,10 +813,14 @@ class BlockAwarePrefixCache(CacheManager):
                                     extra_keys=extra_keys,
                                     extra_key_token_start=extra_key_token_start,
                                     extra_key_ranges=extra_key_ranges,
+                                    cache_namespace=cache_namespace,
                                 )
                             )
                             if ext_block is not None:
                                 block_table.block_ids.append(ext_block.block_id)
+                                self.paged_cache.record_block_claim(
+                                    block_table, ext_block
+                                )
                                 block_table.num_tokens += ext_len
                                 live_prefix_len += ext_len
                                 logger.debug(
@@ -649,6 +861,7 @@ class BlockAwarePrefixCache(CacheManager):
             live_prefix_len = 0
             for block in shared_blocks:
                 block_table.block_ids.append(block.block_id)
+                self.paged_cache.record_block_claim(block_table, block)
                 block_table.num_tokens += block.token_count
                 live_prefix_len += block.token_count
 
@@ -684,6 +897,7 @@ class BlockAwarePrefixCache(CacheManager):
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
     ) -> BlockTable | None:
         """
         Store computed cache for future reuse.
@@ -729,6 +943,7 @@ class BlockAwarePrefixCache(CacheManager):
                 extra_keys,
                 extra_key_token_start,
                 extra_key_ranges,
+                cache_namespace,
             )
         finally:
             self._cache_lock.release()
@@ -743,6 +958,7 @@ class BlockAwarePrefixCache(CacheManager):
         extra_keys: tuple[Any, ...] | None = None,
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
+        cache_namespace: str = "default",
     ) -> BlockTable | None:
         # Check if cache_data contains extracted tensor states
         is_tensor_data = (
@@ -824,6 +1040,23 @@ class BlockAwarePrefixCache(CacheManager):
                 self.block_size,
             )
 
+        prefix_admitted = self._admit_prefix_to_zone(
+            tokens,
+            self._radix_reservation_size(cache_data),
+            extra_keys=extra_keys,
+            cache_namespace=cache_namespace,
+        )
+        if not prefix_admitted:
+            self._request_tables[request_id] = BlockCacheEntry(
+                block_table=block_table,
+                last_access=time.time(),
+            )
+            logger.info(
+                "prefix cache store skipped after zone quota spill: request=%s",
+                request_id,
+            )
+            return block_table
+
         blocks_saved_to_ssd = 0
 
         for i in range(total_new_blocks):
@@ -856,6 +1089,7 @@ class BlockAwarePrefixCache(CacheManager):
                     block_tokens,
                     parent_hash,
                     extra_keys=block_extra_keys,
+                    cache_namespace=cache_namespace,
                 )
                 # #1236: a hot_cache_only manager can hold index/hash
                 # entries whose hot data was LRU-evicted. Trusting the hash
@@ -874,7 +1108,7 @@ class BlockAwarePrefixCache(CacheManager):
                         existing_block = None
                 if existing_block:
                     # Reuse existing block
-                    self.paged_cache.increment_ref(existing_block.block_id)
+                    self.paged_cache.claim_block_for_table(block_table, existing_block)
                     block_table.block_ids.append(existing_block.block_id)
                     block_table.num_tokens += len(block_tokens)
                     continue
@@ -910,6 +1144,7 @@ class BlockAwarePrefixCache(CacheManager):
                 block_tokens,
                 extra_keys=block_extra_keys,
                 model_name=self.paged_cache.model_name,
+                cache_namespace=cache_namespace,
             )
             # #1532: record the chain parent on the block. Lazy-restore sets
             # this; the hot store path never did, which left hot blocks
@@ -921,8 +1156,13 @@ class BlockAwarePrefixCache(CacheManager):
             # since #1532, the terminal partial block (its hash chain entry
             # is what get_computed_blocks' tail match resolves against)
             self.paged_cache.register_block_hash(
-                block, block_tokens, parent_hash, extra_keys=block_extra_keys
+                block,
+                block_tokens,
+                parent_hash,
+                extra_keys=block_extra_keys,
+                cache_namespace=cache_namespace,
             )
+            self.paged_cache.record_block_claim(block_table, block)
 
             # Extract tensor slice and save to paged SSD
             if is_tensor_data and HAS_MLX and self.paged_ssd_cache is not None:
@@ -982,6 +1222,8 @@ class BlockAwarePrefixCache(CacheManager):
                     # Free the block we just allocated (it has no data)
                     self.paged_cache.free_block(block.block_id)
                     block_table.block_ids.pop()
+                    block_table.block_hashes.pop()
+                    block_table.block_epochs.pop()
                     block_table.num_tokens -= len(block_tokens)
                     break
 
@@ -1046,6 +1288,7 @@ class BlockAwarePrefixCache(CacheManager):
                             block_kv_data,
                             global_start,
                             layer_cache_types,
+                            cache_namespace=cache_namespace,
                         )
 
                     # P1-4 (catch-up G8): optionally compress this block's
@@ -1087,6 +1330,7 @@ class BlockAwarePrefixCache(CacheManager):
                         cache_data=block_kv_data,
                         token_count=block.token_count,
                         model_name=self.paged_cache.model_name,
+                        cache_namespace=cache_namespace,
                         layer_cache_types=_saved_types,
                         layer_meta_states=block_meta,
                     )
@@ -1104,6 +1348,10 @@ class BlockAwarePrefixCache(CacheManager):
                         # retain a block that cannot be reconstructed later.
                         self.paged_cache.free_block(block.block_id)
                         block_table.block_ids.pop()
+                        if hasattr(block_table, "block_hashes"):
+                            block_table.block_hashes.pop()
+                        if hasattr(block_table, "block_epochs"):
+                            block_table.block_epochs.pop()
                         block_table.num_tokens -= len(block_tokens)
                         break
                 else:
@@ -1114,11 +1362,18 @@ class BlockAwarePrefixCache(CacheManager):
                     )
                     self.paged_cache.free_block(block.block_id)
                     block_table.block_ids.pop()
+                    block_table.block_hashes.pop()
+                    block_table.block_epochs.pop()
                     block_table.num_tokens -= len(block_tokens)
                     break
 
         # Update prefix index
-        self._update_prefix_index(tokens, block_table.block_ids, extra_keys=extra_keys)
+        self._update_prefix_index(
+            tokens,
+            block_table.block_ids,
+            extra_keys=extra_keys,
+            cache_namespace=cache_namespace,
+        )
 
         # Store entry for request tracking
         self._request_tables[request_id] = BlockCacheEntry(
@@ -2060,6 +2315,14 @@ class BlockAwarePrefixCache(CacheManager):
             return None
 
         try:
+            identity_stale = not self.paged_cache.is_current_table(block_table)
+            if identity_stale:
+                logger.warning(
+                    "Discarding stale prefix reconstruction: request=%s generation=%d",
+                    block_table.request_id,
+                    block_table.generation,
+                )
+
             # Collect cache data from valid blocks (stop at first invalid)
             all_block_data = []
             valid_block_count = 0
@@ -2074,6 +2337,8 @@ class BlockAwarePrefixCache(CacheManager):
             all_block_meta_states = []  # per-block meta_states for walk-back truncation
 
             for idx, block_id in enumerate(block_table.block_ids):
+                if identity_stale:
+                    break
                 block = self.paged_cache.allocated_blocks.get(block_id)
                 if not block:
                     logger.debug(
@@ -2094,6 +2359,36 @@ class BlockAwarePrefixCache(CacheManager):
                 block_data, block_metadata = (
                     self.paged_ssd_cache.load_block_with_metadata(block.block_hash)
                 )
+                if not self.paged_cache.is_current_table(block_table):
+                    identity_stale = True
+                    break
+                # Legacy claim-tracked-absent table (pre-#1983 flows,
+                # tables assembled without record_block_claim): content
+                # hash comparison has nothing to compare against, so
+                # identity validation is the contract (main #1983 trio
+                # behavior). Claim-tracked tables get the full
+                # content-then-claim validation below.
+                _has_claims = bool(
+                    getattr(block_table, "block_hashes", None)
+                    or getattr(block_table, "block_epochs", None)
+                )
+                if not _has_claims:
+                    if not self.paged_cache.validate_table_block_claim(
+                        block_table, idx, block
+                    ):
+                        break
+                elif not self.paged_cache.validate_table_block(block_table, idx, block):
+                    if not self.paged_cache.validate_table_block_claim(
+                        block_table, idx, block
+                    ):
+                        break
+                    identity_stale = True
+                    logger.warning(
+                        "Discarding changed prefix block: request=%s block=%d",
+                        block_table.request_id,
+                        block_id,
+                    )
+                    break
                 if block_data is None:
                     logger.debug(
                         f"Failed to load block {block_id} from tiered cache, "
@@ -2135,7 +2430,10 @@ class BlockAwarePrefixCache(CacheManager):
 
                     # Validate num_layers to catch cross-model cache issues
                     block_num_layers = block_metadata.get("num_layers", 0)
-                    if self.expected_num_layers > 0 and block_num_layers > 0:
+                    if (
+                        getattr(self, "expected_num_layers", 0) > 0
+                        and block_num_layers > 0
+                    ):
                         if block_num_layers != self.expected_num_layers:
                             logger.warning(
                                 f"Cache layer count mismatch: block has {block_num_layers} layers, "
@@ -2245,26 +2543,32 @@ class BlockAwarePrefixCache(CacheManager):
                 valid_token_count += block.token_count
 
             # If we have fewer valid blocks than requested, update block_table
+            if identity_stale or not self.paged_cache.is_current_table(block_table):
+                if not self.paged_cache.is_current_table(block_table):
+                    logger.warning(
+                        "Discarding stale prefix reconstruction after load: request=%s",
+                        block_table.request_id,
+                    )
+                self.paged_cache.release_table_for_eviction(block_table)
+                self.paged_cache.detach_request_table(block_table.request_id)
+                block_table.block_ids.clear()
+                if hasattr(block_table, "block_hashes"):
+                    block_table.block_hashes.clear()
+                if hasattr(block_table, "block_epochs"):
+                    block_table.block_epochs.clear()
+                block_table.num_tokens = 0
+                return None
             if valid_block_count < len(block_table.block_ids):
+                self.paged_cache.truncate_table_for_eviction(
+                    block_table, valid_block_count, valid_token_count
+                )
                 if valid_block_count == 0:
-                    # Free ref_counts for all blocks before returning
-                    for bid in block_table.block_ids:
-                        self.paged_cache.free_block(bid)
-                    block_table.block_ids.clear()
-                    block_table.num_tokens = 0
-                    return None  # No valid blocks at all
+                    return None
 
-                # Free ref_counts for blocks we are about to drop
-                for bid in block_table.block_ids[valid_block_count:]:
-                    self.paged_cache.free_block(bid)
-
-                # Truncate block_table to valid prefix
-                original_blocks = len(block_table.block_ids)
-                block_table.block_ids = block_table.block_ids[:valid_block_count]
-                block_table.num_tokens = valid_token_count
                 logger.info(
-                    f"Partial cache reconstruction: {valid_block_count}/{original_blocks} "
-                    f"blocks, {valid_token_count} tokens"
+                    f"Partial cache reconstruction: {valid_block_count}/"
+                    f"{len(all_block_data)} loaded blocks, "
+                    f"{valid_token_count} tokens"
                 )
 
             if not all_block_data:
@@ -2289,13 +2593,13 @@ class BlockAwarePrefixCache(CacheManager):
                     new_count = trunc_idx + 1
                     dropped_count = len(all_block_data) - new_count
 
-                    # Free ref_counts for dropped blocks
-                    for bid in block_table.block_ids[new_count:]:
-                        self.paged_cache.free_block(bid)
+                    # Release only verified claims from the dropped tail.
+                    self.paged_cache.truncate_table_for_eviction(
+                        block_table, new_count, block_table.num_tokens
+                    )
 
                     # Truncate data structures
                     all_block_data = all_block_data[:new_count]
-                    block_table.block_ids = block_table.block_ids[:new_count]
                     valid_token_count = sum(
                         self.paged_cache.allocated_blocks[bid].token_count
                         for bid in block_table.block_ids
@@ -3174,6 +3478,7 @@ class BlockAwarePrefixCache(CacheManager):
         self,
         tokens: list[int],
         extra_keys: tuple[Any, ...] | None = None,
+        cache_namespace: str = "default",
     ) -> tuple[int, tuple[int, ...], int] | None:
         """Find best matching prefix in the index."""
         best_match = None
@@ -3197,6 +3502,7 @@ class BlockAwarePrefixCache(CacheManager):
                     block_tokens,
                     extra_keys=extra_keys,
                     model_name=self.paged_cache.model_name,
+                    cache_namespace=cache_namespace,
                 )
                 prefix_len += len(block_tokens)
                 num_blocks += 1
@@ -3222,6 +3528,21 @@ class BlockAwarePrefixCache(CacheManager):
                 return
             for bh in hashes:
                 self._prefix_index.pop(bh, None)
+            stale_reservations = []
+            invalidated_hashes = []
+            for reservation, owned_hashes in self._radix_prefix_hashes.items():
+                if any(bh in hashes for bh in owned_hashes):
+                    stale_reservations.append(reservation)
+                    invalidated_hashes.extend(owned_hashes)
+            forest = getattr(self, "radix_forest", None)
+            for reservation in stale_reservations:
+                self._radix_prefix_hashes.pop(reservation, None)
+                if forest is not None:
+                    forest.release(reservation)
+            for bh in invalidated_hashes:
+                self._prefix_index.pop(bh, None)
+                for block_id in self._block_id_to_hashes:
+                    self._block_id_to_hashes[block_id].discard(bh)
             logger.debug(
                 "BlockAwarePrefixCache detached freed block %d from %d index entries",
                 block_id,
@@ -3233,11 +3554,16 @@ class BlockAwarePrefixCache(CacheManager):
         tokens: list[int],
         block_ids: list[int],
         extra_keys: tuple[Any, ...] | None = None,
+        cache_namespace: str = "default",
     ) -> None:
         """Update prefix index with new token sequence."""
         # Index prefixes using chain hashes (avoid O(n^2) full-prefix hashing).
         parent_hash = b""
         prefix_len = 0
+        reservation_key = self._radix_reservation_key(
+            tokens, extra_keys, cache_namespace
+        )
+        inserted_hashes = []
 
         with self._cache_lock:
             for i, block_id in enumerate(block_ids):
@@ -3255,6 +3581,7 @@ class BlockAwarePrefixCache(CacheManager):
                         block_tokens,
                         extra_keys=extra_keys,
                         model_name=self.paged_cache.model_name,
+                        cache_namespace=cache_namespace,
                     )
                     if block is not None:
                         block.block_hash = block_hash
@@ -3267,6 +3594,9 @@ class BlockAwarePrefixCache(CacheManager):
                     i + 1,
                 )
                 self._block_id_to_hashes.setdefault(block_id, set()).add(block_hash)
+                inserted_hashes.append(block_hash)
+            if getattr(self, "radix_forest", None) is not None:
+                self._radix_prefix_hashes[reservation_key] = tuple(inserted_hashes)
 
     def get_stats(self) -> PrefixCacheStats:
         """
@@ -3329,6 +3659,10 @@ class BlockAwarePrefixCache(CacheManager):
             "tokens_requested_total": self._tokens_requested_total,
             "active_requests": len(self._request_tables),
             "pinned_blocks": len(self._pinned_blocks),
+            "pinned": self.get_pinned_prefix_stats(),
+            "tagged_hits": getattr(self, "tagged_hits", 0),
+            "tagged_misses": getattr(self, "tagged_misses", 0),
+            "tagged_tokens_saved": getattr(self, "tagged_tokens_saved", 0),
             "hit_buckets": bucket_stats,
             "latency_p50_ms": _percentile(self._lookup_latencies_ms, 50),
             "latency_p99_ms": _percentile(self._lookup_latencies_ms, 99),
@@ -3367,7 +3701,37 @@ class BlockAwarePrefixCache(CacheManager):
     # O2.1 (optimization-0914 item 3): KV block-level pin API.
     # Pin increments PagedCacheManager ref_count so LRU eviction skips the
     # block. Unpin decrements via free_block (ref→0 makes it evictable again).
-    def pin_prefix(self, tokens: list[int], ttl: float | None = None) -> int:
+    def pin_prefix(
+        self,
+        prefix: str | list[int],
+        block_table: BlockTable | None = None,
+        ttl: float | None = None,
+        cache_namespace: str = "default",
+        prefix_role: str = "system",
+        generation: int | None = None,
+    ) -> int | bool:
+        if isinstance(prefix, str):
+            from .pinned_prefix import PinnedPrefixRegistry
+
+            if block_table is None:
+                return False
+            if getattr(self, "_prefix_pins", None) is None:
+                self._prefix_pins = PinnedPrefixRegistry(self.paged_cache)
+            if generation is None:
+                generation = getattr(block_table, "generation", None)
+            return (
+                self._prefix_pins.pin(
+                    prefix,
+                    list(block_table.block_ids),
+                    cache_namespace=cache_namespace,
+                    prefix_role=prefix_role,
+                    generation=generation,
+                )
+                is not None
+            )
+        tokens = prefix
+        if isinstance(block_table, (int, float)) and ttl is None:
+            ttl = float(block_table)
         if not tokens:
             return 0
         self._expire_pinned_blocks()
@@ -3393,6 +3757,50 @@ class BlockAwarePrefixCache(CacheManager):
             len(tokens),
         )
         return count
+
+    def release_prefix(
+        self,
+        prefix_id: str,
+        cache_namespace: str = "default",
+        prefix_role: str = "system",
+    ) -> bool:
+        pins = getattr(self, "_prefix_pins", None)
+        if pins is None:
+            return False
+        previous = pins.get(
+            prefix_id, cache_namespace=cache_namespace, prefix_role=prefix_role
+        )
+        if previous is None:
+            return False
+        released = pins.release(
+            prefix_id,
+            cache_namespace=cache_namespace,
+            prefix_role=prefix_role,
+        )
+        if released:
+            block_ids = set(previous.block_ids)
+            stale_reservations = []
+            with self._cache_lock:
+                prefix_index = getattr(self, "_prefix_index", {}) or {}
+                radix_hashes = getattr(self, "_radix_prefix_hashes", {}) or {}
+                owned_hashes = [
+                    block_hash
+                    for block_hash, entry in prefix_index.items()
+                    if entry[1] and all(block_id in block_ids for block_id in entry[1])
+                ]
+                owned = set(owned_hashes)
+                for reservation, hashes in radix_hashes.items():
+                    if owned.intersection(hashes):
+                        stale_reservations.append(reservation)
+                        owned_hashes.extend(hashes)
+                for reservation in stale_reservations:
+                    self._radix_prefix_hashes.pop(reservation, None)
+                forest = getattr(self, "radix_forest", None)
+                if forest is not None:
+                    for reservation in stale_reservations:
+                        forest.release(reservation)
+                self._detach_prefix_hashes(owned_hashes)
+        return released
 
     def unpin_prefix(self, tokens: list[int]) -> int:
         if not tokens:
@@ -3496,6 +3904,9 @@ class BlockAwarePrefixCache(CacheManager):
         self._hits = 0
         self._misses = 0
         self._tokens_saved = 0
+        self.tagged_hits = 0
+        self.tagged_misses = 0
+        self.tagged_tokens_saved = 0
         self._partial_block_skips = 0
         self._partial_tokens_skipped = 0
         self._tokens_matched_total = 0
@@ -3515,11 +3926,19 @@ class BlockAwarePrefixCache(CacheManager):
             Number of entries cleared.
         """
         cleared_count = len(self._request_tables) + len(self._prefix_index)
-        with self._cache_lock:
+        # Hold both cache lifecycle locks through the paged rebuild. Stores
+        # already hold _cache_lock; named pins hold _prefix_pins_lock.
+        with self._prefix_pins_lock, self._cache_lock:
             self._request_tables.clear()
             self._prefix_index.clear()
             self._block_id_to_hashes.clear()
-        self.paged_cache.clear()
+            if self._prefix_pins is not None:
+                logger.info(
+                    "prefix pins discarded with cache clear: count=%d",
+                    len(self._prefix_pins._pins),
+                )
+                self._prefix_pins = None
+            self.paged_cache.clear()
         self.reset_stats()
         return cleared_count
 

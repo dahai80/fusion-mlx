@@ -376,19 +376,21 @@ def __init__(
             max_blocks = self._calculate_max_blocks()
 
         # Initialize paged cache manager for block metadata
+        adapter_cache_identity = getattr(self.config, "adapter_cache_identity", "")
+        if adapter_cache_identity:
+            model_cache_name = adapter_cache_identity
+        else:
+            model_cache_name = self.config.model_name
         self.paged_cache_manager = PagedCacheManager(
             block_size=self.config.paged_cache_block_size,
             max_blocks=max_blocks,
-            model_name=self.config.model_name,
+            model_name=model_cache_name,
             initial_blocks=self.config.initial_cache_blocks,
         )
         # CS-4 (#811 audit 0906): compute the weight content signature once
         # for the boundary/prefix chain hashes (paged_cache_manager folds its
         # own copy at init). Falls back to "" when no path is set.
-        if self.config.model_name:
-            from ..cache.model_fingerprint import model_path_signature
-
-            self._model_cache_sig = model_path_signature(self.config.model_name)
+        self._model_cache_sig = self.paged_cache_manager.model_name
         import os as _os
 
         _prefix_impl = _os.environ.get("FUSION_MLX_PREFIX_CACHE", "").strip().lower()
@@ -401,12 +403,14 @@ def __init__(
                 model=model,
                 paged_cache_manager=self.paged_cache_manager,
                 paged_ssd_turboquant=_ssd_tq,
+                prefix_quota_bytes=self.config.hot_cache_max_size or 1024**3,
             )
         else:
             self.block_aware_cache = BlockAwarePrefixCache(
                 model=model,
                 paged_cache_manager=self.paged_cache_manager,
                 paged_ssd_turboquant=_ssd_tq,
+                prefix_quota_bytes=self.config.hot_cache_max_size or 1024**3,
             )
         if _ssd_tq:
             logger.info("paged SSD cold tier: TurboQuant compression enabled")
@@ -623,6 +627,14 @@ def __init__(
         "prefill_wall_s": 0.0,
         "mixed_steps": 0,
         "decode_delayed_wall_s": 0.0,
+        # merged-forward counter (distinct semantic from mixed_steps:
+        # counts cost-gate-approved merged forwards, not shared steps).
+        "mixed_merges": 0,
+        "mixed_wall_s": 0.0,
+        "mixed_prefill_tokens": 0,
+        "mixed_prefill_wall_s": 0.0,
+        "mixed_decode_delay_s": 0.0,
+        "mixed_declines": 0,
     }
     # Number of prefill chunks executed during the current step() call
     # (0 when none ran or the advance was priority-held). Reset at the top

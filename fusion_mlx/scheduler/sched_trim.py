@@ -269,9 +269,15 @@ def _do_abort_request(self, request_id: str) -> bool:
         if block_table is None and hasattr(request, "block_table"):
             block_table = request.block_table
         if block_table:
-            released = self.paged_cache_manager.release_for_eviction(
-                block_table.block_ids
+            release_table = getattr(
+                self.paged_cache_manager, "release_table_for_eviction", None
             )
+            if callable(release_table):
+                released = release_table(block_table)
+            else:
+                released = self.paged_cache_manager.release_for_eviction(
+                    block_table.block_ids
+                )
             if released > 0:
                 logger.debug(
                     f"Released {released} blocks for eviction on abort "

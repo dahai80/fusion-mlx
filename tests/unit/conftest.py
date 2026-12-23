@@ -1258,3 +1258,100 @@ _add_round3_stubs()
 
 # LSA test helpers live in a plain module beside the tests; make it importable.
 sys.path.insert(0, str(Path(__file__).parent))
+
+# Auth/state isolation: many suites touch module-global singletons (auth
+# keys, admin-layer getters, per-surface engine-pool context). A test that
+# leaves one set makes later TestClient requests 401 or route them to a
+# stale fake pool. Snapshot these carriers before each test and restore
+# them after, so suites stay order-independent without wiping module-scoped
+# fixtures.
+_POOL_CONTEXT_MODULES = [
+    "routes_internal.responses",
+    "routes_internal.models",
+    "api.anthropic_routes",
+    "api.openai._common",
+    "api.embeddings_routes",
+    "api.videos_routes",
+    "api.audio_routes",
+    "api.session_routes",
+    "api.images",
+    "api.rerank_routes",
+    "api.ollama_routes",
+    "api.reasoning_routes",
+]
+
+
+@pytest.fixture(autouse=True)
+def _reset_auth_state_between_tests():
+    import importlib
+
+    snapshot = {}
+    try:
+        from fusion_mlx.config import get_config
+
+        snapshot["api_key"] = get_config().api_key
+    except Exception:
+        snapshot["api_key"] = None
+    try:
+        import fusion_mlx.server as _srv
+
+        snapshot["server_api_key"] = _srv._api_key
+        snapshot["state_engine_pool"] = _srv._server_state.get("engine_pool")
+    except Exception:
+        snapshot["server_api_key"] = None
+        snapshot["state_engine_pool"] = None
+    try:
+        from fusion_mlx.admin import helpers as _admin_helpers
+
+        snapshot["global_settings_getter"] = _admin_helpers._admin_getters[
+            "global_settings"
+        ]
+        snapshot["engine_pool_getter"] = _admin_helpers._admin_getters["engine_pool"]
+    except Exception:
+        snapshot["global_settings_getter"] = None
+        snapshot["engine_pool_getter"] = None
+    pools = {}
+    for mod_name in _POOL_CONTEXT_MODULES:
+        try:
+            mod = importlib.import_module("fusion_mlx." + mod_name)
+            pools[mod_name] = getattr(mod, "_pool", None)
+        except Exception:
+            continue
+    yield
+    try:
+        from fusion_mlx.config import get_config
+
+        get_config().api_key = snapshot["api_key"]
+    except Exception:
+        pass
+    try:
+        import fusion_mlx.server as _srv
+
+        _srv._api_key = snapshot["server_api_key"]
+        if snapshot["state_engine_pool"] is None:
+            _srv._server_state.pop("engine_pool", None)
+        else:
+            _srv._server_state["engine_pool"] = snapshot["state_engine_pool"]
+    except Exception:
+        pass
+    try:
+        from fusion_mlx.admin import helpers as _admin_helpers
+
+        _admin_helpers._admin_getters["global_settings"] = snapshot[
+            "global_settings_getter"
+        ]
+        _admin_helpers._admin_getters["engine_pool"] = snapshot["engine_pool_getter"]
+    except Exception:
+        pass
+    for mod_name, pool in pools.items():
+        try:
+            mod = importlib.import_module("fusion_mlx." + mod_name)
+            mod._pool = pool
+        except Exception:
+            continue
+    try:
+        from fusion_mlx.admin import auth_routes as _auth_routes
+
+        _auth_routes.set_api_key(snapshot["server_api_key"] or "")
+    except Exception:
+        pass

@@ -194,7 +194,12 @@ final class AppUpdater {
         }
     }
 
-    private final class DMGDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    // @unchecked Sendable: mutable delegate state is guarded by `lock`
+    // (completed/lastReportedPct) or set exactly once under the
+    // withCheckedThrowingContinuation handshake (continuation).
+    private final class DMGDownloadDelegate: NSObject, URLSessionDownloadDelegate,
+        @unchecked Sendable
+    {
         let destination: URL
         let onProgress: @Sendable (Int, Int64, Int64) -> Void
         var continuation: CheckedContinuation<Void, Error>?

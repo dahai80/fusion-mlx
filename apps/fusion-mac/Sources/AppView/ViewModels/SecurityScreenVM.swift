@@ -53,7 +53,17 @@ final class SecurityScreenVM {
     /// Unified write path for the editor row. Routes through /setup-api-key
     /// for first-time setup (server rejects the PATCH path when no key is
     /// configured) and through PATCH /global-settings for updates.
-    func applyApiKey(_ key: String, client: FusionClient) async -> Bool {
+    func applyApiKey(_ key: String, client: FusionClient, services: AppServices? = nil) async -> Bool {
+        if let services {
+            do {
+                try await services.rotateManagedAPIKey(key)
+                await load(client: client)
+                return true
+            } catch {
+                self.lastError = error.fusionDescription
+                return false
+            }
+        }
         if apiKeySet {
             do {
                 _ = try await client.updateGlobalSettings(

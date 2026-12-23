@@ -44,6 +44,24 @@ import fusion_mlx.cli_serve.serve_command as _serve_module  # noqa: F401 (ensure
 _serve_mod = importlib.import_module("fusion_mlx.cli_serve.serve_command")
 _audio_mod = importlib.import_module("fusion_mlx.cli_serve.audio_mode")
 
+
+@pytest.fixture(autouse=True)
+def _restore_serve_logging_levels():
+    # serve_command configures real logging, permanently raising the root
+    # and "fusion_mlx" logger levels from the pytest defaults to INFO; restore
+    # both after every test so later test modules observe the default
+    # hierarchy (test_internal_key_2001 depends on root staying at WARNING).
+    import logging
+
+    root_logger = logging.getLogger()
+    fusion_logger = logging.getLogger("fusion_mlx")
+    saved_root_level = root_logger.level
+    saved_fusion_level = fusion_logger.level
+    yield
+    root_logger.setLevel(saved_root_level)
+    fusion_logger.setLevel(saved_fusion_level)
+
+
 # ---------------------------------------------------------------------------
 # A) Registry resolution table
 # ---------------------------------------------------------------------------

@@ -1,0 +1,628 @@
+2026-12-21 21:13:22,515 INFO loading real tokenizer from /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-21 21:13:22,836 INFO benchmark prompts: prefill=11734 decode_prompt=22
+2026-12-21 21:13:22,847 INFO started isolated mixed server pid=99810 port=12434
+2026-12-21 21:13:22,852 INFO started isolated sequential server pid=99811 port=12435
+2026-12-21 21:13:27,920 INFO HTTP Request: GET http://127.0.0.1:12435/health/ready "HTTP/1.1 200 OK"
+2026-12-21 21:13:27,920 INFO isolated benchmark server ready at http://127.0.0.1:12435
+2026-12-21 21:13:27,920 INFO HTTP Request: GET http://127.0.0.1:12434/health/ready "HTTP/1.1 200 OK"
+2026-12-21 21:13:27,920 INFO isolated benchmark server ready at http://127.0.0.1:12434
+2026-12-21 21:13:27,944 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:28,042 INFO request=mixed-warmup ttft=0.1054s chunks=1 output_chars=5 usage={'prompt_tokens': 28, 'completion_tokens': 1, 'total_tokens': 29, 'input_tokens': 28, 'output_tokens': 1, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 28, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.7776707499942859, 'time_to_first_token': 0.08368908400007058, 'generation_duration': 0.09832574999745702, 'generation_tokens_per_second': 78.68414302956793, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:28,059 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:28,144 INFO request=sequential-warmup ttft=0.0879s chunks=1 output_chars=5 usage={'prompt_tokens': 28, 'completion_tokens': 1, 'total_tokens': 29, 'input_tokens': 28, 'output_tokens': 1, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 28, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.777719582998543, 'time_to_first_token': 0.07084220900287619, 'generation_duration': 0.08509566599968821, 'generation_tokens_per_second': 76.63765473777636, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:28,152 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:28,167 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:28,169 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:33,104 INFO request=mixed-0-long ttft=4.7921s chunks=8 output_chars=46 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.7776707499942859, 'time_to_first_token': 4.7639263329983805, 'generation_duration': 4.936253666994162, 'generation_tokens_per_second': 50.251453563463826, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:34,213 INFO request=mixed-0-decode ttft=0.6428s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.7776707499942859, 'time_to_first_token': 0.6151325839964557, 'generation_duration': 6.042378665995784, 'generation_tokens_per_second': 23.63549014720649, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:34,215 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:34,217 INFO completed iteration=0 arm=mixed; completed=1/6
+2026-12-21 21:13:34,226 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:34,245 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:34,247 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:40,976 INFO request=sequential-0-long ttft=6.5897s chunks=8 output_chars=46 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.777719582998543, 'time_to_first_token': 5.0013262089996715, 'generation_duration': 6.729838749997725, 'generation_tokens_per_second': 50.423597613814614, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:42,127 INFO request=sequential-0-decode ttft=1.0318s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.777719582998543, 'time_to_first_token': 0.9969988329976331, 'generation_duration': 7.8784691670007305, 'generation_tokens_per_second': 18.640650580558596, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:42,129 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:42,132 INFO completed iteration=0 arm=sequential; completed=2/6
+2026-12-21 21:13:42,135 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:42,158 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:42,158 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:48,849 INFO request=sequential-1-long ttft=6.5681s chunks=8 output_chars=44 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.777719582998543, 'time_to_first_token': 5.000324084001477, 'generation_duration': 6.693250708995038, 'generation_tokens_per_second': 54.861343544560484, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:50,768 INFO request=sequential-1-decode ttft=1.2916s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.777719582998543, 'time_to_first_token': 1.2480692910030484, 'generation_duration': 8.609127041003376, 'generation_tokens_per_second': 17.437220981057283, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:50,771 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:50,774 INFO completed iteration=1 arm=sequential; completed=3/6
+2026-12-21 21:13:50,776 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:50,791 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:50,793 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:56,812 INFO request=mixed-1-long ttft=5.8845s chunks=8 output_chars=44 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.7776707499942859, 'time_to_first_token': 5.000677874995745, 'generation_duration': 6.018899791997683, 'generation_tokens_per_second': 53.515478974484694, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:57,968 INFO request=mixed-1-decode ttft=0.8771s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.7776707499942859, 'time_to_first_token': 0.8451173339999514, 'generation_duration': 7.173909167002421, 'generation_tokens_per_second': 20.277294376842192, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:13:57,971 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:57,977 INFO completed iteration=1 arm=mixed; completed=4/6
+2026-12-21 21:13:57,979 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:13:58,004 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:13:58,005 INFO HTTP Request: POST http://127.0.0.1:12434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:14:04,519 INFO request=mixed-2-long ttft=6.3855s chunks=8 output_chars=54 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.7776707499942859, 'time_to_first_token': 5.001477833000536, 'generation_duration': 6.516269916995952, 'generation_tokens_per_second': 52.22432098180261, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:14:06,130 INFO request=mixed-2-decode ttft=1.2834s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.7776707499942859, 'time_to_first_token': 1.2411764589996892, 'generation_duration': 8.123916375006957, 'generation_tokens_per_second': 18.64371387587369, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:14:06,132 INFO HTTP Request: GET http://127.0.0.1:12434/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:14:06,137 INFO completed iteration=2 arm=mixed; completed=5/6
+2026-12-21 21:14:06,140 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:14:06,157 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:14:06,158 INFO HTTP Request: POST http://127.0.0.1:12435/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-21 21:14:12,091 INFO request=sequential-2-long ttft=5.8105s chunks=8 output_chars=54 usage={'prompt_tokens': 11761, 'completion_tokens': 8, 'total_tokens': 11769, 'input_tokens': 11761, 'output_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 11761, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.777719582998543, 'time_to_first_token': 5.002863875000912, 'generation_duration': 5.932629584000097, 'generation_tokens_per_second': 57.50145387115282, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:14:13,597 INFO request=sequential-2-decode ttft=0.9295s chunks=128 output_chars=672 usage={'prompt_tokens': 45, 'completion_tokens': 128, 'total_tokens': 173, 'input_tokens': 45, 'output_tokens': 128, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit': False, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 45, 'prefix_cache_hit': False, 'cached_prefix_tokens': 0, 'model_load_duration': 0.777719582998543, 'time_to_first_token': 0.8953271659993334, 'generation_duration': 7.437622417004604, 'generation_tokens_per_second': 19.613847023550086, 'timing_basis': 'generation_loop_wall', 'provenance': 'final', 'gpu_wall_seconds': None}
+2026-12-21 21:14:13,599 INFO HTTP Request: GET http://127.0.0.1:12435/metrics "HTTP/1.1 200 OK"
+2026-12-21 21:14:13,606 INFO completed iteration=2 arm=sequential; completed=6/6
+2026-12-21 21:14:13,606 INFO validation passed; greedy cross-arm divergences recorded=0
+2026-12-21 21:14:13,606 INFO stopping isolated mixed benchmark server pid=99810
+2026-12-21 21:14:13,606 INFO stopping isolated sequential benchmark server pid=99811
+2026-12-21 21:14:14,292 INFO restored shared discovery file /Users/dahai/.fusion-mlx/server.json
+{
+  "arms": {
+    "mixed": {
+      "decode_ttft_s": {
+        "count": 3,
+        "median": 0.8770888749932055,
+        "p95": 1.2427519746983307,
+        "p99": 1.2752553613387863,
+        "max": 1.2833812079989002,
+        "mean": 0.9344298053304859
+      },
+      "long_ttft_s": {
+        "count": 3,
+        "median": 5.884538582999085,
+        "p95": 6.3353906579977775,
+        "p99": 6.375466397997661,
+        "max": 6.385485332997632,
+        "mean": 5.687371680331125
+      },
+      "decode_token_itl_s": {
+        "count": 381,
+        "median": 0.00019291700300527737,
+        "p95": 0.15235633400152437,
+        "p99": 1.8275916664031673,
+        "max": 2.186098000005586,
+        "mean": 0.0488028514881944
+      },
+      "decode_token_stall_s": {
+        "count": 381,
+        "median": 0.00019291700300527737,
+        "p95": 0.15235633400152437,
+        "p99": 1.8275916664031673,
+        "max": 2.186098000005586,
+        "mean": 0.0488028514881944
+      },
+      "decode_token_wall_s": {
+        "count": 3,
+        "median": 7.188956207995943,
+        "p95": 8.052538870796706,
+        "p99": 8.129301774156774,
+        "max": 8.148492499996792,
+        "mean": 7.1317719163295505
+      },
+      "aggregate_prompt_completion_tokens_per_s": {
+        "count": 3,
+        "median": 1660.6667917184914,
+        "p95": 1939.5810640607683,
+        "p99": 1964.3734438245262,
+        "max": 1970.5715387654657,
+        "mean": 1698.8201365603957
+      },
+      "runs": 3,
+      "decode_finish_reasons": [
+        "length",
+        "length",
+        "length"
+      ],
+      "long_finish_reasons": [
+        "length",
+        "length",
+        "length"
+      ],
+      "usage": [
+        {
+          "long": {
+            "prompt_tokens": 11761,
+            "completion_tokens": 8,
+            "total_tokens": 11769,
+            "input_tokens": 11761,
+            "output_tokens": 8,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 11761,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.7776707499942859,
+            "time_to_first_token": 4.7639263329983805,
+            "generation_duration": 4.936253666994162,
+            "generation_tokens_per_second": 50.251453563463826,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          },
+          "decode": {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "total_tokens": 173,
+            "input_tokens": 45,
+            "output_tokens": 128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 45,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.7776707499942859,
+            "time_to_first_token": 0.6151325839964557,
+            "generation_duration": 6.042378665995784,
+            "generation_tokens_per_second": 23.63549014720649,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          }
+        },
+        {
+          "long": {
+            "prompt_tokens": 11761,
+            "completion_tokens": 8,
+            "total_tokens": 11769,
+            "input_tokens": 11761,
+            "output_tokens": 8,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 11761,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.7776707499942859,
+            "time_to_first_token": 5.000677874995745,
+            "generation_duration": 6.018899791997683,
+            "generation_tokens_per_second": 53.515478974484694,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          },
+          "decode": {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "total_tokens": 173,
+            "input_tokens": 45,
+            "output_tokens": 128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 45,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.7776707499942859,
+            "time_to_first_token": 0.8451173339999514,
+            "generation_duration": 7.173909167002421,
+            "generation_tokens_per_second": 20.277294376842192,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          }
+        },
+        {
+          "long": {
+            "prompt_tokens": 11761,
+            "completion_tokens": 8,
+            "total_tokens": 11769,
+            "input_tokens": 11761,
+            "output_tokens": 8,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 11761,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.7776707499942859,
+            "time_to_first_token": 5.001477833000536,
+            "generation_duration": 6.516269916995952,
+            "generation_tokens_per_second": 52.22432098180261,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          },
+          "decode": {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "total_tokens": 173,
+            "input_tokens": 45,
+            "output_tokens": 128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 45,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.7776707499942859,
+            "time_to_first_token": 1.2411764589996892,
+            "generation_duration": 8.123916375006957,
+            "generation_tokens_per_second": 18.64371387587369,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          }
+        }
+      ]
+    },
+    "sequential": {
+      "decode_ttft_s": {
+        "count": 3,
+        "median": 1.0318238330000895,
+        "p95": 1.265648107999732,
+        "p99": 1.2864324879997002,
+        "max": 1.2916285829996923,
+        "mean": 1.084311055332364
+      },
+      "long_ttft_s": {
+        "count": 3,
+        "median": 6.568057125004998,
+        "p95": 6.5875317750003894,
+        "p99": 6.589262854999979,
+        "max": 6.589695624999877,
+        "mean": 6.322759430668763
+      },
+      "decode_token_itl_s": {
+        "count": 381,
+        "median": 0.00017249999655177817,
+        "p95": 0.15392399999836925,
+        "p99": 1.988686349597991,
+        "max": 2.246186625001428,
+        "mean": 0.05441913637533137
+      },
+      "decode_token_stall_s": {
+        "count": 381,
+        "median": 0.00017249999655177817,
+        "p95": 0.15392399999836925,
+        "p99": 1.988686349597991,
+        "max": 2.246186625001428,
+        "mean": 0.05441913637533137
+      },
+      "decode_token_wall_s": {
+        "count": 3,
+        "median": 7.897782125000958,
+        "p95": 8.558211237499927,
+        "p99": 8.616916047499835,
+        "max": 8.631592249999812,
+        "mean": 7.994756430666409
+      },
+      "aggregate_prompt_completion_tokens_per_s": {
+        "count": 3,
+        "median": 1511.6812328592516,
+        "p95": 1592.5317740931566,
+        "p99": 1599.7184888695037,
+        "max": 1601.5151675635905,
+        "mean": 1498.8162009024866
+      },
+      "runs": 3,
+      "decode_finish_reasons": [
+        "length",
+        "length",
+        "length"
+      ],
+      "long_finish_reasons": [
+        "length",
+        "length",
+        "length"
+      ],
+      "usage": [
+        {
+          "long": {
+            "prompt_tokens": 11761,
+            "completion_tokens": 8,
+            "total_tokens": 11769,
+            "input_tokens": 11761,
+            "output_tokens": 8,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 11761,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.777719582998543,
+            "time_to_first_token": 5.0013262089996715,
+            "generation_duration": 6.729838749997725,
+            "generation_tokens_per_second": 50.423597613814614,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          },
+          "decode": {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "total_tokens": 173,
+            "input_tokens": 45,
+            "output_tokens": 128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 45,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.777719582998543,
+            "time_to_first_token": 0.9969988329976331,
+            "generation_duration": 7.8784691670007305,
+            "generation_tokens_per_second": 18.640650580558596,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          }
+        },
+        {
+          "long": {
+            "prompt_tokens": 11761,
+            "completion_tokens": 8,
+            "total_tokens": 11769,
+            "input_tokens": 11761,
+            "output_tokens": 8,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 11761,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.777719582998543,
+            "time_to_first_token": 5.000324084001477,
+            "generation_duration": 6.693250708995038,
+            "generation_tokens_per_second": 54.861343544560484,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          },
+          "decode": {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "total_tokens": 173,
+            "input_tokens": 45,
+            "output_tokens": 128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 45,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.777719582998543,
+            "time_to_first_token": 1.2480692910030484,
+            "generation_duration": 8.609127041003376,
+            "generation_tokens_per_second": 17.437220981057283,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          }
+        },
+        {
+          "long": {
+            "prompt_tokens": 11761,
+            "completion_tokens": 8,
+            "total_tokens": 11769,
+            "input_tokens": 11761,
+            "output_tokens": 8,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 11761,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.777719582998543,
+            "time_to_first_token": 5.002863875000912,
+            "generation_duration": 5.932629584000097,
+            "generation_tokens_per_second": 57.50145387115282,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          },
+          "decode": {
+            "prompt_tokens": 45,
+            "completion_tokens": 128,
+            "total_tokens": 173,
+            "input_tokens": 45,
+            "output_tokens": 128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit": false,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 45,
+            "prefix_cache_hit": false,
+            "cached_prefix_tokens": 0,
+            "model_load_duration": 0.777719582998543,
+            "time_to_first_token": 0.8953271659993334,
+            "generation_duration": 7.437622417004604,
+            "generation_tokens_per_second": 19.613847023550086,
+            "timing_basis": "generation_loop_wall",
+            "provenance": "final",
+            "gpu_wall_seconds": null
+          }
+        }
+      ]
+    }
+  },
+  "comparisons": {
+    "decode_ttft_s": {
+      "median": {
+        "mixed": 0.8770888749932055,
+        "sequential": 1.0318238330000895,
+        "percent_change": -14.996257409269454
+      },
+      "p95": {
+        "mixed": 1.2427519746983307,
+        "sequential": 1.265648107999732,
+        "percent_change": -1.8090441692823256
+      },
+      "p99": {
+        "mixed": 1.2752553613387863,
+        "sequential": 1.2864324879997002,
+        "percent_change": -0.8688467342964468
+      },
+      "max": {
+        "mixed": 1.2833812079989002,
+        "sequential": 1.2916285829996923,
+        "percent_change": -0.6385252780360617
+      },
+      "mean": {
+        "mixed": 0.9344298053304859,
+        "sequential": 1.084311055332364,
+        "percent_change": -13.822717131288165
+      }
+    },
+    "long_ttft_s": {
+      "median": {
+        "mixed": 5.884538582999085,
+        "sequential": 6.568057125004998,
+        "percent_change": -10.406708239544937
+      },
+      "p95": {
+        "mixed": 6.3353906579977775,
+        "sequential": 6.5875317750003894,
+        "percent_change": -3.8275506762560862
+      },
+      "p99": {
+        "mixed": 6.375466397997661,
+        "sequential": 6.589262854999979,
+        "percent_change": -3.2446187336431342
+      },
+      "max": {
+        "mixed": 6.385485332997632,
+        "sequential": 6.589695624999877,
+        "percent_change": -3.0989336021456704
+      },
+      "mean": {
+        "mixed": 5.687371680331125,
+        "sequential": 6.322759430668763,
+        "percent_change": -10.04921596820002
+      }
+    },
+    "decode_token_itl_s": {
+      "median": {
+        "mixed": 0.00019291700300527737,
+        "sequential": 0.00017249999655177817,
+        "percent_change": 11.835946006741382
+      },
+      "p95": {
+        "mixed": 0.15235633400152437,
+        "sequential": 0.15392399999836925,
+        "percent_change": -1.0184675533779552
+      },
+      "p99": {
+        "mixed": 1.8275916664031673,
+        "sequential": 1.988686349597991,
+        "percent_change": -8.10055759810433
+      },
+      "max": {
+        "mixed": 2.186098000005586,
+        "sequential": 2.246186625001428,
+        "percent_change": -2.6751394709156884
+      },
+      "mean": {
+        "mixed": 0.0488028514881944,
+        "sequential": 0.05441913637533137,
+        "percent_change": -10.320422669704243
+      }
+    },
+    "decode_token_stall_s": {
+      "median": {
+        "mixed": 0.00019291700300527737,
+        "sequential": 0.00017249999655177817,
+        "percent_change": 11.835946006741382
+      },
+      "p95": {
+        "mixed": 0.15235633400152437,
+        "sequential": 0.15392399999836925,
+        "percent_change": -1.0184675533779552
+      },
+      "p99": {
+        "mixed": 1.8275916664031673,
+        "sequential": 1.988686349597991,
+        "percent_change": -8.10055759810433
+      },
+      "max": {
+        "mixed": 2.186098000005586,
+        "sequential": 2.246186625001428,
+        "percent_change": -2.6751394709156884
+      },
+      "mean": {
+        "mixed": 0.0488028514881944,
+        "sequential": 0.05441913637533137,
+        "percent_change": -10.320422669704243
+      }
+    },
+    "decode_token_wall_s": {
+      "median": {
+        "mixed": 7.188956207995943,
+        "sequential": 7.897782125000958,
+        "percent_change": -8.974999636431846
+      },
+      "p95": {
+        "mixed": 8.052538870796706,
+        "sequential": 8.558211237499927,
+        "percent_change": -5.908622171973188
+      },
+      "p99": {
+        "mixed": 8.129301774156774,
+        "sequential": 8.616916047499835,
+        "percent_change": -5.6588026465053005
+      },
+      "max": {
+        "mixed": 8.148492499996792,
+        "sequential": 8.631592249999812,
+        "percent_change": -5.596878721918674
+      },
+      "mean": {
+        "mixed": 7.1317719163295505,
+        "sequential": 7.994756430666409,
+        "percent_change": -10.79438156522955
+      }
+    },
+    "aggregate_prompt_completion_tokens_per_s": {
+      "median": {
+        "mixed": 1660.6667917184914,
+        "sequential": 1511.6812328592516,
+        "percent_change": 9.855620062004933
+      },
+      "p95": {
+        "mixed": 1939.5810640607683,
+        "sequential": 1592.5317740931566,
+        "percent_change": 21.792299256649606
+      },
+      "p99": {
+        "mixed": 1964.3734438245262,
+        "sequential": 1599.7184888695037,
+        "percent_change": 22.79494532895714
+      },
+      "max": {
+        "mixed": 1970.5715387654657,
+        "sequential": 1601.5151675635905,
+        "percent_change": 23.04420080912042
+      },
+      "mean": {
+        "mixed": 1698.8201365603957,
+        "sequential": 1498.8162009024866,
+        "percent_change": 13.344126887438247
+      }
+    }
+  }
+}

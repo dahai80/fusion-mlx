@@ -19,6 +19,7 @@ async def test_memory_limits_readout_shape():
     )
     # Config contracts tooling reads.
     assert out["wired_headroom_env"] == "FUSION_MLX_WIRED_HEADROOM_GB"
+    assert out["wired_headroom_bytes"] == int(out["wired_headroom_gib"] * 1024**3)
     assert out["ssd_cold_kv_config"]["settings_key"] == "cache.paged_ssd_cache_dir"
 
 

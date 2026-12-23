@@ -19,8 +19,48 @@ enum FusionClientError: Error, CustomStringConvertible {
         case .invalidURL:           return "Invalid URL"
         case .invalidResponse:      return "Invalid response from server"
         case .unauthenticated:      return "Not authenticated (no API key configured)"
-        case .http(let s, _):       return "HTTP \(s)"
+        case .http(let s, let body):
+            guard [409, 410, 422].contains(s),
+                  let detail = Self.sanitizedDetail(from: body) else {
+                return "HTTP \(s)"
+            }
+            return "HTTP \(s): \(detail)"
         }
+    }
+
+    private static func sanitizedDetail(from body: String?) -> String? {
+        guard let body,
+              let data = body.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let detail = root["detail"] else {
+            return nil
+        }
+        let messages: [String]
+        if let message = detail as? String {
+            messages = [message]
+        } else if let errors = detail as? [[String: Any]] {
+            messages = errors.compactMap { $0["msg"] as? String }
+        } else {
+            return nil
+        }
+        var sanitized = messages.joined(separator: "; ")
+        for pattern in [
+            #"(?i)(authorization|proxy-authorization|cookie|set-cookie|api[_-]?key)\s*[:=]\s*[^\r\n,;]+"#,
+            #"(?i)bearer\s+[A-Za-z0-9._~+/=-]+"#,
+        ] {
+            sanitized = sanitized.replacingOccurrences(
+                of: pattern,
+                with: "[redacted]",
+                options: .regularExpression
+            )
+        }
+        sanitized = sanitized
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        guard !sanitized.isEmpty else { return nil }
+        return String(sanitized.prefix(512)) + (sanitized.count > 512 ? "..." : "")
     }
 }
 
@@ -45,13 +85,20 @@ final class FusionClient: ObservableObject {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
-    init(host: String = "127.0.0.1", port: Int = 11435, apiKey: String? = nil) {
+    init(
+        host: String = "127.0.0.1",
+        port: Int = 11435,
+        apiKey: String? = nil,
+        sessionConfiguration: URLSessionConfiguration? = nil
+    ) {
         self.host = host
         self.port = port
         self.apiKey = apiKey
 
-        let cfg = URLSessionConfiguration.default
-        cfg.httpCookieStorage = HTTPCookieStorage.shared
+        let cfg = sessionConfiguration ?? URLSessionConfiguration.default
+        if sessionConfiguration == nil {
+            cfg.httpCookieStorage = HTTPCookieStorage.shared
+        }
         cfg.httpShouldSetCookies = true
         cfg.httpCookieAcceptPolicy = .always
         cfg.timeoutIntervalForRequest = 15
@@ -74,6 +121,29 @@ final class FusionClient: ObservableObject {
     }
 
     // MARK: - Endpoints
+
+    func authenticate() async throws {
+        guard let apiKey, !apiKey.isEmpty else { throw FusionClientError.unauthenticated }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = port
+        components.path = "/admin/api/global-settings"
+        guard let url = components.url else { throw FusionClientError.invalidURL }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw FusionClientError.invalidResponse }
+        guard 200..<300 ~= http.statusCode else {
+            throw FusionClientError.http(status: http.statusCode, body: String(data: data, encoding: .utf8))
+        }
+        NSLog("FusionMLX: direct bearer authentication succeeded")
+    }
 
     func getGlobalSettings() async throws -> GlobalSettingsDTO {
         try await get("/admin/api/global-settings")
@@ -592,6 +662,77 @@ final class FusionClient: ObservableObject {
         }
     }
 
+    // MARK: - Operations and real eval
+
+    func getOperations(limit: Int = 100) async throws -> OperationsDTO {
+        try await get(AdminAPI.operations, query: [
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+    }
+
+    func getMemoryLimits() async throws -> MemoryLimitsDTO {
+        try await get(AdminAPI.memoryLimits)
+    }
+
+    func listEvalQuantVariants(model: String) async throws -> EvalQuantVariantsResponse {
+        try await get(AdminAPI.evalQuantVariants, query: [URLQueryItem(name: "model", value: model)])
+    }
+
+    func listEvalJobs() async throws -> [EvalJobDTO] {
+        let response: EvalJobListResponse = try await get(AdminAPI.evalJobs)
+        return response.jobs
+    }
+
+    func startEvalJob(_ body: EvalJobRequest) async throws -> CreateEvalJobResponse {
+        try await post(AdminAPI.evalJobs, body: body)
+    }
+
+    func cancelEvalJob(id: String) async throws -> EvalJobDTO {
+        try await postEmpty(AdminAPI.evalJobCancel(id))
+    }
+
+    // MARK: - Live multi-LoRA and prefix pins
+
+    func listHotAdapters() async throws -> [HotAdapterDTO] {
+        let response: HotAdapterListResponse = try await get(AdminAPI.hotAdapters)
+        return response.adapters
+    }
+
+    func registerHotAdapter(_ body: RegisterHotAdapterRequest) async throws -> HotAdapterDTO {
+        try await post(AdminAPI.hotAdapters, body: body)
+    }
+
+    func activateHotAdapter(
+        id: String,
+        body: ActivateHotAdapterRequest
+    ) async throws -> HotAdapterDTO {
+        try await post(AdminAPI.hotAdapterActivate(id), body: body)
+    }
+
+    func retireHotAdapter(
+        id: String,
+        body: AdapterLeaseRequest? = nil
+    ) async throws -> HotAdapterDTO {
+        try await post(AdminAPI.hotAdapterRetire(id), body: body ?? AdapterLeaseRequest())
+    }
+
+    func releasePrefixPin(_ body: ReleasePrefixPinRequest) async throws -> ReleasePrefixPinResponse {
+        try await deleteWithBody(AdminAPI.prefixCachePins, body: body)
+    }
+
+    func listCanvasGraphs() async throws -> [CanvasGraphSummary] {
+        try await get("/admin/api/canvas/graphs")
+    }
+
+    func saveCanvasGraph(data: Data) async throws -> CanvasGraphMutationResponse {
+        let response = try await requestData("POST", path: "/admin/api/canvas/graphs", body: data)
+        return try decoder.decode(CanvasGraphMutationResponse.self, from: response)
+    }
+
+    func loadCanvasGraph(id: String) async throws -> Data {
+        try await requestData("GET", path: "/admin/api/canvas/graphs/\(id)", body: nil)
+    }
+
     // MARK: - Core request
 
     // internal so MigrationClient extension can call them
@@ -617,12 +758,43 @@ final class FusionClient: ObservableObject {
         try await request("DELETE", path: path, body: nil)
     }
 
-    /// DELETE with a JSON body. The /admin/api/sub-keys endpoint is the
-    /// only caller — the server reads `key` from the request body rather
-    /// than the URL.
+    /// DELETE with a JSON body. Sub-key deletion and prefix-pin release use
+    /// named fields in the request body rather than unencoded URL paths.
     private func deleteWithBody<U: Encodable, T: Decodable>(_ path: String, body: U) async throws -> T {
         let data = try encoder.encode(body)
         return try await request("DELETE", path: path, body: data)
+    }
+
+    private func requestData(
+        _ method: String,
+        path: String,
+        body: Data?,
+        isRetry: Bool = false
+    ) async throws -> Data {
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = port
+        components.path = path
+        guard let url = components.url else { throw FusionClientError.invalidURL }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+        }
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw FusionClientError.invalidResponse }
+        if http.statusCode == 401, !isRetry {
+            guard let key = apiKey, !key.isEmpty else { throw FusionClientError.unauthenticated }
+            try await login(apiKey: key)
+            return try await requestData(method, path: path, body: body, isRetry: true)
+        }
+        guard 200..<300 ~= http.statusCode else {
+            throw FusionClientError.http(status: http.statusCode, body: String(data: data, encoding: .utf8))
+        }
+        return data
     }
 
     private func request<T: Decodable>(

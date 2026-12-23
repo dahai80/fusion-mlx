@@ -122,7 +122,10 @@ def _async_store_cache_worker(
     extra_key_token_start: int | None,
     extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None,
     prefix_id: str | None = None,
+    cache_namespace: str = "default",
+    prefix_role: str = "system",
     tenant_id: str | None = None,
+    prefix_tokens: int | None = None,
 ) -> None:
     """Run store_cache + paged_cache cleanup off the inference thread.
 
@@ -177,21 +180,80 @@ def _async_store_cache_worker(
             extra_keys=extra_keys,
             extra_key_token_start=extra_key_token_start,
             extra_key_ranges=extra_key_ranges,
+            cache_namespace=cache_namespace,
             **_tenant_cache_kwargs_for(self.block_aware_cache, tenant_id),
         )
         if block_table is None and self.paged_cache_manager is not None:
             block_table = self.paged_cache_manager.get_block_table(request_id)
+        original_block_ids = None
+        original_generation = None
+        pinned_retained_blocks = None
         if prefix_id and block_table is not None:
-            pin = getattr(self.block_aware_cache, "pin_prefix", None)
-            if callable(pin):
-                if pin(prefix_id, block_table):
+            # The pin owns one additional reference for each shared block;
+            # request cleanup still releases every original table reference.
+            original_block_ids = list(block_table.block_ids)
+            original_generation = getattr(block_table, "generation", None)
+            named_pin = getattr(self.block_aware_cache, "pin_named_prefix", None)
+            whole_pin = getattr(self.block_aware_cache, "pin_prefix", None)
+            if prefix_tokens and callable(named_pin):
+                # #1983: partial shared-prefix pin with block claim ownership.
+                if named_pin(
+                    prefix_id,
+                    block_table,
+                    cache_namespace=cache_namespace,
+                    prefix_role=prefix_role,
+                    prefix_tokens=prefix_tokens,
+                    tokens=token_sequence_to_store,
+                    extra_keys=extra_keys,
+                    extra_key_token_start=extra_key_token_start,
+                    extra_key_ranges=extra_key_ranges,
+                ):
+                    request = self.requests.get(request_id)
+                    if request is not None:
+                        request.prefix_id = prefix_id
+                    # The pin's truncate_table_for_eviction already released
+                    # the tail claims (blocks beyond the retained shared
+                    # head). Releasing the full pre-pin list here would
+                    # decrement those tail blocks a second time — and since
+                    # the store worker runs off the inference thread, the
+                    # executor can recycle a ref-0 tail block in between
+                    # and we would drop the NEW owner's reference (silent
+                    # ref underflow / KV corruption). Release only the
+                    # retained head, whose table claim the pin kept.
+                    pinned_retained_blocks = (
+                        prefix_tokens // self.paged_cache_manager.block_size
+                    )
+                else:
+                    logger.warning("prefix pin failed for request %s", request_id)
+            elif callable(whole_pin):
+                # Whole-table pin for requests without a named shared boundary.
+                if whole_pin(
+                    prefix_id,
+                    block_table,
+                    cache_namespace=cache_namespace,
+                    prefix_role=prefix_role,
+                ):
                     request = self.requests.get(request_id)
                     if request is not None:
                         request.prefix_id = prefix_id
                 else:
                     logger.warning("prefix pin failed for request %s", request_id)
         if block_table and self.paged_cache_manager is not None:
-            self.paged_cache_manager.release_for_eviction(block_table.block_ids)
+            release_ids = (
+                original_block_ids
+                if original_block_ids is not None
+                else list(block_table.block_ids)
+            )
+            if pinned_retained_blocks is not None:
+                release_ids = release_ids[:pinned_retained_blocks]
+            self.paged_cache_manager.release_for_eviction(
+                list(release_ids),
+                generation=(
+                    original_generation
+                    if original_block_ids is not None
+                    else getattr(block_table, "generation", None)
+                ),
+            )
         if self.block_aware_cache is not None:
             # release_for_eviction already decremented refs to 0; the cached
             # blocks must stay in the hash index for future prefix reuse.
@@ -676,10 +738,12 @@ def _align_minimax_m3_partial_cache_to_prefill_step(
 
     dropped_block_ids = block_table.block_ids[target_block_count:]
     if self.paged_cache_manager is not None:
-        for block_id in dropped_block_ids:
-            self.paged_cache_manager.free_block(block_id)
-    block_table.block_ids = block_table.block_ids[:target_block_count]
-    block_table.num_tokens = aligned_tokens
+        self.paged_cache_manager.truncate_table_for_eviction(
+            block_table, target_block_count, aligned_tokens
+        )
+    else:
+        block_table.block_ids = block_table.block_ids[:target_block_count]
+        block_table.num_tokens = aligned_tokens
 
     logger.debug(
         "MiniMax M3 partial cache aligned for %s: trimmed %d tokens, "

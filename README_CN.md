@@ -60,7 +60,7 @@ Ollama / vLLM 的直接替代 -- 基于 MLX 原生运行在 Metal 上
 
 - **9 种推理引擎** - LLM、VLM、Embedding、Reranker、STT、TTS、STS、ImageGen (Flux 2)、VideoGen (LTX-2、Wan2、SkyReels-V3)
 - **OpenAI + Anthropic 双协议** - 一个服务同时支持两套 API，完全兼容
-- **Continuous batching** - 类 vLLM 调度器，支持 chunked prefill、抢占式调度、优先级队列
+- **Continuous batching** - 类 vLLM 调度器，支持 chunked prefill、抢占式调度、优先级队列；兼容模型上的长 prefill 默认使用 decode 优先混合前向，先预留 decode 容量再分配 prefill token
 - **Speculative decoding** - SuffixDecoding、DFlash、DSpark、MTP、VLM MTP（2–5× 加速生成）
 - **TurboQuant KV** - 4-bit KV cache 量化，内存访问量降低约 4 倍
 - **40+ 量化格式** - GGUF (Q2_K -> Q8_0)、Imatrix (IQ1_M -> IQ4_XS)、TurboQuant (TQ1_0/TQ2_0)、MLX (mxfp4/mxfp8/6bit/4bit/8bit/F16/BF16/F32)
@@ -194,6 +194,9 @@ pip install -e .
 - 一键启动模型和服务控制
 - 量化模式切换：**oQ Online**（基于灵敏度）/ **MLX Recipe**（预调优方案）
 - 吞吐量和精度基准测试
+- **真实权重评估**：持久化 PPL 任务，支持量化变体选择、租约状态展示与脱敏历史记录
+- **微调租约快照**：只读展示服务器持有的租约状态
+- **智能体画布**：原生承载 Web 图编辑器，通过真实画布桥接与共享认证会话保存/加载
 - 自动更新
 - 模型管理和下载
 - 菜单栏实时服务状态

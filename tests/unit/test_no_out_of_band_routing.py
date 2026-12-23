@@ -111,7 +111,15 @@ ROUTING_WRITE_ALLOWED_LOCATIONS: dict[str, frozenset[str]] = {
 ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
     {
         "FUSION_MLX_DISABLE_VERSION_CHECK",  # opt-out of version check
+        # Managed child one-time credential handoff path, not a key value.
+        # Read by server.py during first-run authentication bootstrap only.
+        "FUSION_MLX_BOOTSTRAP_AUTH_FILE",
         "FUSION_MLX_PROFILE_VERBOSE",  # debug verbosity for profile logs
+        # #1983: named-prefix retention budgets. These cap retained pin
+        # counts/blocks/tokens; they never affect model or request routing.
+        "FUSION_MLX_NAMED_PREFIX_MAX_PINS",
+        "FUSION_MLX_NAMED_PREFIX_MAX_BLOCKS",
+        "FUSION_MLX_NAMED_PREFIX_MAX_TOKENS",
         # #1959: shm routing snapshot publisher knobs (on/off + cadence ms).
         # Telemetry-export toggles, not routing: which model loads or which
         # parser fires never changes. Read by
@@ -163,6 +171,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # settings.json memory tier does; which model loads or which parser
         # fires never changes.
         "FUSION_MLX_WIRED_LIMIT_MB",
+        # #2037: mixed prefill/decode scheduling kill switch (sched_batch).
+        # Execution-path on/off toggle, not routing: it only disables the
+        # decode-prioritized mixed merge (falling back to the sequential
+        # path); which model loads or which parser fires never changes.
+        "FUSION_MLX_MIXED_PREFILL_DECODE",
         # #1930: fail-fast margin below the kernel iogpu.wired_limit_mb cap
         # (memory_enforcer.py). Memory-tuning knob, not routing: it trades
         # over-limit abort margin for reachability on dedicated long-context

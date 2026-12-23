@@ -207,7 +207,7 @@ Point any OpenAI-compatible agent at `http://127.0.0.1:11434/v1` (Bearer = your 
 
 - **9 engine types** - LLM, VLM, Embedding, Reranker, STT, TTS, STS, ImageGen (Flux 2), VideoGen (LTX-2, Wan2, SkyReels-V3)
 - **OpenAI + Anthropic API** - one server, two API flavors, fully compatible
-- **Continuous batching** - vLLM-style scheduler with chunked prefill, preemption, priority queues
+- **Continuous batching** - vLLM-style scheduler with chunked prefill, preemption, priority queues; compatible long prefills share decode-prioritized mixed forwards by default, reserving decode capacity before prefill tokens
 - **Speculative decoding** - SuffixDecoding, DFlash, DSpark, MTP, VLM MTP, Eagle3 (2–5× faster generation). Published production routing benchmark: 45.7k real routing decisions over 61 days with per-strategy acceptance rates — [docs/benchmarks/spec-route-benchmark.md](docs/benchmarks/spec-route-benchmark.md)
 - **Inkling-2 loop-architecture serving (oMLX-layout backend)** - raw oQ checkpoint loading (no conversion pass), block-level markov-chain drafter with per-depth compiled chains (shallow cycles never pay dead draft steps), per-request state reset, row-exact verify with bit-exact proposal validation, and adaptive depth policy with a time-aware circuit breaker. See [Inkling-2 serving](#inkling-2-loop-architecture-serving)
 - **Serve robustness under memory pressure and co-tenancy** - optional wired-memory floor (`FUSION_MLX_WIRED_LIMIT_MB`) keeps weights immune to the macOS compressor across idle windows; optional GPU heartbeat (`FUSION_MLX_GPU_HEARTBEAT_S`) keeps Metal resources resident when another GPU process runs between requests; per-session spec telemetry harvest (`spec_session_summary` cycles/accept/proposed)
@@ -1142,7 +1142,9 @@ Native SwiftUI app with menu bar integration:
 
 - One-click model launch and server control
 - Quantization mode toggle: **oQ Online** (sensitivity-based) / **MLX Recipe** (pre-tuned plans)
-- **Fine-Tune screen** - LoRA / DORA training with advanced config, live progress, adapter management
+- **Fine-Tune screen** - LoRA / DORA training with advanced config, live progress, adapter management, read-only lease snapshots
+- **Real-weight evaluation** - durable PPL jobs with quant-variant picker, lease display and sanitized result history
+- **Agent Canvas** - native host for the web graph editor; save/load through the real canvas bridge with the shared authenticated session
 - Throughput & accuracy benchmarking
 - Auto-update from GitHub Releases
 - Model management and downloads
@@ -1393,7 +1395,7 @@ curl -N http://localhost:11434/admin/api/fine-tune/grpo/jobs/{job_id}/stream
 | `learning_rate` | 1e-5 | AdamW learning rate (LoRA params only) |
 | `lora_layers` | 16 | Number of layers to convert to LoRA |
 | `lora_rank` | 8 | LoRA rank |
-| `lora_alpha` | 16.0 | LoRA scale (alpha) |
+| `lora_alpha` | 16.0 | LoRA alpha (HF convention; effective scale = alpha / lora_rank) |
 | `lora_dropout` | 0.0 | LoRA dropout |
 | `max_completion_len` | 64 | Max tokens sampled per completion |
 | `clip_ratio` | 0.2 | PPO ratio clip |
@@ -1452,7 +1454,7 @@ curl -N http://localhost:11434/admin/api/fine-tune/dpo/jobs/{job_id}/stream
 | `learning_rate` | 1e-5 | AdamW learning rate (LoRA params only) |
 | `lora_layers` | 16 | Number of layers to convert to LoRA |
 | `lora_rank` | 8 | LoRA rank |
-| `lora_alpha` | 16.0 | LoRA scale (alpha) |
+| `lora_alpha` | 16.0 | LoRA alpha (HF convention; effective scale = alpha / lora_rank) |
 | `lora_dropout` | 0.0 | LoRA dropout |
 | `beta` | 0.1 | DPO temperature (ignored by ORPO) |
 | `lambda_odds` | 1.0 | ORPO odds-ratio penalty weight (ignored by DPO) |
@@ -2121,6 +2123,33 @@ FUSION_MLX_BOUNDARY_PREFIX_MAX_BYTES=53687091200 fusion-mlx serve --model <model
 > and warm-start eligible requests log `Prefix snapshot warm-start for <id>:
 > recovered N tokens in M blocks`. Config fields `boundary_prefix_persist` /
 > `boundary_prefix_max_bytes` live on `SchedulerConfig`.
+
+#### Named cross-role prefix pins (#1983)
+
+Pass `prefix_id` and `prefix_tokens` together on `/v1/chat/completions` to
+retain that request's shared prompt blocks under a caller-defined tag and reuse
+them in later requests with the same tag. `prefix_tokens` must be positive, no
+greater than the tokenized prompt, and aligned to the model's cache block size;
+a non-aligned request completes normally but its named pin is rejected rather
+than rounded across a role boundary. The ID must contain a non-whitespace
+character and at most 256 characters. Tagged reuse requires identical token
+content (and VLM cache keys where applicable); changing content under an
+existing ID does not replace its pin. Tagged reuse is reported separately from
+automatic cache hits as `usage.prefix_cache_hit`, `usage.cached_prefix_tokens`,
+and `usage.prefix_id`; it does not change `usage.total_tokens`. Release a pin
+with the admin-guarded `DELETE /admin/api/prefix-cache/pins` request body
+`{"prefix_id": "..."}`. Clearing the model cache also discards its named pins.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `FUSION_MLX_NAMED_PREFIX_MAX_PINS` | `128` | Maximum distinct retained prefix IDs per cache. `0` disables new named pins. |
+| `FUSION_MLX_NAMED_PREFIX_MAX_BLOCKS` | `4096` | Maximum paged blocks retained by all named pins. `0` disables new named pins. |
+| `FUSION_MLX_NAMED_PREFIX_MAX_TOKENS` | `1048576` | Maximum token count retained by all named pins. `0` disables new named pins. |
+
+Pin requests exceeding any budget fail without acquiring block references;
+repeating an existing ID is idempotent. Invalid or negative environment values
+warn and use the default. These budgets bound pinned references, not the
+ordinary automatic prefix cache.
 
 ### Model-load admission & KV headroom (#355)
 

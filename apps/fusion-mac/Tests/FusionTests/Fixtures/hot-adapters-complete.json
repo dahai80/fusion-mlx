@@ -1,0 +1,24 @@
+{
+  "adapters": [
+    {
+      "adapter_id": "canary",
+      "adapter_path": "/Users/test/adapters/canary",
+      "base_model": "test-model",
+      "traffic_share": 0.0,
+      "state": "registered",
+      "registered_at": 100.0,
+      "activated_at": null,
+      "retired_at": null
+    },
+    {
+      "adapter_id": "live",
+      "adapter_path": "/Users/test/adapters/live",
+      "base_model": "test-model",
+      "traffic_share": 0.25,
+      "state": "active",
+      "registered_at": 100.0,
+      "activated_at": 101.0,
+      "retired_at": null
+    }
+  ]
+}

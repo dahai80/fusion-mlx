@@ -159,7 +159,7 @@ def test_step_gate_hooks_progress_callback(fresh_manager, monkeypatch):
 
     called = {"n": 0}
 
-    def fake_gate(job_id):
+    def fake_gate(job_id, step=None):
         called["n"] += 1
 
     monkeypatch.setattr("fusion_mlx.admin.memory_lease.gate_for_job", fake_gate)

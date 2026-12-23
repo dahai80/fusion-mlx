@@ -14,6 +14,7 @@ def _make_self(max_attempts: int) -> SimpleNamespace:
         _stale_reschedule_counts={},
         config=SimpleNamespace(stale_reschedule_max_attempts=max_attempts),
         _step_counter=0,
+        _prefix_cache_prepared=set(),
         finished_req_ids=set(),
         requests={},
         waiting=deque(),
@@ -53,6 +54,20 @@ def test_under_budget_reschedules_and_tracks_attempts() -> None:
         assert "r1" not in s.finished_req_ids
         s.waiting.clear()
         out.outputs.clear()
+
+
+def test_reschedule_resets_tagged_prefix_accounting() -> None:
+    s = _make_self(max_attempts=3)
+    req = _make_req("r1")
+    req.prefix_id = "spec-hash"
+    req.cached_prefix_tokens = 96
+    s.requests["r1"] = req
+    s._prefix_cache_prepared.add("r1")
+    out = SimpleNamespace(outputs=[])
+
+    _stale_reschedule_zero_output(s, "r1", req, out)
+    assert req.cached_prefix_tokens == 0
+    assert "r1" not in s._prefix_cache_prepared
 
 
 def test_at_budget_fails_visibly_with_abort() -> None:

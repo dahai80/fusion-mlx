@@ -1,0 +1,390 @@
+2026-12-21 21:13:24,281 - fusion_mlx.model_auto_config.core - INFO - [-] - Auto-detected model family 'qwen3' → tool_call_parser=hermes, reasoning_parser=qwen3, is_hybrid=False, supports_spec_decode=True, model_family=qwen3
+2026-12-21 21:13:24,282 - fusion_mlx.cli_serve.serve_command - INFO - [-] - Auto-configured --tool-call-parser hermes
+2026-12-21 21:13:24,282 - fusion_mlx.cli_serve.serve_command - INFO - [-] - Auto-configured --reasoning-parser qwen3
+2026-12-21 21:13:24,282 - fusion_mlx.config - INFO - [-] - max_waiting defaulted to 1024 (4x max_num_seqs, min 32)
+2026-12-21 21:13:24,282 - fusion_mlx.config - INFO - [-] - auto MemoryTier=AGGRESSIVE (ram=128.0 GB)
+2026-12-21 21:13:24,282 - fusion_mlx._cli_base - INFO - [-] - memory tier auto-detected: aggressive
+2026-12-21 21:13:24,288 - fusion_mlx.middleware.auth - INFO - [-] - Configuring rate limiter: rpm=0 enabled=False
+2026-12-21 21:13:24,288 - fusion_mlx.cli_serve.serve_command - INFO - [-] - Reasoning parser enabled: qwen3
+2026-12-21 21:13:24,289 - fusion_mlx.kv_cache_dtype - INFO - [-] - KV cache dtype: int4 — Defaulting to int4 (memory-bandwidth-bound on M-series); model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 not in safelist
+2026-12-21 21:13:24,289 - fusion_mlx.config - INFO - [-] - max_waiting defaulted to 1024 (4x max_num_seqs, min 32)
+2026-12-21 21:13:24,289 - fusion_mlx.cli_serve.serve_command - INFO - [-] - scheduler config: single source published (max_num_seqs=256, ssd_dir=None, hot_cache_max=0)
+2026-12-21 21:13:24,290 - fusion_mlx.server - INFO - [-] - scheduler config published to singleton: ssd_dir=None hot_cache_max=0 max_num_seqs=256
+2026-12-21 21:13:24,298 - fusion_mlx.hardware.apple - INFO - [-] - chip_tier=full (brand=Apple M5 Max)
+2026-12-21 21:13:24,298 - fusion_mlx.profile - INFO - [-] - hardware auto-detect: ram_gb=128.0 chip_tier=full
+2026-12-21 21:13:24,298 - fusion_mlx.profile - INFO - [-] - profile auto-selected from hardware: standard
+2026-12-21 21:13:24,298 - fusion_mlx.profile - INFO - [-] - profile resolved: profile=standard enabled_modalities=[audio,bench,distributed,embedding,llm,mcp,ner,ocr,reranker,threed,tools,vlm] disabled=[agent,image,multitenant,video] spec_decode_default=True is_turbo=False
+2026-12-21 21:13:24,299 - fusion_mlx.server - INFO - [-] - File logging enabled: /Users/dahai/.fusion-mlx/logs/server.log
+2026-12-21 21:13:24,299 - fusion_mlx.server - INFO - [-] - auth: effective api_key source=cli configured=True
+2026-12-21 21:13:24,299 - fusion_mlx.middleware.auth - INFO - [-] - auth: strict mode enabled — startup fails without an API key, anonymous override rejected
+2026-12-21 21:13:24,299 - fusion_mlx.middleware.body_depth - INFO - [-] - Installing RequestBodyDepthMiddleware (default cap=64)
+2026-12-21 21:13:24,300 - fusion_mlx.middleware.body_size - INFO - [-] - Installing RequestBodyLimitMiddleware
+2026-12-21 21:13:24,300 - fusion_mlx.middleware.auth_precheck - INFO - [-] - Installing AuthPrecheckMiddleware (ENG-08)
+2026-12-21 21:13:24,300 - fusion_mlx.middleware.route_guard - INFO - [-] - [route_guard] standalone mode — warn-only (no gateway contract configured; direct OpenAI-compatible clients pass). Set FUSION_ROUTE_TOKEN / FUSION_TENANT_ISOLATION for gateway enforce, or FUSION_ROUTE_ENFORCE=true to force enforce.
+2026-12-21 21:13:24,300 - fusion_mlx.middleware.internal_key - INFO - [-] - [internal_key] warn-only mode (no key configured) — set FUSION_MLX_INTERNAL_KEY or /Users/dahai/.fusion-mlx/config/mlx-internal-key (0600) to enforce
+2026-12-21 21:13:24,300 - fusion_mlx.exception_handlers - INFO - [-] - Installing fusion-mlx exception handlers
+2026-12-21 21:13:24,360 - fusion_mlx.server - INFO - [-] - R-7 profile 'standard': mounted 38 routes [admission,ollama,openai,anthropic,responses,audio,mcp,convert,watermark,layered_quantize,distributed,recommend,bench,harness,recommend_batch,spec,embeddings,rerank,ner,ocr,threed,reasoning,sessions,health_probe,health,health_admin,metrics,parity,responses_store,cache,gc,config_reload,runtime_config,admin,cluster,decisions,shell_module,score], skipped 5 [images(modality=image),images_sr(modality=image),videos(modality=video),openclaw(modality=agent),agent(modality=agent)]
+2026-12-21 21:13:24,360 - fusion_mlx.web_static - INFO - [-] - web dist not present at /Users/dahai/fusion/fusion-mlx/.worktrees/2037-mixed-prefill-decode/web/dist — '/' serves JSON probe
+W1221 21:13:25.688000 99811 torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+2026-12-21 21:13:25,730 - fusion_mlx._mlx_compat - INFO - [-] - fusion-mlx compat: device Device(gpu, 0) supports thread-local streams (no shim).
+2026-12-21 21:13:25,732 - fusion_mlx.gui_compat.mlx_integration - INFO - [-] - Applied Gemma VLM bias patch (development mode, robust)
+2026-12-21 21:13:25,743 - fusion_mlx.middleware.auth_audit - INFO - [-] - auth audit: every non-exempt route enforces an API key (exempt: /, /docs, /docs/oauth2-redirect, /favicon.ico, /health, /health/ready, /healthz, /livez, /openapi.json, /readyz, /redoc)
+2026-12-21 21:13:25,743 - fusion_mlx.server - INFO - [-] - load_model: staged single model /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (resolved=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, served=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192)
+INFO:     Started server process [99811]
+INFO:     Waiting for application startup.
+2026-12-21 21:13:25,762 - fusion_mlx.server - INFO - [-] - fusion-mlx starting up...
+2026-12-21 21:13:25,762 - fusion_mlx.server - INFO - [-] - telemetry consent: enabled=False source=default (no consent recorded)
+2026-12-21 21:13:25,796 - fusion_mlx.pool.memory_enforcer - INFO - [-] - Metal wired limit raised: 0.0GB -> 102.4GB (target=102.4GB, enforcer_ceiling=96.0GB, iogpu sysctl cap=128.0GB)
+mx.metal.set_cache_limit is deprecated and will be removed in a future version. Use mx.set_cache_limit instead.
+2026-12-21 21:13:25,797 - fusion_mlx.pool.memory_enforcer - INFO - [-] - MLX metal cache limit set to 64.0GB (working_set=128.0GB fraction=0.5)
+2026-12-21 21:13:25,797 - fusion_mlx.pool.memory_enforcer - INFO - [-] - Process memory enforcer started (tier=aggressive, ceiling=96.0GB, interval=1.0s)
+2026-12-21 21:13:25,797 - fusion_mlx.admission - INFO - [-] - heavy admission gate configured: line=0.85 enabled=True
+2026-12-21 21:13:25,797 - fusion_mlx.server - INFO - [-] - Tier budgets wired: P0=0.0GB P1=0.0GB (0=unbounded)
+2026-12-21 21:13:25,797 - fusion_mlx.routes_internal.route_snapshot - INFO - [-] - route snapshot disabled by env
+2026-12-21 21:13:25,801 - fusion_mlx.model_settings - INFO - [-] - Loaded settings for 50 models
+2026-12-21 21:13:25,801 - fusion_mlx.server - INFO - [-] - ModelSettingsManager initialized at /Users/dahai/.fusion-mlx
+2026-12-21 21:13:25,802 - fusion_mlx.api._concurrency - INFO - [-] - request concurrency semaphore initialized: max=1024 (env=False)
+2026-12-21 21:13:25,802 - fusion_mlx.mcp.config - INFO - [-] - No MCP config file found, checking for auto-discoverable servers
+2026-12-21 21:13:25,802 - fusion_mlx.server - INFO - [-] - MCP: no servers configured, MCP disabled
+2026-12-21 21:13:25,807 - fusion_mlx.training.service - INFO - [-] - Loaded 141 persisted jobs
+2026-12-21 21:13:25,856 - fusion_mlx.server - INFO - [-] - heavy admission gate: 7 training services registered as recheck targets
+2026-12-21 21:13:25,856 - fusion_mlx.server - INFO - [-] - Added /Users/dahai/.fusion-mlx/adapters to FUSION_LORA_ALLOWED_DIRS
+2026-12-21 21:13:25,857 - fusion_mlx.server - INFO - [-] - HFDownloader initialized with model_dir=/Users/dahai/.fusion-mlx/models
+2026-12-21 21:13:25,858 - fusion_mlx.server - INFO - [-] - oQ Quantizer initialized
+2026-12-21 21:13:25,858 - fusion_mlx.server - INFO - [-] - ModelScope SDK not installed, MS downloader disabled
+2026-12-21 21:13:25,859 - fusion_mlx.server - INFO - [-] - HF Uploader initialized
+2026-12-21 21:13:25,860 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,861 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen--Qwen3-8B (type: llm, engine: batched, size: 16.02GB)
+2026-12-21 21:13:25,861 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,862 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen3-0.6B-4bit-fused (type: llm, engine: batched, size: 0.33GB)
+2026-12-21 21:13:25,863 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen3.5-4B-bf16-src (type: vlm, engine: vlm, size: 9.11GB)
+2026-12-21 21:13:25,866 - fusion_mlx.pool.model_discovery - INFO - [-] - estimate_model_size: ltx2_5 alternative transformer dedup — dropped smaller variant (transformer-dev.safetensors, 20595222296 B) keeping larger (20595222296 B)
+2026-12-21 21:13:25,866 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: ltx-2.5-mlx-q8 (type: video, engine: video_gen, size: 44.19GB)
+2026-12-21 21:13:25,867 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: dspine-8b-b16 (type: draft, engine: draft, size: 2.42GB)
+2026-12-21 21:13:25,868 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-21 21:13:25,868 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: model (type: llm, engine: batched, size: 17.55GB)
+2026-12-21 21:13:25,870 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Kimi-Linear-48B-A3B-Instruct-4bit (type: llm, engine: batched, size: 27.03GB)
+2026-12-21 21:13:25,871 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Llama-3.1-8B-Instruct-4bit (type: llm, engine: batched, size: 4.42GB)
+2026-12-21 21:13:25,873 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Mistral-Nemo-Instruct-2407-4bit (type: llm, engine: batched, size: 6.74GB)
+2026-12-21 21:13:25,874 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.5-0.8B-8bit (type: vlm, engine: vlm, size: 0.98GB)
+2026-12-21 21:13:25,875 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--gemma-2-9b-it-4bit (type: llm, engine: batched, size: 5.08GB)
+2026-12-21 21:13:25,877 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,879 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,882 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-21 21:13:25,883 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-21 21:13:25,883 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Inkling-2-Mini-4bit (type: llm, engine: batched, size: 16.93GB)
+2026-12-21 21:13:25,884 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-21 21:13:25,885 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-21 21:13:25,886 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Inkling-2-Mini-oQ4e-mtp (type: llm, engine: batched, size: 16.47GB)
+2026-12-21 21:13:25,889 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Kimi-Linear-48B-A3B-Instruct-4bit (type: llm, engine: batched, size: 27.03GB)
+2026-12-21 21:13:25,891 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Llama-3.1-8B-Instruct-4bit (type: llm, engine: batched, size: 4.42GB)
+2026-12-21 21:13:25,894 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Llama-3.2-1B-Instruct-4bit (type: llm, engine: batched, size: 0.68GB)
+2026-12-21 21:13:25,896 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen2.5-VL-7B-Instruct-4bit (type: vlm, engine: vlm, size: 5.51GB)
+2026-12-21 21:13:25,897 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,898 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,898 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-0.6B-4bit (type: llm, engine: batched, size: 0.33GB)
+2026-12-21 21:13:25,899 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,900 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,901 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-0.6B-8bit (type: llm, engine: batched, size: 0.62GB)
+2026-12-21 21:13:25,902 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,902 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,903 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-32B-4bit (type: llm, engine: batched, size: 18.02GB)
+2026-12-21 21:13:25,904 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,905 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-21 21:13:25,905 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-8B-4bit (type: llm, engine: batched, size: 4.51GB)
+2026-12-21 21:13:25,908 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.5-0.8B-8bit (type: vlm, engine: vlm, size: 0.98GB)
+2026-12-21 21:13:25,910 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.5-0.8B-MLX-8bit (type: vlm, engine: vlm, size: 0.98GB)
+2026-12-21 21:13:25,913 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.8-27B-4bit (type: vlm, engine: vlm, size: 15.70GB)
+2026-12-21 21:13:25,915 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.8-27B-8bit (type: vlm, engine: vlm, size: 28.85GB)
+2026-12-21 21:13:25,922 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen4_moe' has a vision sub-config but mlx-vlm cannot load it yet — treating as LLM (text path)
+2026-12-21 21:13:25,923 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp (type: llm, engine: batched, size: 34.44GB)
+2026-12-21 21:13:25,924 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,924 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,924 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: office-grpo-r148-merged (type: llm, engine: batched, size: 2.31GB)
+2026-12-21 21:13:25,925 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,925 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,925 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: office-rft-rc53-merged (type: llm, engine: batched, size: 2.31GB)
+2026-12-21 21:13:25,926 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: omlx-staging-qwen38-27b-4bit (type: vlm, engine: vlm, size: 15.70GB)
+2026-12-21 21:13:25,927 - fusion_mlx.pool.model_discovery - ERROR - [-] - Failed to discover model qwen3.5-4b-4bit: No model weights found in /Users/dahai/.fusion-mlx/models/qwen3.5-4b-4bit
+2026-12-21 21:13:25,927 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,927 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,928 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: qwen3.5-4b-4bit-mtp (type: llm, engine: batched, size: 2.40GB)
+2026-12-21 21:13:25,928 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,928 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,928 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: qwen3.5-4b-4bit-mtp-real (type: llm, engine: batched, size: 2.40GB)
+2026-12-21 21:13:25,929 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,929 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,929 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: qwen3.5-4b-4bit-mtp-real2 (type: llm, engine: batched, size: 2.40GB)
+2026-12-21 21:13:25,930 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,930 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,930 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: sft_1795604536692_123e135b-20261125-190453 (type: llm, engine: batched, size: 2.31GB)
+2026-12-21 21:13:25,931 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,931 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,931 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: sft_1795604536692_123e135b-20261125-190533 (type: llm, engine: batched, size: 2.31GB)
+2026-12-21 21:13:25,932 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,932 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-21 21:13:25,932 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: sft_1795605347026_00eee724-20261125-191812 (type: llm, engine: batched, size: 2.31GB)
+2026-12-21 21:13:25,933 - fusion_mlx.pool.engine_pool - INFO - [-] - Discovered 32 models
+2026-12-21 21:13:25,933 - fusion_mlx.server - INFO - [-] - Discovered 32 models in ['/Users/dahai/.fusion-mlx/models']
+2026-12-21 21:13:25,933 - fusion_mlx.pool.engine_pool - INFO - [-] - resolve_hf_repo_id: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 -> mlx-community--Qwen3-8B-4bit (model_path match)
+2026-12-21 21:13:25,933 - fusion_mlx.server - INFO - [-] - Single-model target '/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192' is the registry entry 'mlx-community--Qwen3-8B-4bit' — reusing it (no duplicate engine), load path /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-21 21:13:25,933 - fusion_mlx.server - INFO - [-] - Loading single model: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (diffusion=False)
+2026-12-21 21:13:25,933 - fusion_mlx.server - INFO - [-] - text-only: force_text=True on single-model load — engine is BatchedEngine; vision requests will fail (set via --text-only/--no-mllm)
+2026-12-21 21:13:25,943 - fusion_mlx.patches.turboquant_attention - INFO - [-] - TurboQuant attention patch applied
+2026-12-21 21:13:25,943 - fusion_mlx.engines.batched - INFO - [-] - Loading model: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (trust_remote_code=False)
+2026-12-21 21:13:26,721 - fusion_mlx.fusion_takeover.config - INFO - [-] - FusionConfig.from_model_settings: fused_decode_enabled=False pool_enabled=False pool_num_blocks=256
+2026-12-21 21:13:26,722 - fusion_mlx.engines.batched - INFO - [-] - Model loaded in 0.8s | 4.3 GB | /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-21 21:13:26,991 - fusion_mlx.cache.paged_cache - INFO - [-] - PagedCacheManager initialized: block_size=64, initial_blocks=256, max_blocks=4096, max_tokens=262144
+2026-12-21 21:13:26,992 - fusion_mlx.cache.content_block_index - INFO - [-] - content block cache enabled: rope_base=1000000 scale=1.0 n_kv=8 head_dim=128
+2026-12-21 21:13:26,992 - fusion_mlx.memory_monitor - INFO - [-] - Model info set: 36 layers (36 KVCache), 8 KV heads, 32 Q heads, 128 head_dim, dtype=2
+2026-12-21 21:13:26,993 - fusion_mlx.cache.paged_ssd_cache - INFO - [-] - paged_ssd_cache hot_cache_only mode: in-memory LRU only, no disk backing (hot_cache_max_bytes=1073741824, block_size=64 tokens)
+2026-12-21 21:13:26,993 - fusion_mlx.cache.paged_cache - INFO - [-] - paged SSD cache manager connected to PagedCacheManager
+2026-12-21 21:13:26,994 - fusion_mlx.cache.prefix_cache - INFO - [-] - PagedSSDCacheManager connected to BlockAwarePrefixCache
+2026-12-21 21:13:26,994 - fusion_mlx.scheduler.sched_misc - INFO - [-] - pure-memory prefix cache enabled (#158): hot_cache_max=1.00 GB, block_size=64 tokens (no SSD dir; in-memory LRU)
+2026-12-21 21:13:26,994 - fusion_mlx.cache.tiered_cache - INFO - [-] - TieredCacheManager init: hot=PagedCacheManager, cold=PagedSSDCacheManager, demotion_threshold=85%, promotion=True
+2026-12-21 21:13:26,994 - fusion_mlx.scheduler.sched_misc - INFO - [-] - tiered cache: mounted (hot=PagedCacheManager, cold=PagedSSDCacheManager)
+2026-12-21 21:13:26,995 - fusion_mlx.cache.cache_rollback - INFO - [-] - cache-rollback: registered leaf 'paged_hot' (1 total)
+2026-12-21 21:13:26,995 - fusion_mlx.cache.cache_rollback - INFO - [-] - cache-rollback: registered leaf 'paged_ssd_cold' (2 total)
+2026-12-21 21:13:26,995 - fusion_mlx.cache.cache_rollback - INFO - [-] - cache-rollback: registered leaf 'prefix' (3 total)
+2026-12-21 21:13:26,995 - fusion_mlx.scheduler.sched_misc - INFO - [-] - cache-rollback: activated (3 leaves registered)
+2026-12-21 21:13:26,995 - fusion_mlx.scheduler.sched_init - INFO - [-] - paged SSD cache enabled: None, block_size=64, max_blocks=4096
+2026-12-21 21:13:26,997 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: resolved /Users/dahai/.fusion-mlx/models/mlx-community/Qwen3-0.6B-4bit to cache snapshot /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-0.6B-4bit/snapshots/73e3e38d981303bc594367cd910ea6eb48349da8
+2026-12-21 21:13:27,462 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: loaded /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-0.6B-4bit/snapshots/73e3e38d981303bc594367cd910ea6eb48349da8 in 0.5s, num_draft=3
+2026-12-21 21:13:27,465 - fusion_mlx.engine_core - INFO - [-] - Speculative decode: draft model enabled (/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-0.6B-4bit/snapshots/73e3e38d981303bc594367cd910ea6eb48349da8, method=draft_model, temp=0.0)
+2026-12-21 21:13:27,466 - fusion_mlx.engine_core - INFO - [-] - N-gram speculative decode: enabled (order=8, num_draft=16)
+2026-12-21 21:13:27,466 - fusion_mlx.engine_core - INFO - [-] - G2 llm watchdog started (timeout=300s)
+2026-12-21 21:13:27,466 - fusion_mlx.engine_core - INFO - [-] - Engine started
+2026-12-21 21:13:27,466 - fusion_mlx.engines.batched - INFO - [-] - N-gram spec disabled for /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (spec-decode=none, CLI master switch)
+2026-12-21 21:13:27,466 - fusion_mlx.engines.batched - WARNING - [-] - TurboQuant KV auto-enable DISABLED by FUSION_MLX_KV_TQ_DISABLE for /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (#1890: precision-sensitive runs can force fp16 KV)
+2026-12-21 21:13:27,466 - fusion_mlx.engines.batched - INFO - [-] - BatchedEngine loaded: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-21 21:13:27,467 - fusion_mlx.patches.turboquant_fused_rht_guard - INFO - [-] - TurboQuant dense-codec guard installed: RHT (Hadamard) rotation disabled for power-of-two head dims — vendored fused kernels dequantize with the dense matrix (broken roundtrip, #1230)
+2026-12-21 21:13:27,473 - fusion_mlx.patches.turboquant_fused_norm_guard - INFO - [-] - TurboQuant fused-norm guard installed: sg_norms scratch zero-filled in fused MSE quantize kernels (uninitialized threadgroup memory caused flaky NaN norms at head_dim < 256, fusion-lsa issue #32)
+2026-12-21 21:13:27,503 - fusion_mlx.engines.batched - INFO - [-] - prewarm: 1-token forward compiled in 37ms (model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192)
+2026-12-21 21:13:27,503 - fusion_mlx.pool.engine_pool - INFO - [-] - execution-identity: attached engine for mlx-community--Qwen3-8B-4bit generation=ujEImRWFfK7fF1B4TIZc9MMTG_1MWTSWdQ0eUSzfjFo
+2026-12-21 21:13:27,503 - fusion_mlx.pool.engine_pool - INFO - [-] - Registered entry 'mlx-community--Qwen3-8B-4bit' in pool (engine_type=batched)
+2026-12-21 21:13:27,503 - fusion_mlx.pool.engine_pool - INFO - [-] - execution-identity: attached engine for /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 generation=gKgy0KpwoNmdciGIjvl-SJCwOd5ySqKeGr6X5TYbFRM
+2026-12-21 21:13:27,503 - fusion_mlx.pool.engine_pool - INFO - [-] - pool: 2 resident engines share this GPU — external GPU contention warnings disabled
+2026-12-21 21:13:27,503 - fusion_mlx.pool.engine_pool - INFO - [-] - Registered entry '/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192' in pool (engine_type=batched)
+2026-12-21 21:13:27,503 - fusion_mlx.server - INFO - [-] - Single model registered: mlx-community--Qwen3-8B-4bit (engine=BatchedEngine)
+2026-12-21 21:13:27,516 - fusion_mlx.server - INFO - [-] - GUI database initialized
+2026-12-21 21:13:27,517 - fusion_mlx.server - INFO - [-] - fusion-mlx startup complete
+2026-12-21 21:13:27,517 - fusion_mlx.server - INFO - [-] - Effective config: chunked_prefill_tokens=2048 prefix_cache=True spec_decode=none kv_turboquant=False paged_ssd=False memory_tier=MemoryTier.AGGRESSIVE
+2026-12-21 21:13:27,517 - fusion_mlx.server - INFO - [-] - SIGHUP hot-reload handler installed
+2026-12-21 21:13:27,517 - mixed_prefill_decode_bench - INFO - [-] - isolated sequential control: fusion_mixed_fallback=True
+
+  🐆 Fusion-MLX
+  ─────────
+  Features: tools: hermes, reasoning: qwen3, auth: on, gc-control, profile: standard
+  Model: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+KV cache dtype: int4 — Defaulting to int4 (memory-bandwidth-bound on M-series); model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 not in safelist
+Mode: Continuous batching (for multiple concurrent users)
+Chunked prefill: 2048 tokens per step
+Stream interval: 1 tokens
+Memory-aware cache: 20% of RAM (index=radix)
+
+
+  Profile: standard  (modalities: 0 routes mounted, 0 skipped)
+    Spec decode: ON(default)
+    Memory tier: MemoryTier.AGGRESSIVE
+
+  Starting server on http://127.0.0.1:12435 (warming up — this can take a few seconds)
+
+BENCH_EFFECTIVE_CONFIG={"max_num_seqs": 256, "max_num_batched_tokens": 65536, "prefill_step_size": 2048, "chunked_prefill": true, "chunked_prefill_tokens": 2048, "enable_prefix_cache": true, "spec_decode": "none", "kv_cache_turboquant": false, "paged_cache_block_size": 64, "paged_ssd_cache_dir": null, "stream_interval": null, "mixed_scheduling": false, "sequential_control": "_fusion_mixed_fallback", "model": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192", "mlx_version": "0.32.4", "python": "3.12.16", "platform": "macOS-26.6.2-arm64-arm-64bit", "machine": "arm64", "engine_stream_interval": 1, "engine_model_name": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192", "runtime": {"engine_core": "BatchedEngine", "model": "Model", "turboquant_kv_bits": null, "ngram_spec_enabled": false, "mixed_fallback": false, "turboquant_auto_disable_env": "1"}}
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:12435 (Press CTRL+C to quit)
+INFO:     127.0.0.1:64316 - "GET /health/ready HTTP/1.1" 200 OK
+2026-12-21 21:13:28,043 - fusion_mlx.middleware.internal_key - WARNING - [-] - [internal_key] FUSION_MLX_INTERNAL_KEY not enforced (no key source configured) — requests are allowed; set the key to reject direct access
+2026-12-21 21:13:28,043 - fusion_mlx.middleware.route_guard - WARNING - [-] - [route_guard] missing X-Fusion-Route (warn-only) host=127.0.0.1 path=/v1/chat/completions
+2026-12-21 21:13:28,046 - fusion_mlx.api.openai._common - INFO - [88b0d5e39e87] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=8, temp=0.0, prompt='Reply with exactly: ready'
+2026-12-21 21:13:28,046 - fusion_mlx.fd_watchdog - INFO - [88b0d5e39e87] - fd watchdog: 23 open fds (limit=2048, ratio=1%) by_type={'other': 2, 'file': 11, 'pipe': 5, 'socket': 4, 'gone': 1}
+INFO:     127.0.0.1:64318 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-21 21:13:28,059 - fusion_mlx.engine_core - INFO - [88b0d5e39e87] - add_request: id=chatcmpl-84fd1f0e4a47, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nReply with exactly: ready', max_tokens=8
+2026-12-21 21:13:28,059 - fusion_mlx.engine_core - INFO - [88b0d5e39e87] - stream_outputs start: chatcmpl-84fd1f0e4a47
+2026-12-21 21:13:28,059 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - SCHED-TICK: waiting=1 running=0 prefilling=0 head=chatcmpl
+2026-12-21 21:13:28,060 - fusion_mlx.patches.mlx_lm_mtp.batch_generator - INFO - [-] - [mtp.chain] AWSD Phase A chain-of-K enabled, K=2
+2026-12-21 21:13:28,061 - fusion_mlx.scheduler.sched_admission - WARNING - [-] - Admission guard ACTIVATED: prefix hit-rate EMA 0.000 < floor 0.300 — cold-prefix admissions will be shed while the queue is deep (#1606)
+2026-12-21 21:13:28,061 - fusion_mlx.scheduler.sched_token - INFO - [-] - BatchGenerator: max_tokens=8, stop_tokens=[[151645]]
+2026-12-21 21:13:28,061 - fusion_mlx.scheduler.sched_token - INFO - [-] - sched_token: BatchGenerator built in 0.2ms (fused=False)
+2026-12-21 21:13:28,096 - fusion_mlx.scheduler.sched_token - INFO - [-] - Prompt processing progress: model=545dc4251c05440727734bcd94334791f6ab0192, processed=27, total=28
+2026-12-21 21:13:28,099 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - sched insert request=chatcmpl-84fd1f0e4a47 cache_type=KVCache off=27 ncache=36
+2026-12-21 21:13:28,130 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(2): pure_decode path (#1)
+2026-12-21 21:13:28,136 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=28 | completion_tokens=1 | cached_tokens=0 | ttft=0.07s | prompt_eval=2.5ms/token | completion_eval=6.7ms/token | prompt_tps=399.4 | completion_tps=148.5 | total=0.1s | queue_wait=0.00s | finish=stop
+2026-12-21 21:13:28,137 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-84fd1f0e4a47
+2026-12-21 21:13:28,137 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-84fd1f0e4a47 finished: stop, 1 tokens
+2026-12-21 21:13:28,137 - fusion_mlx.scheduler.sched_response - WARNING - [-] - Request chatcmpl-84fd1f0e4a47 stopped after 1 output token(s) (temperature=0, min_tokens=0) — likely near-tie greedy EOS at step 0 (#1690); set min_tokens to suppress
+2026-12-21 21:13:28,143 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.5ms/1, store_cache_main_boundary=0.0ms/1, store_cache_main_collect=0.0ms/1, store_cache_main_dispatch=1.1ms/1, store_cache_worker_sync=0.1ms/1
+2026-12-21 21:13:28,143 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(2): finished={'chatcmpl-84fd1f0e4a47'}
+2026-12-21 21:13:28,143 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-84fd1f0e4a47 state=completed completeness=exact sequence=1
+2026-12-21 21:13:28,143 - fusion_mlx.engine_core - INFO - [88b0d5e39e87] - stream_outputs done: chatcmpl-84fd1f0e4a47, finish=stop, tokens=1
+2026-12-21 21:13:28,143 - fusion_mlx.api.cache_usage - INFO - [88b0d5e39e87] - request-cache: request_id=chatcmpl-84fd1f0e4a47 model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=28 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=28 hit_ratio=0.0000 cache_source=none
+2026-12-21 21:13:34,218 - fusion_mlx.middleware.route_guard - WARNING - [-] - [route_guard] missing X-Fusion-Route (warn-only) host=127.0.0.1 path=/metrics
+2026-12-21 21:13:34,222 - fusion_mlx.cache.response_cache - INFO - [-] - Response cache initialized max_entries=256 ttl=3600s
+INFO:     127.0.0.1:64400 - "GET /metrics HTTP/1.1" 200 OK
+2026-12-21 21:13:34,229 - fusion_mlx.api.openai._common - INFO - [755ea0b2ad68] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=8, temp=0.0, prompt='Iteration 0: Summarize the following technical material in precise English.\n\nA control plane must reconcile desired stat'
+INFO:     127.0.0.1:64400 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-21 21:13:34,245 - fusion_mlx.engine_core - INFO - [755ea0b2ad68] - add_request: id=chatcmpl-a0bed9d5b245, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nIteration 0: Summarize th', max_tokens=8
+2026-12-21 21:13:34,246 - fusion_mlx.api.openai._common - INFO - [fe1570178a27] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=128, temp=0.0, prompt='Write a numbered list of twelve reliability practices for a local inference service. Include a short explanation for eve'
+INFO:     127.0.0.1:64401 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-21 21:13:34,247 - fusion_mlx.engine_core - INFO - [fe1570178a27] - add_request: id=chatcmpl-656769cce891, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nWrite a numbered list of ', max_tokens=128
+2026-12-21 21:13:34,261 - fusion_mlx.engine_core - INFO - [755ea0b2ad68] - stream_outputs start: chatcmpl-a0bed9d5b245
+2026-12-21 21:13:34,261 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=0 running=0 gen_uids=0
+2026-12-21 21:13:34,261 - fusion_mlx.engine_core - INFO - [fe1570178a27] - stream_outputs start: chatcmpl-656769cce891
+2026-12-21 21:13:34,261 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #1)
+2026-12-21 21:13:35,227 - fusion_mlx.scheduler.sched_token - INFO - [-] - Prompt processing progress: model=545dc4251c05440727734bcd94334791f6ab0192, processed=44, total=45
+2026-12-21 21:13:35,229 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - sched insert request=chatcmpl-656769cce891 cache_type=KVCache off=44 ncache=36
+2026-12-21 21:13:35,258 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:35,258 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #2)
+2026-12-21 21:13:36,422 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:36,422 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #3)
+2026-12-21 21:13:37,501 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:37,501 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #4)
+2026-12-21 21:13:38,565 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:38,565 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #5)
+2026-12-21 21:13:39,722 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:39,722 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #6)
+2026-12-21 21:13:40,675 - fusion_mlx.scheduler.sched_batch - INFO - [-] - batch insert request=chatcmpl-a0bed9d5b245 cache_type=KVCache off=11760 ncache=36
+2026-12-21 21:13:40,947 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=11761 | completion_tokens=8 | cached_tokens=0 | ttft=6.55s | prompt_eval=0.6ms/token | completion_eval=18.9ms/token | prompt_tps=1794.6 | completion_tps=60.6 | total=6.7s | queue_wait=0.02s | finish=length
+2026-12-21 21:13:40,947 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-a0bed9d5b245
+2026-12-21 21:13:40,947 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-a0bed9d5b245 finished: length, 8 tokens
+2026-12-21 21:13:40,970 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.5ms/2, store_cache_main_boundary=0.0ms/2, store_cache_main_collect=0.0ms/2, store_cache_main_dispatch=7.6ms/2, store_cache_worker_sync=0.4ms/2
+2026-12-21 21:13:40,970 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(20): finished={'chatcmpl-a0bed9d5b245'}
+2026-12-21 21:13:40,970 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-a0bed9d5b245 state=length_stopped completeness=exact sequence=1
+2026-12-21 21:13:40,974 - fusion_mlx.engine_core - INFO - [755ea0b2ad68] - stream_outputs done: chatcmpl-a0bed9d5b245, finish=length, tokens=8
+2026-12-21 21:13:40,974 - fusion_mlx.api.cache_usage - INFO - [755ea0b2ad68] - request-cache: request_id=chatcmpl-a0bed9d5b245 model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=11761 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=11761 hit_ratio=0.0000 cache_source=none
+2026-12-21 21:13:42,120 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=45 | completion_tokens=128 | cached_tokens=0 | ttft=0.14s | prompt_eval=3.0ms/token | completion_eval=54.0ms/token | prompt_tps=333.2 | completion_tps=18.7 | total=7.9s | queue_wait=0.01s | finish=length
+2026-12-21 21:13:42,121 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-656769cce891
+2026-12-21 21:13:42,121 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-656769cce891 finished: length, 128 tokens
+2026-12-21 21:13:42,124 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.5ms/3, store_cache_main_boundary=0.0ms/3, store_cache_main_collect=0.0ms/3, store_cache_main_dispatch=9.7ms/3, store_cache_worker_sync=0.4ms/2
+2026-12-21 21:13:42,124 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(134): finished={'chatcmpl-656769cce891'}
+2026-12-21 21:13:42,124 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-656769cce891 state=length_stopped completeness=exact sequence=1
+2026-12-21 21:13:42,125 - fusion_mlx.engine_core - INFO - [fe1570178a27] - stream_outputs done: chatcmpl-656769cce891, finish=length, tokens=128
+2026-12-21 21:13:42,125 - fusion_mlx.api.cache_usage - INFO - [fe1570178a27] - request-cache: request_id=chatcmpl-656769cce891 model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=45 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=45 hit_ratio=0.0000 cache_source=none
+INFO:     127.0.0.1:64400 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64400 - "GET /metrics HTTP/1.1" 200 OK
+2026-12-21 21:13:42,138 - fusion_mlx.api.openai._common - INFO - [09821c7e1afe] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=8, temp=0.0, prompt='Iteration 1: Summarize the following technical material in precise English.\n\nA control plane must reconcile desired stat'
+INFO:     127.0.0.1:64400 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-21 21:13:42,155 - fusion_mlx.api.openai._common - INFO - [b6817c5307f7] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=128, temp=0.0, prompt='Write a numbered list of twelve reliability practices for a local inference service. Include a short explanation for eve'
+2026-12-21 21:13:42,158 - fusion_mlx.engine_core - INFO - [09821c7e1afe] - add_request: id=chatcmpl-fde6c0c28544, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nIteration 1: Summarize th', max_tokens=8
+INFO:     127.0.0.1:64401 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-21 21:13:42,158 - fusion_mlx.engine_core - INFO - [b6817c5307f7] - add_request: id=chatcmpl-ccc032e4bd3f, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nWrite a numbered list of ', max_tokens=128
+2026-12-21 21:13:42,178 - fusion_mlx.engine_core - INFO - [09821c7e1afe] - stream_outputs start: chatcmpl-fde6c0c28544
+2026-12-21 21:13:42,178 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=0 running=0 gen_uids=0
+2026-12-21 21:13:42,178 - fusion_mlx.engine_core - INFO - [b6817c5307f7] - stream_outputs start: chatcmpl-ccc032e4bd3f
+2026-12-21 21:13:42,178 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #7)
+2026-12-21 21:13:42,178 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - SCHED-TICK: waiting=2 running=0 prefilling=0 head=chatcmpl
+2026-12-21 21:13:43,396 - fusion_mlx.scheduler.sched_token - INFO - [-] - Prompt processing progress: model=545dc4251c05440727734bcd94334791f6ab0192, processed=44, total=45
+2026-12-21 21:13:43,399 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - sched insert request=chatcmpl-ccc032e4bd3f cache_type=KVCache off=44 ncache=36
+2026-12-21 21:13:43,430 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:43,431 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #8)
+2026-12-21 21:13:44,360 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:44,360 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #9)
+2026-12-21 21:13:45,391 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:45,392 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #10)
+2026-12-21 21:13:46,495 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:46,499 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #11)
+2026-12-21 21:13:47,638 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:13:47,638 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #12)
+2026-12-21 21:13:48,567 - fusion_mlx.scheduler.sched_batch - INFO - [-] - batch insert request=chatcmpl-fde6c0c28544 cache_type=KVCache off=11760 ncache=36
+2026-12-21 21:13:48,836 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=11761 | completion_tokens=8 | cached_tokens=0 | ttft=6.52s | prompt_eval=0.6ms/token | completion_eval=19.2ms/token | prompt_tps=1803.0 | completion_tps=59.5 | total=6.7s | queue_wait=0.02s | finish=length
+2026-12-21 21:13:48,836 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-fde6c0c28544
+2026-12-21 21:13:48,837 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-fde6c0c28544 finished: length, 8 tokens
+2026-12-21 21:13:48,844 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.6ms/4, store_cache_main_boundary=0.0ms/4, store_cache_main_collect=0.1ms/4, store_cache_main_dispatch=16.4ms/4, store_cache_worker_sync=1.8ms/4
+2026-12-21 21:13:48,844 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(149): finished={'chatcmpl-fde6c0c28544'}
+2026-12-21 21:13:48,844 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-fde6c0c28544 state=length_stopped completeness=exact sequence=1
+2026-12-21 21:13:48,848 - fusion_mlx.engine_core - INFO - [09821c7e1afe] - stream_outputs done: chatcmpl-fde6c0c28544, finish=length, tokens=8
+2026-12-21 21:13:48,848 - fusion_mlx.api.cache_usage - INFO - [09821c7e1afe] - request-cache: request_id=chatcmpl-fde6c0c28544 model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=11761 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=11761 hit_ratio=0.0000 cache_source=none
+2026-12-21 21:13:49,272 - fusion_mlx.cache.paged_cache - INFO - [-] - Evicted 33 LRU blocks from cache (0 orphaned hash entries purged)
+2026-12-21 21:13:49,435 - fusion_mlx.cache.paged_cache - INFO - [-] - Block pool grown: +256, total=512/4096
+2026-12-21 21:13:49,952 - fusion_mlx.cache.tiered_cache - INFO - [-] - tiered demotion: 188 blocks demoted hot->cold
+2026-12-21 21:13:49,970 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(194): pure_decode path (#2)
+2026-12-21 21:13:49,979 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: on_new_request req=chatcmpl prompt_tokens=45
+2026-12-21 21:13:49,981 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: prefill success, cache=KVCache, layers=28
+2026-12-21 21:13:49,981 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: warming up step=1/2
+2026-12-21 21:13:49,981 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(195): pure_decode path (#3)
+2026-12-21 21:13:50,007 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: step=1, K=3, accepted=0/3 (0.0%), verify=0.0ms, rate=0.0%
+2026-12-21 21:13:50,128 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: pausing — acceptance 0.0% < 10.0%
+2026-12-21 21:13:50,435 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: staying paused — probe acceptance 0.0% still < 10.0% over 3 probes
+2026-12-21 21:13:50,518 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(242): pure_decode path (#50)
+2026-12-21 21:13:50,746 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: staying paused — probe acceptance 0.0% still < 10.0% over 3 probes
+2026-12-21 21:13:50,762 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=45 | completion_tokens=128 | cached_tokens=0 | ttft=0.11s | prompt_eval=2.4ms/token | completion_eval=57.8ms/token | prompt_tps=418.1 | completion_tps=17.4 | total=8.6s | queue_wait=0.02s | finish=length
+2026-12-21 21:13:50,763 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-ccc032e4bd3f
+2026-12-21 21:13:50,763 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-ccc032e4bd3f finished: length, 128 tokens
+2026-12-21 21:13:50,765 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.6ms/5, store_cache_main_boundary=0.0ms/5, store_cache_main_collect=0.1ms/5, store_cache_main_dispatch=18.0ms/5, store_cache_worker_sync=1.8ms/5
+2026-12-21 21:13:50,765 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(263): finished={'chatcmpl-ccc032e4bd3f'}
+2026-12-21 21:13:50,765 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-ccc032e4bd3f state=length_stopped completeness=exact sequence=1
+2026-12-21 21:13:50,767 - fusion_mlx.engine_core - INFO - [b6817c5307f7] - stream_outputs done: chatcmpl-ccc032e4bd3f, finish=length, tokens=128
+2026-12-21 21:13:50,767 - fusion_mlx.api.cache_usage - INFO - [b6817c5307f7] - request-cache: request_id=chatcmpl-ccc032e4bd3f model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=45 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=45 hit_ratio=0.0000 cache_source=none
+INFO:     127.0.0.1:64400 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64625 - "GET /metrics HTTP/1.1" 200 OK
+2026-12-21 21:14:06,143 - fusion_mlx.api.openai._common - INFO - [9839d1cf7478] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=8, temp=0.0, prompt='Iteration 2: Summarize the following technical material in precise English.\n\nA control plane must reconcile desired stat'
+INFO:     127.0.0.1:64625 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-21 21:14:06,157 - fusion_mlx.engine_core - INFO - [9839d1cf7478] - add_request: id=chatcmpl-55b1f2783056, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nIteration 2: Summarize th', max_tokens=8
+2026-12-21 21:14:06,157 - fusion_mlx.api.openai._common - INFO - [77e41730b1cf] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=128, temp=0.0, prompt='Write a numbered list of twelve reliability practices for a local inference service. Include a short explanation for eve'
+INFO:     127.0.0.1:64626 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-21 21:14:06,158 - fusion_mlx.engine_core - INFO - [77e41730b1cf] - add_request: id=chatcmpl-4cc1942cfbd0, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nWrite a numbered list of ', max_tokens=128
+2026-12-21 21:14:06,173 - fusion_mlx.engine_core - INFO - [9839d1cf7478] - stream_outputs start: chatcmpl-55b1f2783056
+2026-12-21 21:14:06,174 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=0 running=0 gen_uids=0
+2026-12-21 21:14:06,174 - fusion_mlx.engine_core - INFO - [77e41730b1cf] - stream_outputs start: chatcmpl-4cc1942cfbd0
+2026-12-21 21:14:06,174 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #13)
+2026-12-21 21:14:06,174 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - SCHED-TICK: waiting=2 running=0 prefilling=0 head=chatcmpl
+2026-12-21 21:14:06,191 - fusion_mlx.memory_plan - INFO - [-] - [memory-plan] kv_bytes_per_token=144.00KB hard_limit=96.00GB current=6.82GB kv_token_ceiling=649366 max_context_per_request=40960 deficit=0
+2026-12-21 21:14:07,042 - fusion_mlx.scheduler.sched_token - INFO - [-] - Prompt processing progress: model=545dc4251c05440727734bcd94334791f6ab0192, processed=44, total=45
+2026-12-21 21:14:07,044 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - sched insert request=chatcmpl-4cc1942cfbd0 cache_type=KVCache off=44 ncache=36
+2026-12-21 21:14:07,069 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:14:07,069 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #14)
+2026-12-21 21:14:07,911 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:14:07,911 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #15)
+2026-12-21 21:14:08,843 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:14:08,843 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #16)
+2026-12-21 21:14:09,846 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:14:09,846 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #17)
+2026-12-21 21:14:10,928 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-21 21:14:10,928 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill declined: fallback latch set (decline #18)
+2026-12-21 21:14:11,807 - fusion_mlx.scheduler.sched_batch - INFO - [-] - batch insert request=chatcmpl-55b1f2783056 cache_type=KVCache off=11760 ncache=36
+2026-12-21 21:14:12,077 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=11761 | completion_tokens=8 | cached_tokens=0 | ttft=5.76s | prompt_eval=0.5ms/token | completion_eval=18.3ms/token | prompt_tps=2041.6 | completion_tps=62.5 | total=5.9s | queue_wait=0.02s | finish=length
+2026-12-21 21:14:12,078 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-55b1f2783056
+2026-12-21 21:14:12,078 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-55b1f2783056 finished: length, 8 tokens
+2026-12-21 21:14:12,085 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.6ms/6, store_cache_main_boundary=0.0ms/6, store_cache_main_collect=0.1ms/6, store_cache_main_dispatch=24.6ms/6, store_cache_worker_sync=2.0ms/6
+2026-12-21 21:14:12,085 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(281): finished={'chatcmpl-55b1f2783056'}
+2026-12-21 21:14:12,085 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-55b1f2783056 state=length_stopped completeness=exact sequence=1
+2026-12-21 21:14:12,089 - fusion_mlx.engine_core - INFO - [9839d1cf7478] - stream_outputs done: chatcmpl-55b1f2783056, finish=length, tokens=8
+2026-12-21 21:14:12,089 - fusion_mlx.api.cache_usage - INFO - [9839d1cf7478] - request-cache: request_id=chatcmpl-55b1f2783056 model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=11761 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=11761 hit_ratio=0.0000 cache_source=none
+2026-12-21 21:14:13,054 - fusion_mlx.cache.paged_cache - INFO - [-] - Evicted 60 LRU blocks from cache (0 orphaned hash entries purged)
+2026-12-21 21:14:13,237 - fusion_mlx.cache.paged_cache - INFO - [-] - Block pool grown: +256, total=768/4096
+2026-12-21 21:14:13,411 - fusion_mlx.cache.tiered_cache - INFO - [-] - tiered demotion: 375 blocks demoted hot->cold
+2026-12-21 21:14:13,436 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: on_new_request req=chatcmpl prompt_tokens=45
+2026-12-21 21:14:13,437 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: prefill success, cache=KVCache, layers=28
+2026-12-21 21:14:13,437 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: warming up step=1/2
+2026-12-21 21:14:13,574 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: pausing — acceptance 0.0% < 10.0%
+2026-12-21 21:14:13,590 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=45 | completion_tokens=128 | cached_tokens=0 | ttft=0.09s | prompt_eval=2.0ms/token | completion_eval=51.4ms/token | prompt_tps=504.4 | completion_tps=19.6 | total=7.4s | queue_wait=0.02s | finish=length
+2026-12-21 21:14:13,591 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-4cc1942cfbd0
+2026-12-21 21:14:13,591 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-4cc1942cfbd0 finished: length, 128 tokens
+2026-12-21 21:14:13,594 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.7ms/7, store_cache_main_boundary=0.0ms/7, store_cache_main_collect=0.1ms/7, store_cache_main_dispatch=26.8ms/7, store_cache_worker_sync=2.0ms/7
+2026-12-21 21:14:13,594 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(395): finished={'chatcmpl-4cc1942cfbd0'}
+2026-12-21 21:14:13,594 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-4cc1942cfbd0 state=length_stopped completeness=exact sequence=1
+2026-12-21 21:14:13,595 - fusion_mlx.engine_core - INFO - [77e41730b1cf] - stream_outputs done: chatcmpl-4cc1942cfbd0, finish=length, tokens=128
+2026-12-21 21:14:13,595 - fusion_mlx.api.cache_usage - INFO - [77e41730b1cf] - request-cache: request_id=chatcmpl-4cc1942cfbd0 model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=45 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=45 hit_ratio=0.0000 cache_source=none
+INFO:     127.0.0.1:64625 - "GET /metrics HTTP/1.1" 200 OK
+2026-12-21 21:14:13,608 - fusion_mlx._parent_watchdog - WARNING - [-] - received SIGTERM from unknown (ppid=99264 is context, not the sender), initiating graceful shutdown (#1256 attribution); chained_previous=True
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+2026-12-21 21:14:13,780 - fusion_mlx.server - INFO - [-] - fusion-mlx shutting down...
+2026-12-21 21:14:13,781 - fusion_mlx.server - INFO - [-] - GUI resources cleaned up
+2026-12-21 21:14:13,781 - fusion_mlx.pool.memory_enforcer - INFO - [-] - Process memory enforcer stopped
+2026-12-21 21:14:13,781 - fusion_mlx.pool.engine_pool - INFO - [-] - Unloading model: mlx-community--Qwen3-8B-4bit (immediate abort)
+2026-12-21 21:14:13,781 - fusion_mlx.engine_core - INFO - [-] - Engine stopped
+2026-12-21 21:14:13,781 - fusion_mlx.cache.paged_ssd_cache - INFO - [-] - PagedSSDCacheManager closed
+2026-12-21 21:14:13,781 - fusion_mlx.scheduler.sched_step - INFO - [-] - Scheduler shutdown initiated...
+2026-12-21 21:14:13,781 - fusion_mlx.cache.paged_ssd_cache - INFO - [-] - PagedSSDCacheManager closed
+2026-12-21 21:14:13,781 - fusion_mlx.scheduler.sched_step - INFO - [-] - Scheduler shutdown completed
+2026-12-21 21:14:13,782 - fusion_mlx.cache.paged_cache - INFO - [-] - PagedCacheManager cleared (reset to 256 initial blocks, invalidated 562 external index entries)
+2026-12-21 21:14:13,919 - fusion_mlx.scheduler.sched_step - INFO - [-] - Deep reset completed - all caches cleared
+2026-12-21 21:14:13,934 - fusion_mlx.utils.compile_cache - WARNING - [-] - MLX compile-cache clear unavailable (_ZN3mlx4core6detail19compile_clear_cacheEv); MLX worker threads will be kept alive as a fallback to avoid the thread-exit ~CompilerCache crash
+2026-12-21 21:14:13,961 - fusion_mlx.pool.engine_pool - INFO - [-] - unload: cleared alias engine ref(s) sharing stopped engine of mlx-community--Qwen3-8B-4bit: ['/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192']
+2026-12-21 21:14:14,174 - fusion_mlx.pool.engine_pool - INFO - [-] - Unloaded model: mlx-community--Qwen3-8B-4bit, freed=4.66GB (expected>=2.51GB), active_memory: 72.00B (settled)
+2026-12-21 21:14:14,174 - fusion_mlx.pool.engine_pool - INFO - [-] - unload_engine_async('mlx-community--Qwen3-8B-4bit'): unloaded (freed=4.66GB, #1351)
+2026-12-21 21:14:14,174 - fusion_mlx.pool.engine_pool - INFO - [-] - Engine pool shutdown complete
+2026-12-21 21:14:14,174 - mixed_prefill_decode_bench - INFO - [-] - isolated benchmark server skips shared prefix-cache disk I/O
+2026-12-21 21:14:14,174 - fusion_mlx.server - INFO - [-] - fusion-mlx shutdown complete
+INFO:     Application shutdown complete.
+INFO:     Finished server process [99811]

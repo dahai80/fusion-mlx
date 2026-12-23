@@ -152,13 +152,49 @@ class MemoryLeaseManager:
             self._sweep_locked()
             return [r for r in self._leases.values() if r.job_id == job_id]
 
+    def snapshot(self, job_id: str | None = None) -> list[dict]:
+        now = time.monotonic()
+        with self._lock:
+            self._sweep_locked(now)
+            snapshots = []
+            for rec in self._leases.values():
+                if job_id is not None and rec.job_id != job_id:
+                    continue
+                directive, throttle_ms = self._directive_locked(rec)
+                item = {
+                    "lease_id": rec.lease_id,
+                    "job_id": rec.job_id,
+                    "pid": rec.pid,
+                    "requested_gb": rec.requested_gb,
+                    "min_gb": rec.min_gb,
+                    "granted_gb": rec.granted_gb,
+                    "step": rec.step,
+                    "directive": directive,
+                    "heartbeat_age_s": max(0.0, now - (rec.expires_at - self._ttl_s)),
+                    "age_s": max(0.0, now - rec.created_at),
+                }
+                if throttle_ms is not None:
+                    item["throttle_ms"] = throttle_ms
+                snapshots.append(item)
+            return snapshots
+
     # -- protocol ---------------------------------------------------------
 
     def acquire(
         self, job_id: str, requested_gb: float, min_gb: float, pid: int
     ) -> LeaseRecord:
-        requested_bytes = max(0.0, float(requested_gb)) * _GB
-        min_bytes = max(0.0, float(min_gb)) * _GB
+        requested_gb = float(requested_gb)
+        min_gb = float(min_gb)
+        if requested_gb <= 0 or min_gb < 0:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "invalid_memory_request",
+                    "message": "requested_gb must be positive and min_gb must be nonnegative",
+                },
+            )
+        requested_bytes = requested_gb * _GB
+        min_bytes = min_gb * _GB
         with self._lock:
             self._sweep_locked()
             free = self._free_headroom_bytes()
@@ -291,7 +327,7 @@ class MemoryLeaseManager:
 MANAGER = MemoryLeaseManager()
 
 
-def gate_for_job(job_id: str) -> None:
+def gate_for_job(job_id: str, step: int | None = None) -> None:
     """In-process step gate: apply the lease directive for a training job.
 
     Called from the fine-tune progress callback between steps. No lease =
@@ -305,8 +341,11 @@ def gate_for_job(job_id: str) -> None:
             return
         rec = leases[0]
         while True:
-            with MANAGER._lock:
-                directive, throttle_ms = MANAGER._directive_locked(rec)
+            response = MANAGER.heartbeat(
+                rec.lease_id, rec.step if step is None else step
+            )
+            directive = response["directive"]
+            throttle_ms = response.get("throttle_ms")
             if directive == "RUN":
                 return
             if directive == "THROTTLE":
@@ -368,6 +407,7 @@ async def acquire_lease(
     return {
         "lease_id": rec.lease_id,
         "granted_gb": rec.granted_gb,
+        "fencing_token": rec.fencing_token,
         "directive": "RUN",
     }
 

@@ -51,6 +51,27 @@ def _model_has_stateful_non_sliceable_cache(self) -> bool:
     return flag
 
 
+def _discard_fetched_prefix(self, request: Request, block_table) -> None:
+    paged = getattr(self, "paged_cache_manager", None)
+    cache_paged = getattr(self.block_aware_cache, "paged_cache", None)
+    release = getattr(cache_paged, "release_table_for_eviction", None)
+    if callable(release) and block_table is not None:
+        release(block_table)
+        cache_paged.detach_request_table(request.request_id)
+    elif paged is not None and block_table is not None:
+        paged.release_table_for_eviction(block_table)
+        paged.detach_request_table(request.request_id)
+    detach = getattr(self.block_aware_cache, "clear_request_entry_no_free", None)
+    if callable(detach):
+        detach(request.request_id)
+    block_table.block_ids.clear()
+    if hasattr(block_table, "block_hashes"):
+        block_table.block_hashes.clear()
+    if hasattr(block_table, "block_epochs"):
+        block_table.block_epochs.clear()
+    block_table.num_tokens = 0
+
+
 def _drop_terminal_partial_for_stateful(self, block_table, prompt_token_ids):
     # #1532: an exact hit that ends in a terminal partial block leaves a
     # stateful (non-sliceable) cache nothing to trim from N to N-1, and the
@@ -77,9 +98,26 @@ def _drop_terminal_partial_for_stateful(self, block_table, prompt_token_ids):
         or block_table.num_tokens - last_block.token_count <= 0
     ):
         return block_table
+    if not paged.is_current_table(block_table):
+        logger.warning(
+            "Skipped terminal partial drop for %s: stale block table",
+            block_table.request_id,
+        )
+        return block_table
+    last_index = len(block_table.block_ids) - 1
+    if not paged.validate_table_block_claim(block_table, last_index, last_block):
+        logger.warning(
+            "Skipped terminal partial drop for %s: stale block claim",
+            block_table.request_id,
+        )
+        return block_table
+    paged.release_table_blocks_for_eviction(block_table, last_index)
+    if hasattr(block_table, "block_hashes") and block_table.block_hashes:
+        block_table.block_hashes.pop()
+    if hasattr(block_table, "block_epochs") and block_table.block_epochs:
+        block_table.block_epochs.pop()
     block_table.block_ids.pop()
     block_table.num_tokens -= last_block.token_count
-    paged.decrement_ref(last_block.block_id)
     logger.debug(
         "Dropped terminal partial block for %s: stateful cache, %d tokens "
         "kept, %d-token tail re-prefills",
@@ -88,6 +126,30 @@ def _drop_terminal_partial_for_stateful(self, block_table, prompt_token_ids):
         last_block.token_count,
     )
     return block_table
+
+
+def _settle_tagged_prefix(self, request: Request, tagged_candidate: int = 0) -> None:
+    prefix_id = getattr(request, "prefix_id", None)
+    cache = self.block_aware_cache
+    request.cached_prefix_tokens = min(
+        tagged_candidate, getattr(request, "cached_tokens", 0)
+    )
+    if not prefix_id or cache is None:
+        request.cached_prefix_tokens = 0
+        return
+    if request.cached_prefix_tokens > 0:
+        cache.tagged_hits = getattr(cache, "tagged_hits", 0) + 1
+        cache.tagged_tokens_saved = (
+            getattr(cache, "tagged_tokens_saved", 0) + request.cached_prefix_tokens
+        )
+    else:
+        cache.tagged_misses = getattr(cache, "tagged_misses", 0) + 1
+    logger.info(
+        "prefix cache tagged result: request=%s prefix_id=%s tokens=%d",
+        request.request_id,
+        prefix_id,
+        request.cached_prefix_tokens,
+    )
 
 
 def _try_cow_donate(self, request: Request) -> bool:
@@ -121,10 +183,32 @@ def _try_cow_donate(self, request: Request) -> bool:
         return False
     handles, n_donated = result
     request.prompt_cache = handles
+    if handles:
+        request._fusion_pool_id = getattr(handles[0], "request_id", None)
+        request._fusion_pool_generation = getattr(
+            handles[0], "_registry_generation", None
+        )
     request.cached_tokens = n_donated
+    request.block_table = None
     request.shared_prefix_blocks = (n_donated // bs) if bs else 0
     request.remaining_tokens = request.prompt_token_ids[n_donated:]
-    request.block_table = None
+    tagged_candidate = 0
+    if getattr(request, "prefix_id", None):
+        matcher = getattr(self.block_aware_cache, "match_named_prefix", None)
+        if callable(matcher):
+            tagged_candidate = matcher(
+                request.prefix_id,
+                request.prompt_token_ids,
+                extra_keys=request.vlm_extra_keys_for_cache,
+                extra_key_token_start=getattr(
+                    request, "vlm_extra_key_token_start_for_cache", None
+                ),
+                extra_key_ranges=getattr(
+                    request, "vlm_extra_key_ranges_for_cache", None
+                ),
+            )
+        tagged_candidate = min(tagged_candidate, n_donated)
+    _settle_tagged_prefix(self, request, tagged_candidate)
     logger.info(
         "CoW donate hit for %s: %d tokens donated (GPU slabs, skipped SSD)",
         request.request_id,
@@ -179,6 +263,19 @@ def add_request(self, request: Request) -> None:
             request.prompt_token_ids = list(request.prompt)
         request.num_prompt_tokens = len(request.prompt_token_ids)
 
+    prefix_id = getattr(request, "prefix_id", None)
+    prefix_tokens = getattr(request, "prefix_tokens", None)
+    # prefix_tokens is optional: absent means whole-table pin semantics.
+    if prefix_tokens is not None and (
+        prefix_tokens <= 0 or prefix_tokens > len(request.prompt_token_ids)
+    ):
+        raise ValueError(
+            "prefix_tokens must be positive and no greater than the tokenized prompt"
+        )
+    tagged_candidate = 0
+    request.cached_prefix_tokens = 0
+    tagged_settled = False
+
     # Abort re-seed hook: fetch_cache would miss here, but a PRIOR request
     # with the same prompt may have persisted its live KV to disk when it
     # was aborted (kv_resume disconnect-persist). A client retry arrives
@@ -226,7 +323,14 @@ def add_request(self, request: Request) -> None:
         # getattr + tuple check: test fakes and partial mocks may not
         # implement content_warm_start; absence must be a clean no-op.
         _warm_fn = getattr(self.block_aware_cache, "content_warm_start", None)
-        _warm = _warm_fn(request.prompt_token_ids) if callable(_warm_fn) else None
+        _warm = (
+            _warm_fn(
+                request.prompt_token_ids,
+                cache_namespace=getattr(request, "cache_namespace", "default"),
+            )
+            if callable(_warm_fn)
+            else None
+        )
         if isinstance(_warm, tuple) and len(_warm) == 2:
             _warm_cache, _warm_tokens = _warm
             request.prompt_cache = _warm_cache
@@ -273,6 +377,7 @@ def add_request(self, request: Request) -> None:
         # CoW concurrent donation succeeded — request.prompt_cache /
         # cached_tokens / remaining_tokens set in the helper. SSD
         # fetch+reconstruct skipped. Falls through to enqueue below.
+        tagged_settled = True
         logger.debug(
             "CoW donation path taken for %s (%d cached tokens)",
             request.request_id,
@@ -281,6 +386,7 @@ def add_request(self, request: Request) -> None:
     elif self._has_unfinished_store_futures():
         self._should_defer_for_cache_freshness(request)
         request.remaining_tokens = request.prompt_token_ids
+        tagged_settled = True
         logger.debug(
             "Deferring prefix-cache prep for %s to _schedule_waiting "
             "(in-flight store_cache present)",
@@ -294,6 +400,7 @@ def add_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            cache_namespace=getattr(request, "cache_namespace", "default"),
             **_tenant_cache_kwargs_for(
                 self.block_aware_cache, getattr(request, "tenant_id", None)
             ),
@@ -305,14 +412,19 @@ def add_request(self, request: Request) -> None:
             )
         if block_table and block_table.num_tokens > 0:
             prefix_id = getattr(request, "prefix_id", None)
+            tagged_candidate = 0
             if prefix_id:
-                request.cached_prefix_tokens = block_table.num_tokens
-                logger.info(
-                    "prefix cache tagged hit: request=%s prefix_id=%s "
-                    "cached_prefix_tokens=%d",
-                    request.request_id,
-                    prefix_id,
-                    block_table.num_tokens,
+                matcher = getattr(self.block_aware_cache, "match_named_prefix", None)
+                tagged_candidate = (
+                    matcher(
+                        prefix_id,
+                        request.prompt_token_ids,
+                        extra_keys=request.vlm_extra_keys_for_cache,
+                        extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
+                        extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+                    )
+                    if callable(matcher)
+                    else 0
                 )
             if _ssd_reconstruct_cap_exceeded(
                 block_table.num_tokens, _SSD_RECONSTRUCT_MAX_TOKENS
@@ -326,7 +438,7 @@ def add_request(self, request: Request) -> None:
                     block_table.num_tokens,
                     _SSD_RECONSTRUCT_MAX_TOKENS,
                 )
-                self.block_aware_cache.clear_request_entry_no_free(request.request_id)
+                _discard_fetched_prefix(self, request, block_table)
                 request.remaining_tokens = request.prompt_token_ids
             else:
                 bypass_hot_cache = self._bypass_hot_cache_under_pressure()
@@ -360,9 +472,7 @@ def add_request(self, request: Request) -> None:
                             exc,
                         )
                 if _preload_timed_out:
-                    self.block_aware_cache.clear_request_entry_no_free(
-                        request.request_id
-                    )
+                    _discard_fetched_prefix(self, request, block_table)
                     request.remaining_tokens = request.prompt_token_ids
                 else:
                     original_tokens = block_table.num_tokens
@@ -501,6 +611,16 @@ def add_request(self, request: Request) -> None:
     else:
         # No paged SSD cache configured - process all tokens
         request.remaining_tokens = request.prompt_token_ids
+
+    if not tagged_settled and not (
+        request.prompt_cache is None
+        or request.cached_tokens == 0
+        or getattr(request, "kv_resume_seeded", False)
+    ):
+        # #1989 review: skip settlement when _schedule_waiting's prefix prep
+        # will run for this request (same guard as sched_schedule.py) —
+        # settling here AND in prep double-counted tagged_misses.
+        _settle_tagged_prefix(self, request, tagged_candidate)
 
     # SpecPrefill scoring is deferred to _schedule_waiting (executor thread).
     # Scoring is a full draft-model forward pass (10-30s for 128k tokens)
@@ -1126,14 +1246,29 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             "PREFIX-PREP skipped for %s: prefix reuse disabled by config",
             request.request_id[:8],
         )
+        _settle_tagged_prefix(self, request)
         self._prefix_cache_prepared.add(request.request_id)
         return
+    # Candidate only: every early fallback below leaves tagged accounting at zero.
+    tagged_candidate = 0
     logger.debug(
         "PREFIX-PREP enter %s tokens=%d",
         request.request_id[:8],
         len(request.prompt_token_ids or []),
     )
 
+    # Candidate only: fallback settles one tagged miss.
+    prefix_id = getattr(request, "prefix_id", None)
+    prefix_tokens = getattr(request, "prefix_tokens", None)
+    # prefix_tokens is optional: absent means whole-table pin semantics
+    # (main #1983 tagged-trio path); present it must name a sane boundary.
+    if prefix_tokens is not None and (
+        prefix_tokens <= 0 or prefix_tokens > len(request.prompt_token_ids or [])
+    ):
+        raise ValueError(
+            "prefix_tokens must be positive and no greater than the tokenized prompt"
+        )
+    tagged_candidate = 0
     # CoW concurrent-donation fast path (mirror of add_request): if a live
     # donor shares this prefix, adopt GPU slabs and skip SSD fetch+reconstruct.
     # #1299: skip CoW donation for hook-seeded requests — donation adopts
@@ -1154,6 +1289,7 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            cache_namespace=getattr(request, "cache_namespace", "default"),
             **_tenant_cache_kwargs_for(
                 self.block_aware_cache, getattr(request, "tenant_id", None)
             ),
@@ -1164,14 +1300,26 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                 self, block_table, request.prompt_token_ids
             )
             prefix_id = getattr(request, "prefix_id", None)
-            if prefix_id and block_table and block_table.num_tokens > 0:
-                request.cached_prefix_tokens = block_table.num_tokens
+            tagged_candidate = 0
+            if prefix_id and block_table.num_tokens > 0:
+                matcher = getattr(self.block_aware_cache, "match_named_prefix", None)
+                tagged_candidate = (
+                    matcher(
+                        prefix_id,
+                        request.prompt_token_ids,
+                        extra_keys=request.vlm_extra_keys_for_cache,
+                        extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
+                        extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+                    )
+                    if callable(matcher)
+                    else 0
+                )
                 logger.info(
-                    "prefix cache tagged hit: request=%s prefix_id=%s "
-                    "cached_prefix_tokens=%d",
+                    "prefix cache tagged candidate: request=%s prefix_id=%s "
+                    "matched_tokens=%d",
                     request.request_id,
                     prefix_id,
-                    block_table.num_tokens,
+                    tagged_candidate,
                 )
             # #1299: scope the reconstruct skip to relevant (same-conversation)
             # in-flight stores. The old global guard let ANY session's store
@@ -1190,13 +1338,14 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                     "PREFIX-PREP skip reconstruct %s: same-conversation store_cache in flight",
                     request.request_id[:8],
                 )
-                self.block_aware_cache.clear_request_entry_no_free(request.request_id)
+                _discard_fetched_prefix(self, request, block_table)
                 if not (
                     getattr(request, "kv_resume_seeded", False)
                     and request.prompt_cache is not None
                     and request.cached_tokens > 0
                 ):
                     request.remaining_tokens = request.prompt_token_ids
+                _settle_tagged_prefix(self, request)
                 self._prefix_cache_prepared.add(request.request_id)
                 return
             if self._has_unfinished_store_futures():
@@ -1216,13 +1365,14 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                     block_table.num_tokens,
                     _SSD_RECONSTRUCT_MAX_TOKENS,
                 )
-                self.block_aware_cache.clear_request_entry_no_free(request.request_id)
+                _discard_fetched_prefix(self, request, block_table)
                 if not (
                     getattr(request, "kv_resume_seeded", False)
                     and request.prompt_cache is not None
                     and request.cached_tokens > 0
                 ):
                     request.remaining_tokens = request.prompt_token_ids
+                _settle_tagged_prefix(self, request)
                 self._prefix_cache_prepared.add(request.request_id)
                 return
             # Issue #1957: modeled-bytes budget — refuse reuse BEFORE any
@@ -1241,15 +1391,14 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                         _PREFIX_RESTORE_MAX_BYTES,
                         block_table.num_tokens,
                     )
-                    self.block_aware_cache.clear_request_entry_no_free(
-                        request.request_id
-                    )
+                    _discard_fetched_prefix(self, request, block_table)
                     if not (
                         getattr(request, "kv_resume_seeded", False)
                         and request.prompt_cache is not None
                         and request.cached_tokens > 0
                     ):
                         request.remaining_tokens = request.prompt_token_ids
+                    _settle_tagged_prefix(self, request)
                     self._prefix_cache_prepared.add(request.request_id)
                     return
             bypass_hot_cache = self._bypass_hot_cache_under_pressure()
@@ -1281,13 +1430,14 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                         exc,
                     )
             if _preload_timed_out:
-                self.block_aware_cache.clear_request_entry_no_free(request.request_id)
+                _discard_fetched_prefix(self, request, block_table)
                 if not (
                     getattr(request, "kv_resume_seeded", False)
                     and request.prompt_cache is not None
                     and request.cached_tokens > 0
                 ):
                     request.remaining_tokens = request.prompt_token_ids
+                _settle_tagged_prefix(self, request)
                 self._prefix_cache_prepared.add(request.request_id)
                 return
             original_tokens = block_table.num_tokens
@@ -1371,7 +1521,8 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                     request.cached_tokens,
                     block_table.num_tokens,
                 )
-                self.block_aware_cache.clear_request_entry_no_free(request.request_id)
+                _discard_fetched_prefix(self, request, block_table)
+                _settle_tagged_prefix(self, request)
                 self._prefix_cache_prepared.add(request.request_id)
                 return
             if reconstructed:
@@ -1475,8 +1626,13 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
         ):
             request.remaining_tokens = request.prompt_token_ids
 
+    # Commit tagged hit accounting only after reconstruction/adoption
+    # settles (branch #1983/#1989 machinery). The probe below then reports
+    # the longest token-aligned match (main tagged-trio semantics) — the
+    # reported value is the probe's, the hit/miss counters are the settle's.
+    _settle_tagged_prefix(self, request, tagged_candidate)
     prefix_id = getattr(request, "prefix_id", None)
-    if prefix_id:
+    if prefix_id and self.block_aware_cache is not None:
         # Other warm-start mechanisms may have populated the paged cache;
         # report the longest token-aligned prefix match independently.
         probe_id = f"prefix-probe-{request.request_id}"
@@ -1486,12 +1642,19 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             extra_keys=request.vlm_extra_keys_for_cache,
             extra_key_token_start=request.vlm_extra_key_token_start_for_cache,
             extra_key_ranges=request.vlm_extra_key_ranges_for_cache,
+            cache_namespace=getattr(request, "cache_namespace", "default"),
             **_tenant_cache_kwargs_for(
                 self.block_aware_cache, getattr(request, "tenant_id", None)
             ),
         )
         request.cached_prefix_tokens = table.num_tokens if table else 0
-        self.block_aware_cache.clear_request_entry(probe_id)
+        _probe_clear = getattr(self.block_aware_cache, "clear_request_entry", None)
+        if not callable(_probe_clear):
+            _probe_clear = getattr(
+                self.block_aware_cache, "clear_request_entry_no_free", None
+            )
+        if callable(_probe_clear):
+            _probe_clear(probe_id)
         logger.info(
             "prefix cache tagged lookup: request=%s prefix_id=%s "
             "cached_prefix_tokens=%d",
@@ -1499,6 +1662,9 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
             prefix_id,
             request.cached_prefix_tokens,
         )
+    # Branch settle machinery stays authoritative on the CoW-donation and
+    # deferred paths only; the probe above owns cached_prefix_tokens here.
+    tagged_settled = True
     self._try_specprefill_scoring(request)
     self._prefix_cache_prepared.add(request.request_id)
 

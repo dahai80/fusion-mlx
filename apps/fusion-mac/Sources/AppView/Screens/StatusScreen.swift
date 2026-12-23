@@ -13,6 +13,7 @@ import SwiftUI
 struct StatusScreen: View {
     @Environment(AppServices.self) private var services
     @State private var vm = StatusScreenVM()
+    @State private var operationsVM = OperationsScreenVM()
 
     @State private var showingClearStatsConfirm = false
     @State private var showingClearSsdCacheConfirm = false
@@ -25,6 +26,8 @@ struct StatusScreen: View {
             // expose port/host editors, so Restart just bounces the cached
             // endpoint.
             ServerHeroCard()
+
+            OperationsOverviewSection(vm: operationsVM)
 
             SectionHeader(String(localized: "status.session_stats",
                                   defaultValue: "Serving Stats",
@@ -92,19 +95,6 @@ struct StatusScreen: View {
                                   comment: "Row label for system RAM")) {
                     SystemRamTrailing(metrics: vm.metrics)
                 }
-                Row(
-                    label: String(localized: "status.row.gpu_utilization",
-                                  defaultValue: "GPU Utilization",
-                                  bundle: .l10n,
-                                  comment: "Row label for GPU utilization"),
-                    sublabel: String(localized: "status.row.gpu_utilization.sub",
-                                     defaultValue: "Approximate · active request load",
-                                     bundle: .l10n,
-                                     comment: "Sublabel for GPU utilization row")
-                ) {
-                    Text(vm.gpuUtilizationText)
-                        .font(.fusionMono(12))
-                }
                 Row(label: String(localized: "status.row.thermal_state",
                                   defaultValue: "Thermal State",
                                   bundle: .l10n,
@@ -150,8 +140,12 @@ struct StatusScreen: View {
         }
         .task(id: vm.scope) {
             await vm.start(client: services.client)
+            operationsVM.startPolling(client: services.client)
         }
-        .onDisappear { vm.stop() }
+        .onDisappear {
+            vm.stop()
+            operationsVM.stopPolling()
+        }
         .confirmationDialog(
             vm.scope == "alltime"
                 ? String(localized: "status.confirm.clear_alltime",

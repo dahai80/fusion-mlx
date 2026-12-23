@@ -253,6 +253,7 @@ class SchedulerConfig:
     # paths (which build the rich config) raised TypeError. One class now.
     # Model identification (cache isolation between different models).
     model_name: str = ""
+    adapter_cache_identity: str = ""
     # Per-forward embedding input chunk size.
     embedding_batch_size: int = 32
     # Paged cache runtime sizing.

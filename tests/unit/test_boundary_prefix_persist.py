@@ -60,6 +60,29 @@ def _wait_for(store, prefix_hash, token_count, timeout=5.0) -> bool:
     return False
 
 
+def test_chain_hashes_are_namespace_isolated_and_default_compatible() -> None:
+    ids = list(range(128))
+    legacy = BoundarySnapshotSSDStore.compute_prefix_chain_hashes(
+        ids, _BLOCK_SIZE, _MODEL_NAME
+    )
+    assert (
+        BoundarySnapshotSSDStore.compute_prefix_chain_hashes(
+            ids, _BLOCK_SIZE, _MODEL_NAME, cache_namespace="default"
+        )
+        == legacy
+    )
+    canary = BoundarySnapshotSSDStore.compute_prefix_chain_hashes(
+        ids, _BLOCK_SIZE, _MODEL_NAME, cache_namespace="canary"
+    )
+    assert canary != legacy
+    assert (
+        BoundarySnapshotSSDStore.compute_prefix_chain_hashes(
+            ids, _BLOCK_SIZE, _MODEL_NAME, cache_namespace="canary"
+        )
+        == canary
+    )
+
+
 def test_chain_hashes_deterministic_and_model_scoped() -> None:
     ids = list(range(128))
     h1 = BoundarySnapshotSSDStore.compute_prefix_chain_hashes(
@@ -255,7 +278,13 @@ class _FakeBlockAwareCache:
         **kwargs,
     ):
         self.store_calls.append(
-            (request_id, len(tokens), model_cache_config, boundary_snapshots)
+            (
+                request_id,
+                len(tokens),
+                model_cache_config,
+                boundary_snapshots,
+                kwargs,
+            )
         )
         return self._block_table
 
@@ -307,6 +336,30 @@ def _request(token_count: int, vlm: bool = False) -> SimpleNamespace:
         shared_prefix_blocks=0,
         remaining_tokens=None,
     )
+
+
+def test_warm_start_namespace_miss_and_materialization(tmp_path) -> None:
+    fake, store, bac, _ = _fake_self(tmp_path, block_table=_FakeBlockTable(64, 2))
+    try:
+        default_hash = _prefix_hash(64)
+        assert store.save_prefix(
+            default_hash, 64, _make_extracted(64), _extract_fn, _MODEL_NAME
+        )
+        assert _wait_for(store, default_hash, 64)
+        request = _request(128)
+        request.cache_namespace = "canary"
+        assert _try_prefix_snapshot_warm_start(fake, request) is False
+        canary_hash = BoundarySnapshotSSDStore.compute_prefix_chain_hashes(
+            list(range(64)), _BLOCK_SIZE, _MODEL_NAME, "canary"
+        )[-1]
+        assert store.save_prefix(
+            canary_hash, 64, _make_extracted(64), _extract_fn, _MODEL_NAME
+        )
+        assert _wait_for(store, canary_hash, 64)
+        assert _try_prefix_snapshot_warm_start(fake, request) is True
+        assert bac.store_calls[-1][-1] == {"cache_namespace": "canary"}
+    finally:
+        store.shutdown()
 
 
 def test_warm_start_disabled_returns_false(tmp_path) -> None:
@@ -384,11 +437,12 @@ def test_warm_start_success_sets_request_fields(tmp_path) -> None:
         # store_cache called with prefix tokens, model_cache_config=None,
         # and a boundary_snapshots dict keyed by the matched token count.
         assert len(bac.store_calls) == 1
-        rid, ntokens, mcc, snaps = bac.store_calls[0]
+        rid, ntokens, mcc, snaps, kwargs = bac.store_calls[0]
         assert rid == "req-1"
         assert ntokens == 64
         assert mcc is None
         assert snaps is not None and 64 in snaps
+        assert kwargs == {"cache_namespace": "default"}
         # Request warm-start state mirrors the paged-cache HIT path.
         assert req.prompt_cache is recon
         assert req.block_table is bt
