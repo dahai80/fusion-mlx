@@ -71,6 +71,9 @@ def _seed_abandoned_fetch(cache, paged, request_id="abandoned"):
     block.token_count = 4
     block.block_hash = b"abandoned-block"
     table.block_ids.append(block.block_id)
+    # Real fetched tables carry block_hashes; the hash-equality claim path
+    # needs it because allocation epochs are nonzero past the first block.
+    table.block_hashes.append(block.block_hash)
     table.num_tokens = 4
     paged.increment_ref(block.block_id)
     cache._request_tables[request_id] = BlockCacheEntry(table, time.monotonic())
@@ -342,7 +345,10 @@ def test_boundary_partial_materialization_releases_store_ownership(prefix_cache)
     )
 
     assert not sched_boundary._try_prefix_snapshot_warm_start(scheduler, request)
-    assert stored_tables[0].num_tokens == 6
+    # #2050 release contract: clear_request_entry zeroes the released table
+    # object; the blocks stay findable through the hash index.
+    assert stored_tables[0].num_tokens == 0
+    assert stored_tables[0].block_ids == []
     assert not paged.allocated_blocks.keys() - {paged.null_block.block_id}
     assert "abandoned" not in cache._request_tables
     assert "abandoned" not in paged.request_tables

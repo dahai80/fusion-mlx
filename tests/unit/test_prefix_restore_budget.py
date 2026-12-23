@@ -116,6 +116,11 @@ class _FakeBlockAwareCache:
     def clear_request_entry(self, request_id):
         self.clear_called = True
 
+    def clear_request_entry_no_free(self, request_id):
+        # #2050: the abandon path pairs release_table_for_eviction with the
+        # no-free detach; ownership release still counts as cleared.
+        self.clear_called = True
+
 
 def _fake_self(cache, enable_prefix_cache=True, restore_budget=0):
     self = types.SimpleNamespace()

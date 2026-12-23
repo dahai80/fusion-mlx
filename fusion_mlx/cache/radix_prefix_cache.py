@@ -804,11 +804,6 @@ class RadixPrefixCache:
             logger.info("radix evicted request cache: %s", key)
         return present
 
-    def clear_request_entry_no_free(self, request_id: str) -> None:
-        self._kv_cache.clear_request_entry_no_free(request_id)
-        with self._cache_lock:
-            self._request_tables.pop(request_id, None)
-
     def clear_request_entry(self, request_id: str) -> None:
         self._kv_cache.clear_request_entry(request_id)
         # Radix fetch creates only the paged manager table, not a BlockAware
