@@ -239,7 +239,10 @@ def _make_cached_request(paged, request_id):
     block.block_hash = b"cached-request-block"
     table.block_ids.append(block.block_id)
     table.num_tokens = 4
-    paged.increment_ref(block.block_id)
+    # #2050 release contract: a ref is only released with its table if the
+    # table owns the claim (block_hashes entry). claim_block_for_table does
+    # the increment and records ownership in one call.
+    paged.claim_block_for_table(table, block)
     return table, block
 
 
