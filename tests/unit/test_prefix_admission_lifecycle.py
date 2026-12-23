@@ -297,7 +297,9 @@ def test_add_request_exact_hit_stateful_clears_request_metadata(
 
 def _boundary_scheduler(cache, paged):
     store = types.SimpleNamespace(
-        compute_prefix_chain_hashes=lambda tokens, block_size, model_sig: ["prefix"],
+        compute_prefix_chain_hashes=lambda tokens, block_size, model_sig, cache_namespace="default": [
+            "prefix"
+        ],
         find_prefix_snapshot=lambda hashes: ("prefix", 4),
         load_prefix=lambda prefix_hash, token_count: [
             {
