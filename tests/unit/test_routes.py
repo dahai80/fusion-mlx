@@ -15,6 +15,16 @@ from fastapi.testclient import TestClient
 from fusion_mlx.config import get_config
 
 
+@pytest.fixture(autouse=True)
+def _pin_web_dist_absent(monkeypatch):
+    # GET / serves the built SPA index when web/dist exists (#1220). A
+    # developer checkout with a built dist would otherwise flip the legacy
+    # JSON probe tests (root returns {"status": "ok"}) into HTML responses.
+    # Pin the override so these route contracts are deterministic; the SPA
+    # path is covered by test_web_shell_1220.py.
+    monkeypatch.setenv("FUSION_MLX_WEB_DIST", "/nonexistent-fusion-mlx-web-dist")
+
+
 async def _noop_rate_limit():
     return None
 
