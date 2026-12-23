@@ -122,7 +122,17 @@ def _canonicalize_layer_cache_types(
         "BatchTurboQuantKVCache": "KVCache",
         "K8V4TurboQuantKVCache": "KVCache",
     }
-    return [wrapper_to_canonical.get(ct, ct) for ct in layer_cache_types]
+    # Issue #2075: make_turboquant_kv_cache mints per-bits subclasses
+    # (TurboQuantKVCacheB4, ...); collapse them like their base names.
+    canonical = []
+    for ct in layer_cache_types:
+        if ct in wrapper_to_canonical:
+            canonical.append(wrapper_to_canonical[ct])
+        elif ct.startswith(("TurboQuantKVCacheB", "BatchTurboQuantKVCacheB")):
+            canonical.append("KVCache")
+        else:
+            canonical.append(ct)
+    return canonical
 
 
 def _cache_compat_signature(
