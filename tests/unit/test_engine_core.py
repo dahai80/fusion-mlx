@@ -1141,7 +1141,12 @@ class TestGlobalMLXExecutor:
 
 
 class TestEngineCoreCloseReleasesSSDManager:
-    def test_manager_closed_when_shutdown_raises(self, mock_model, mock_tokenizer):
+    def test_manager_left_open_when_shutdown_raises(self, mock_model, mock_tokenizer):
+        # MLX-001 close-ownership: the scheduler owns the SSD close. If its
+        # teardown raises, the writer state is unknown, so the manager is
+        # deliberately left open (fds held) instead of risking a close that
+        # could truncate a live writer — same doctrine as the
+        # writer_still_active guard in Scheduler.shutdown.
         with patch("fusion_mlx.engine_core.get_registry") as mock_registry:
             mock_registry.return_value.acquire.return_value = True
             engine = EngineCore(model=mock_model, tokenizer=mock_tokenizer)
@@ -1150,10 +1155,10 @@ class TestEngineCoreCloseReleasesSSDManager:
             scheduler.paged_ssd_cache_manager = manager
             scheduler.shutdown = MagicMock(side_effect=RuntimeError("boom"))
             engine.close()
-            assert manager.close.call_count >= 1
+            assert manager.close.call_count == 0
             assert engine.scheduler is None
 
-    def test_manager_closed_when_executor_fallback_raises(
+    def test_manager_left_open_when_executor_fallback_raises(
         self, mock_model, mock_tokenizer
     ):
         with patch("fusion_mlx.engine_core.get_registry") as mock_registry:
@@ -1165,7 +1170,7 @@ class TestEngineCoreCloseReleasesSSDManager:
             scheduler.shutdown = MagicMock(side_effect=RuntimeError("boom"))
             engine._mlx_executor.shutdown(wait=True)
             engine.close()
-            assert manager.close.call_count >= 1
+            assert manager.close.call_count == 0
             assert engine.scheduler is None
 
     def test_manager_closed_on_normal_close(self, mock_model, mock_tokenizer):

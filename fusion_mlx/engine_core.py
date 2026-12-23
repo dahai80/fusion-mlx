@@ -3401,12 +3401,14 @@ class EngineCore:
             get_registry().release(self.model, self._engine_id)
             self._owns_model = False
         self._closed = True
-        mgr = getattr(self.scheduler, "paged_ssd_cache_manager", None)
-        if mgr is not None:
-            try:
-                mgr.close()
-            except Exception:
-                logger.debug("SSD cache manager close failed", exc_info=True)
+        # MLX-001: the scheduler is the sole SSD close owner. Its
+        # shutdown() drains inflight store_cache futures and pending async
+        # removes BEFORE closing paged_ssd_cache_manager, so every late
+        # save_block lands in a live writer. Closing the manager here (the
+        # old eager block) flipped _shutting_down first and silently
+        # discarded that drain via the save-after-close guard. On abandoned
+        # teardown the manager is deliberately left open: a wedged worker
+        # may still hold the fds (same live-writer doctrine as #1429).
         # #1429: an eviction must never be able to kill the process. Before
         # this, a teardown that outran its 60s budget called fatal_exit and
         # took every healthy co-tenant engine with it (observed: a 71k-token
@@ -3476,6 +3478,14 @@ class EngineCore:
                     fn()
                 except RuntimeError:
                     pass
+        if teardown_abandoned and self.scheduler is not None:
+            mgr_left = getattr(self.scheduler, "paged_ssd_cache_manager", None)
+            if mgr_left is not None:
+                logger.warning(
+                    "teardown abandoned on engine %s; paged SSD cache manager "
+                    "left open (fds held) — live-writer corruption guard",
+                    self._engine_id,
+                )
         # RC-1 (#811 audit 0906): fail every in-flight request BEFORE clearing
         # collectors. generate() awaits ctx.finished_event; without a terminal
         # error output + _mark_request_finished the event is never set and the

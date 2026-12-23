@@ -1048,6 +1048,12 @@ class PagedSSDCacheManager:
     ) -> bool:
         if block_hash is None:
             return False
+        if self._shutting_down:
+            logger.debug(
+                "save_block rejected: cache dir %s shutting down",
+                self.cache_dir,
+            )
+            return False
         with self._state_lock:
             already = self._index.contains(block_hash)
             if already and not verify_content:

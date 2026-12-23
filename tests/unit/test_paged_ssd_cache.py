@@ -4218,3 +4218,337 @@ class TestLayerSignatureSweep:
         # Same call signature — already set, returns False, flag stays.
         assert mgr.adopt_layer_signature_if_unset(["ArraysCache", "KVCache"]) is False
         assert mgr._signature_sweep_completed is True
+
+
+class TestCloseIdempotent:
+    """MLX-001: close() must be idempotent and reject writes after close."""
+
+    def test_double_close_no_duplicate_deregistration(self, tmp_path: Path):
+        from fusion_mlx.cache.paged_ssd_cache import _ACTIVE_MANAGERS_BY_CACHE_DIR
+
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "ssd",
+            max_size_bytes=1024**3,
+        )
+        mgr.close()
+        count_after_first = _ACTIVE_MANAGERS_BY_CACHE_DIR.get(mgr._cache_dir_key, 0)
+        mgr.close()
+        count_after_second = _ACTIVE_MANAGERS_BY_CACHE_DIR.get(mgr._cache_dir_key, 0)
+        assert (
+            count_after_first == count_after_second
+        ), "double close must not double-decrement active manager count"
+
+    def test_double_close_no_duplicate_sentinel(self, tmp_path: Path):
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "ssd",
+            max_size_bytes=1024**3,
+        )
+        mgr.close()
+        # Second close should not try to insert another sentinel into a
+        # dead writer thread's queue.
+        mgr.close()
+
+    def test_close_then_save_returns_false(self, tmp_path: Path):
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "ssd",
+            max_size_bytes=1024**3,
+        )
+        mgr.close()
+        import numpy as np
+
+        fake_tensors = {
+            "k": np.zeros((1, 1, 4, 4), dtype=np.float32),
+            "v": np.zeros((1, 1, 4, 4), dtype=np.float32),
+        }
+        result = mgr.save_block(b"\x00" * 32, fake_tensors, {}, {})
+        assert result is False, "save after close must return False"
+
+    def test_close_clears_pending_writes(self, tmp_path: Path):
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "ssd",
+            max_size_bytes=1024**3,
+        )
+        mgr._pending_writes[b"\x01" * 32] = object()
+        mgr._pending_write_hashes.add(b"\x01" * 32)
+        mgr.close()
+        assert len(mgr._pending_writes) == 0
+        assert len(mgr._pending_write_hashes) == 0
+
+    def test_shutting_down_flag_set(self, tmp_path: Path):
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "ssd",
+            max_size_bytes=1024**3,
+        )
+        assert mgr._shutting_down is False
+        mgr.close()
+        assert mgr._shutting_down is True
+
+    def test_two_managers_shared_dir_independent_close(self, tmp_path: Path):
+        from fusion_mlx.cache.paged_ssd_cache import _ACTIVE_MANAGERS_BY_CACHE_DIR
+
+        cache_dir = tmp_path / "shared_ssd"
+        mgr1 = PagedSSDCacheManager(cache_dir=cache_dir, max_size_bytes=1024**3)
+        mgr2 = PagedSSDCacheManager(cache_dir=cache_dir, max_size_bytes=1024**3)
+        key = mgr1._cache_dir_key
+        assert _ACTIVE_MANAGERS_BY_CACHE_DIR.get(key, 0) >= 2
+
+        mgr1.close()
+        remaining = _ACTIVE_MANAGERS_BY_CACHE_DIR.get(key, 0)
+        assert remaining >= 1, "second manager still active"
+
+        mgr2.close()
+        remaining = _ACTIVE_MANAGERS_BY_CACHE_DIR.get(key, 0)
+        assert remaining == 0, "both managers closed"
+
+        # Double-close mgr1 must not affect the count.
+        mgr1.close()
+        remaining = _ACTIVE_MANAGERS_BY_CACHE_DIR.get(key, 0)
+        assert remaining == 0, "double close must not go negative"
+
+
+class TestEngineCloseOrdering:
+    def test_save_rejected_after_close_before_drain(self, tmp_path: Path):
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "engine_ssd",
+            max_size_bytes=1024**3,
+        )
+        import numpy as np
+
+        tensors = {
+            "k": np.zeros((1, 1, 4, 4), dtype=np.float32),
+            "v": np.zeros((1, 1, 4, 4), dtype=np.float32),
+        }
+        ok_before = mgr.save_block(b"\x01" * 32, tensors, {}, {})
+        assert ok_before is True, "save before close should succeed"
+
+        mgr.close()
+
+        ok_after = mgr.save_block(b"\x02" * 32, tensors, {}, {})
+        assert (
+            ok_after is False
+        ), "save after close must be rejected even if drain has not started"
+
+    def test_concurrent_save_and_close_race(self, tmp_path: Path):
+        import threading
+        import time
+
+        import numpy as np
+
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "race_ssd",
+            max_size_bytes=1024**3,
+        )
+        tensors = {
+            "k": np.zeros((1, 1, 4, 4), dtype=np.float32),
+            "v": np.zeros((1, 1, 4, 4), dtype=np.float32),
+        }
+        errors: list[Exception] = []
+        saved_count = 0
+        lock = threading.Lock()
+
+        def writer():
+            nonlocal saved_count
+            try:
+                for i in range(200):
+                    key = i.to_bytes(32, "big")
+                    ok = mgr.save_block(key, tensors, {}, {})
+                    if ok:
+                        with lock:
+                            saved_count += 1
+                    time.sleep(0.001)
+            except Exception as exc:
+                errors.append(exc)
+
+        t = threading.Thread(target=writer)
+        t.start()
+        time.sleep(0.05)
+        mgr.close()
+        t.join(timeout=10)
+
+        assert not errors, f"writer thread raised: {errors}"
+        assert mgr._shutting_down is True
+        ok_late = mgr.save_block(b"\xff" * 32, tensors, {}, {})
+        assert ok_late is False, "save after close during concurrent write must fail"
+
+
+class TestEngineCloseOwnership:
+    """MLX-001 residual: the scheduler is the sole SSD close owner.
+
+    EngineCore.close() used to close paged_ssd_cache_manager BEFORE running
+    scheduler teardown, so the scheduler's graceful drain (inflight
+    store_cache futures, pending async removes) executed against an already
+    closed manager and every late save_block was rejected by the
+    _shutting_down guard. The scheduler's shutdown() already drains first
+    and then closes the manager itself, so the engine must not close it.
+    """
+
+    @staticmethod
+    def _bare_engine(scheduler):
+        from fusion_mlx.engine_core import EngineCore
+
+        engine = object.__new__(EngineCore)
+        engine._closed = False
+        engine._closing = False
+        engine._running = False
+        engine._wake_event = None
+        engine._task = None
+        engine._owns_model = False
+        engine._engine_dead = True
+        engine._mlx_executor = None
+        engine._mlx_stream = None
+        engine._engine_id = "test-engine-00000000"
+        engine.model = object()
+        engine.tokenizer = object()
+        engine.scheduler = scheduler
+        engine._active_contexts = {}
+        engine._finished_at = {}
+        return engine
+
+    @staticmethod
+    def _owning_scheduler(mgr):
+        class _FakeScheduler:
+            def __init__(self):
+                self.paged_ssd_cache_manager = mgr
+                self.calls = []
+
+            def mark_closing(self):
+                self.calls.append("mark_closing")
+
+            def shutdown(self):
+                # Mirrors sched_step.Scheduler.shutdown: drain, then close.
+                # The drain must see an OPEN manager: a manager the engine
+                # already closed rejects every late save_block.
+                self.calls.append("shutdown-drain")
+                assert (
+                    self.paged_ssd_cache_manager._shutting_down is False
+                ), "scheduler drain ran against an already-closed manager"
+                self.paged_ssd_cache_manager.close()
+                self.calls.append("shutdown-closed-mgr")
+
+            def deep_reset(self):
+                self.calls.append("deep_reset")
+
+        return _FakeScheduler()
+
+    def test_engine_close_lets_scheduler_own_ssd_close(self):
+        import tempfile
+        import threading
+
+        from fusion_mlx.cache.paged_ssd_cache import _ACTIVE_MANAGERS_BY_CACHE_DIR
+
+        with tempfile.TemporaryDirectory() as td:
+            mgr = PagedSSDCacheManager(
+                cache_dir=Path(td) / "own_ssd",
+                max_size_bytes=1024**3,
+            )
+            key = mgr._cache_dir_key
+            sched = self._owning_scheduler(mgr)
+            engine = self._bare_engine(sched)
+            done = threading.Event()
+
+            real_shutdown = sched.shutdown
+
+            def shutdown():
+                real_shutdown()
+                done.set()
+
+            sched.shutdown = shutdown
+            engine.close()
+            assert done.wait(timeout=5), "scheduler teardown did not finish"
+            assert sched.calls == [
+                "mark_closing",
+                "shutdown-drain",
+                "shutdown-closed-mgr",
+                "deep_reset",
+            ]
+            assert mgr._shutting_down is True
+            assert _ACTIVE_MANAGERS_BY_CACHE_DIR.get(key, 0) == 0
+
+    def test_engine_close_does_not_close_manager_directly(self):
+        class _CountingMgr:
+            def __init__(self):
+                self.close_calls = 0
+                self._shutting_down = False
+
+            def close(self):
+                self.close_calls += 1
+                self._shutting_down = True
+
+        class _FakeScheduler:
+            def __init__(self):
+                self.paged_ssd_cache_manager = _CountingMgr()
+                self.calls = []
+
+            def mark_closing(self):
+                self.calls.append("mark_closing")
+
+            def shutdown(self):
+                # Drain-time invariant: the manager is still open here.
+                assert (
+                    self.paged_ssd_cache_manager._shutting_down is False
+                ), "manager was closed by EngineCore before scheduler drain"
+                self.calls.append("shutdown")
+
+            def deep_reset(self):
+                self.calls.append("deep_reset")
+
+        sched = _FakeScheduler()
+        engine = self._bare_engine(sched)
+        engine.close()
+        mgr = sched.paged_ssd_cache_manager
+        assert (
+            mgr.close_calls == 0
+        ), "EngineCore.close must not close the manager; the scheduler owns it"
+        assert sched.calls[-2:] == ["shutdown", "deep_reset"]
+
+    def test_abandoned_teardown_leaves_manager_open(self, monkeypatch):
+        import fusion_mlx.engine_core as ec
+
+        monkeypatch.setattr(ec, "FATAL_TEARDOWN_TIMEOUT_S", 0.2)
+
+        class _BlockingMgr:
+            def __init__(self):
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        class _HangingScheduler:
+            def __init__(self):
+                self.paged_ssd_cache_manager = _BlockingMgr()
+
+            def mark_closing(self):
+                pass
+
+            def shutdown(self):
+                time.sleep(2.0)
+
+            def deep_reset(self):
+                pass
+
+        sched = _HangingScheduler()
+        engine = self._bare_engine(sched)
+        engine.close()
+        assert sched.paged_ssd_cache_manager.close_calls == 0, (
+            "on abandoned teardown the manager must stay open (live-writer "
+            "corruption guard); a wedged worker may still hold the fds"
+        )
+
+    def test_close_without_ssd_manager_still_tears_down(self):
+        class _FakeScheduler:
+            def __init__(self):
+                self.calls = []
+
+            def mark_closing(self):
+                self.calls.append("mark_closing")
+
+            def shutdown(self):
+                self.calls.append("shutdown")
+
+            def deep_reset(self):
+                self.calls.append("deep_reset")
+
+        sched = _FakeScheduler()
+        engine = self._bare_engine(sched)
+        engine.close()
+        assert sched.calls == ["mark_closing", "shutdown", "deep_reset"]
