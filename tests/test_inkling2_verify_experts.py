@@ -84,6 +84,11 @@ def test_pair_order_is_stable_rank():
 def test_gather_matches_stock_per_pair(dtype):
     if mx.default_device() != mx.gpu:
         pytest.skip("Metal kernel requires GPU")
+    if not _metal_supports_nvfp4_global_scale():
+        pytest.skip(
+            "mlx-metal backend rejects nvfp4 global_scale (#2033); "
+            "bump the mlx/mlx-metal pins to run this verification"
+        )
     proj = _FakeProj(num_experts=8, out_dim=16, in_dim=1024, seed=7)
     rows, top_k = 4, 2
     x = (mx.random.normal((rows, proj.weight.shape[-1] * 8)) * 0.1).astype(dtype)
@@ -108,3 +113,42 @@ def test_supported_rejects_non_nvfp4():
         mode = "affine"
 
     assert ve.supported(P(), mx.bfloat16) is False
+
+
+class TestMetalSupportsNvfp4GlobalScale:
+    def test_probe_true_on_capable_backend(self):
+        if mx.default_device() != mx.gpu:
+            pytest.skip("probe targets the Metal backend")
+        assert _metal_supports_nvfp4_global_scale() is True
+
+    def test_probe_false_on_global_scale_rejection(self, monkeypatch):
+        def _raise(*args, **kwargs):
+            raise ValueError(
+                "[quantize] Global scale is not supported on the Metal backend."
+            )
+
+        monkeypatch.setattr(mx, "quantize", _raise)
+        assert _metal_supports_nvfp4_global_scale() is False
+
+    def test_probe_propagates_unrelated_valueerror(self, monkeypatch):
+        def _raise(*args, **kwargs):
+            raise ValueError("unrelated quantize failure")
+
+        monkeypatch.setattr(mx, "quantize", _raise)
+        with pytest.raises(ValueError, match="unrelated"):
+            _metal_supports_nvfp4_global_scale()
+
+
+def _metal_supports_nvfp4_global_scale() -> bool:
+    # #2033: mlx-metal versions that reject global_scale raise
+    # "[quantize] Global scale is not supported on the Metal backend."
+    # Probe with a tiny tensor; unrelated errors propagate (fail visibly).
+    try:
+        w = mx.random.uniform(low=-1.0, high=1.0, shape=(16, 16))
+        gs = mx.max(mx.abs(w)).astype(mx.float32)
+        mx.eval(mx.quantize(w, 16, 4, mode="nvfp4", global_scale=gs))
+        return True
+    except ValueError as e:
+        if "Global scale is not supported" in str(e):
+            return False
+        raise
