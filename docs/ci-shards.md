@@ -1,10 +1,19 @@
 ---
 doc_id: fusion-mlx/guide/ci-shards
+product: fusion-mlx
+class: core
+entry: service
 doc_type: guide
+title: { zh: "CI test shards", en: "CI test shards" }
+audience: engineer
+status: draft
 version: 0.10.97
 updated: 2026-12-23
 owner: "@dahai"
-source_of_truth: .github/workflows/ci.yml, scripts/shard_tests.py, scripts/pytest_shard.py
+source_of_truth:
+  - .github/workflows/ci.yml
+  - scripts/shard_tests.py
+  - scripts/pytest_shard.py
 ---
 
 # CI Test Shards
