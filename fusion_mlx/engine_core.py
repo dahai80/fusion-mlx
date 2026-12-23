@@ -2446,6 +2446,7 @@ class EngineCore:
         cache_namespace: str = "default",
         adapter_cache_identity: str = "",
         tenant_id: str | None = None,
+        prefix_tokens: int | None = None,
     ) -> str:
         # P1-7: reject new requests once stop() has torn the engine down.
         # Without this guard add_request enqueues into the scheduler after the
@@ -2479,6 +2480,7 @@ class EngineCore:
             cache_namespace=cache_namespace,
             adapter_cache_identity=adapter_cache_identity,
             tenant_id=tenant_id,
+            prefix_tokens=prefix_tokens,
         )
         # Disconnect KV resume: seed externally-loaded KV (from a disk
         # checkpoint written on a prior disconnect) so add_request's

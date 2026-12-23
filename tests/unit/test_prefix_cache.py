@@ -291,7 +291,7 @@ class TestBlockAwarePrefixCache:
         # First create a block table with blocks
         table = paged_cache.create_block_table("req-001")
         block = paged_cache.allocate_block()
-        table.block_ids.append(block.block_id)
+        paged_cache.add_block_to_table(table, block, paged_cache.block_size)
 
         # Add to prefix cache tracking
         prefix_cache._request_tables["req-001"] = BlockCacheEntry(
@@ -350,10 +350,9 @@ class TestBlockAwarePrefixCache:
         assert block.ref_count == ref_before - 1
         assert block.ref_count >= 0, "double-free drove ref below zero"
 
-    def test_clear_request_entry_would_double_free(self, prefix_cache, paged_cache):
-        """#1007 (negative evidence): the OLD clear_request_entry, when used
-        after release_for_eviction, drives the exclusive block ref to -1.
-        This is the bug the abort/finish/fail_all fixes avoid."""
+    def test_clear_request_entry_does_not_speculate_on_legacy_table_claims(
+        self, prefix_cache, paged_cache
+    ):
         table = paged_cache.create_block_table("req-old")
         block = paged_cache.allocate_block()
         table.block_ids.append(block.block_id)
@@ -365,19 +364,16 @@ class TestBlockAwarePrefixCache:
         ref_before = block.ref_count
 
         paged_cache.release_for_eviction(table.block_ids)
-        # clear_request_entry calls delete_block_table -> free_block again.
         prefix_cache.clear_request_entry("req-old")
 
-        # Double decrement — the bug. Demonstrates why the no-free variant
-        # is required after release_for_eviction.
-        assert block.ref_count == ref_before - 2
+        assert block.ref_count == ref_before - 1
 
     def test_fork_cache(self, prefix_cache, paged_cache):
         """Test forking cache from one request to another."""
         # Create source with blocks
         source_table = paged_cache.create_block_table("req-source")
         block = paged_cache.allocate_block()
-        source_table.block_ids.append(block.block_id)
+        paged_cache.add_block_to_table(source_table, block, paged_cache.block_size)
 
         prefix_cache._request_tables["req-source"] = BlockCacheEntry(
             block_table=source_table,
@@ -633,11 +629,8 @@ class TestBlockAwarePrefixCacheWithSSD:
         block = prefix_cache_with_ssd.paged_cache.allocate_block()
         block.block_hash = b"\xcd" * 32
         block.token_count = 4
-        table = BlockTable(
-            request_id="req-001",
-            block_ids=[block.block_id],
-            num_tokens=4,
-        )
+        table = prefix_cache_with_ssd.paged_cache.create_block_table("req-001")
+        prefix_cache_with_ssd.paged_cache.add_block_to_table(table, block, 4)
         prefix_cache_with_ssd.paged_ssd_cache.load_block_with_metadata.return_value = (
             [(MagicMock(), MagicMock()) for _ in range(4)],
             {
@@ -1168,11 +1161,9 @@ class TestArraysCacheLastBlockOnly:
         block2.block_hash = b"hash2"
         block2.token_count = 4
 
-        block_table = BlockTable(
-            request_id="req-001",
-            block_ids=[block1.block_id, block2.block_id],
-            num_tokens=8,
-        )
+        block_table = paged_cache.create_block_table("req-001")
+        for block in (block1, block2):
+            paged_cache.add_block_to_table(block_table, block, 4)
 
         # Block data: KVCache layer sliced, ArraysCache layer placeholder
         kv_slice = (mx.ones((1, 8, 4, 64)), mx.ones((1, 8, 4, 64)))
@@ -1236,11 +1227,9 @@ class TestArraysCacheLastBlockOnly:
         block2.block_hash = b"hash2"
         block2.token_count = 4
 
-        block_table = BlockTable(
-            request_id="req-001",
-            block_ids=[block1.block_id, block2.block_id],
-            num_tokens=8,
-        )
+        block_table = paged_cache.create_block_table("req-001")
+        for block in (block1, block2):
+            paged_cache.add_block_to_table(block_table, block, 4)
 
         # First block: placeholder, Second block (last): full state
         conv_state = mx.ones((1, 3, 64))
@@ -1743,9 +1732,11 @@ class TestArraysCacheLastBlockOnly:
         assert existing_block is not None
         existing_block.token_count = block_size
         block_table = paged_cache.create_block_table("req-retry")
-        block_table.block_ids.append(existing_block.block_id)
-        block_table.num_tokens = block_size
+        # Register the chain hash BEFORE add_block_to_table: the table claim
+        # records block.block_hash, so registering after would persist a
+        # stale None entry and fail the hash-consistency assertions below.
         paged_cache.register_block_hash(existing_block, existing_tokens, None)
+        paged_cache.add_block_to_table(block_table, existing_block, block_size)
         assert existing_block.block_hash is not None
 
         tokens = existing_tokens + [20, 21, 22, 23, 30, 31, 32, 33]
@@ -1796,6 +1787,12 @@ class TestArraysCacheLastBlockOnly:
         assert retry_result.num_tokens == 12
         assert retry_result.block_ids[:2] == retained_prefix_ids
         assert len(set(retry_result.block_ids)) == 3
+        assert len(retry_result.block_hashes) == len(retry_result.block_ids)
+        assert len(retry_result.block_epochs) == len(retry_result.block_ids)
+        for block_id, expected_hash in zip(
+            retry_result.block_ids, retry_result.block_hashes
+        ):
+            assert paged_cache.allocated_blocks[block_id].block_hash == expected_hash
 
         tail_block = paged_cache.cached_block_hash_to_block.get_block(tail_hash)
         assert tail_block is not None
@@ -2391,11 +2388,9 @@ class TestWalkBackTruncation:
             b.ref_count = 2  # Simulate fetch_cache having incremented ref
             blocks.append(b)
 
-        block_table = BlockTable(
-            request_id="req-001",
-            block_ids=[b.block_id for b in blocks],
-            num_tokens=12,
-        )
+        block_table = paged_cache.create_block_table("req-001")
+        for block in blocks:
+            paged_cache.add_block_to_table(block_table, block, 4)
 
         kv_slice = (mx.ones((1, 8, 4, 64)), mx.ones((1, 8, 4, 64)))
         placeholder = (mx.zeros((1,)), mx.zeros((1,)))
@@ -2456,11 +2451,9 @@ class TestWalkBackTruncation:
             b.ref_count = 2  # Simulate fetch_cache having incremented ref
             blocks.append(b)
 
-        block_table = BlockTable(
-            request_id="req-001",
-            block_ids=[b.block_id for b in blocks],
-            num_tokens=12,
-        )
+        block_table = paged_cache.create_block_table("req-001")
+        for block in blocks:
+            paged_cache.add_block_to_table(block_table, block, 4)
 
         kv_slice = (mx.ones((1, 8, 4, 64)), mx.ones((1, 8, 4, 64)))
         placeholder = (mx.zeros((1,)), mx.zeros((1,)))
@@ -2573,11 +2566,9 @@ class TestWalkBackTruncation:
         block2.token_count = 4
         block2.ref_count = 2  # Simulate fetch_cache increment
 
-        block_table = BlockTable(
-            request_id="req-001",
-            block_ids=[block1.block_id, block2.block_id],
-            num_tokens=8,
-        )
+        block_table = paged_cache.create_block_table("req-001")
+        for block in (block1, block2):
+            paged_cache.add_block_to_table(block_table, block, 4)
 
         kv_slice = (mx.ones((1, 8, 4, 64)), mx.ones((1, 8, 4, 64)))
 
@@ -2650,11 +2641,9 @@ class TestTurboQuantFormatMismatchRecovery:
             paged_cache.cached_block_hash_to_block.insert(block.block_hash, block)
             blocks.append(block)
 
-        block_table = BlockTable(
-            request_id="req-tq-mixed",
-            block_ids=[block.block_id for block in blocks],
-            num_tokens=8,
-        )
+        block_table = paged_cache.create_block_table("req-tq-mixed")
+        for block in blocks:
+            paged_cache.add_block_to_table(block_table, block, 4)
 
         kv_cache = KVCache()
         kv_cache.update_and_fetch(
@@ -2727,11 +2716,8 @@ class TestTurboQuantFormatMismatchRecovery:
         block.token_count = 4
         block.ref_count = 2
         paged_cache.cached_block_hash_to_block.insert(block.block_hash, block)
-        block_table = BlockTable(
-            request_id="req-stale-first",
-            block_ids=[block.block_id],
-            num_tokens=4,
-        )
+        block_table = paged_cache.create_block_table("req-stale-first")
+        paged_cache.add_block_to_table(block_table, block, 4)
 
         stale_block = [
             (
@@ -2793,11 +2779,9 @@ class TestTurboQuantFormatMismatchRecovery:
             paged_cache.cached_block_hash_to_block.insert(block.block_hash, block)
             blocks.append(block)
 
-        block_table = BlockTable(
-            request_id="req-arrays-sized-tq",
-            block_ids=[block.block_id for block in blocks],
-            num_tokens=8,
-        )
+        block_table = paged_cache.create_block_table("req-arrays-sized-tq")
+        for block in blocks:
+            paged_cache.add_block_to_table(block_table, block, 4)
 
         arrays_state_1 = (
             mx.ones((1, 3, 16)),
