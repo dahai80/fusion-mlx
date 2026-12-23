@@ -649,6 +649,8 @@ fusion-mlx serve --model SkyReels-V3-R2V-14B-MLX
 
 ## 项目结构
 
+在仓库根目录运行 `python -m pytest -p scripts.pytest_shard --ci-shard core tests/unit` 即可复现 [CI 测试分片](docs/ci-shards.md)。
+
 ```
 fusion-mlx/
 ├── fusion_mlx/
