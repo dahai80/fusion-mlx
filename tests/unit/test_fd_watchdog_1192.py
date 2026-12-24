@@ -72,6 +72,24 @@ def test_throttle():
 
 def test_warn_at_80pct(monkeypatch, caplog):
     wd = FDWatchdog()
+
+    # Pin the clock: _last_warn starts at 0.0 and the throttle compares
+    # against time.monotonic() (host uptime on macOS) — a runner host with
+    # <300s uptime would suppress the first warning and fail the assert
+    # flakily by host uptime, not by code.
+    class _Clock:
+        def __init__(self, now):
+            self.now = now
+
+        def monotonic(self):
+            return self.now
+
+    clock = _Clock(1000.0)
+    monkeypatch.setattr(
+        fd_mod,
+        "time",
+        type("T", (), {"monotonic": clock.monotonic, "time": clock.monotonic})(),
+    )
     monkeypatch.setattr(fd_mod.resource, "getrlimit", lambda _: (100, 100))
     monkeypatch.setattr(fd_mod, "_list_open_fds", lambda: list(range(85)))
     monkeypatch.setattr(fd_mod, "_classify_fd", lambda fd: "file")
