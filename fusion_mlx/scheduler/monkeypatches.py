@@ -582,8 +582,37 @@ def _patched_generation_batch_filter(self, keep):
         self.logits_processors = []
     _original_generation_batch_filter(self, keep)
     if self._current_tokens is not None:
-        self._current_tokens = self._current_tokens[keep] if keep else None
-        self._current_logprobs = [self._current_logprobs[idx] for idx in keep]
+        # #2084: MTP/mixed multi-uid transitions can leave _current_tokens
+        # and _current_logprobs with different row counts than each other
+        # (e.g. _reconcile_mtp_batch_to_standard silently skips missing
+        # logprobs rows). Indexing the shorter list with keep raises
+        # IndexError inside abort processing, which fails the whole engine
+        # step and kills every in-flight request. Detect the drift, log it
+        # loudly, and drop the stale per-step rows instead of crashing —
+        # the next regular _step() rebuilds both fields.
+        n_tok = len(self._current_tokens)
+        n_lp = len(self._current_logprobs)
+        if keep and (n_tok != n_lp or max(keep) >= n_tok or max(keep) >= n_lp):
+            logger.warning(
+                "GenerationBatch.filter row drift: current_tokens rows=%d "
+                "current_logprobs rows=%d keep=%s uids=%d — rebuilding "
+                "affected per-step rows to keep abort path alive (#2084)",
+                n_tok,
+                n_lp,
+                keep,
+                len(self.uids),
+            )
+        if keep:
+            if max(keep) < n_tok:
+                self._current_tokens = self._current_tokens[keep]
+            else:
+                self._current_tokens = None
+            self._current_logprobs = [
+                self._current_logprobs[idx] if idx < n_lp else None for idx in keep
+            ]
+        else:
+            self._current_tokens = None
+            self._current_logprobs = []
     if lps_inert:
         self.logits_processors = [[] for _ in keep]
 
