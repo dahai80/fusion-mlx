@@ -176,10 +176,10 @@ jobs:
                   # offered by pytest-timeout on macOS runners.
                   # #2079: no pytest-cov on PR shards. Local A/B on the core
                   # shard's first 40 files: 70.5s without coverage vs 154.5s
-                  # with (2.19x). Coverage was report-only here anyway:
-                  # --cov-fail-under=0 disabled the gate per-shard and no
-                  # artifact upload consumes the xml, so the wall-clock cost
-                  # buys nothing. #2074's collect-once plugin needs no cov.
+                  # with (2.19x). Coverage was report-only here anyway: the
+                  # gate was disabled per-shard and no artifact upload
+                  # consumes the xml, so the wall-clock cost buys nothing.
+                  # #2074's collect-once plugin needs no coverage flags.
                   python -m pytest -p scripts.pytest_shard --ci-shard ${{ matrix.shard }} tests/unit -v --tb=short --timeout=600 --junitxml=pytest-junit.xml 2>&1 | tee pytest-output.txt
             - name: Guard against excessive skips
               # always() + code gate: on a skip run pytest-output.txt does not
