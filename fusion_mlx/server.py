@@ -15,6 +15,7 @@ Wires together all API routes:
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -485,6 +486,36 @@ def _effective_api_key(
     if settings_key:
         return settings_key, "settings"
     return None, "none"
+
+
+def _log_key_provenance(
+    effective_key: str | None, key_source: str, settings_key: str | None
+) -> None:
+    # #2081: the bare "source=cli configured=True" line left operators
+    # guessing which key callers must present — an 11-hour gateway 401 was
+    # diagnosed only by binary search over configs. Log a sha256[:8]
+    # fingerprint (never the key) so caller configs can be matched against
+    # server logs, and warn loudly when auth is enforced via a cli/env key
+    # while settings.json carries null/empty — the exact drift shape that
+    # caused the outage.
+    key_fp = "none"
+    if effective_key:
+        key_fp = hashlib.sha256(effective_key.encode()).hexdigest()[:8]
+    if key_source in ("cli", "env") and not settings_key:
+        logger.warning(
+            "auth: settings.json auth.api_key is null/empty but auth is "
+            "enforced via the %s key (sha256_8=%s); callers configured "
+            "with any other key will get 401 — align caller configs or "
+            "set settings.json auth.api_key",
+            key_source,
+            key_fp,
+        )
+    logger.info(
+        "auth: effective api_key source=%s configured=%s key_sha256_8=%s",
+        key_source,
+        bool(effective_key),
+        key_fp,
+    )
 
 
 _cors_origins: list[str] | None = None
@@ -1616,6 +1647,9 @@ class Server:
             argv_key=_api_key,
             settings_key=self.settings.api_key,
         )
+        # Capture the on-disk settings value before the effective-key sync
+        # below overwrites it (#2081 drift warning needs the original).
+        _settings_key_at_boot = self.settings.api_key
         # #1965: first-serve bootstrap. With no key from any source and no
         # explicit anonymous override, generate one, persist it, and print it
         # once — the documented posture is "auth enforced by default", and an
@@ -1635,11 +1669,7 @@ class Server:
                 get_config().api_key = effective_key
             except Exception:
                 logger.debug("effective api_key sync to config failed", exc_info=True)
-        logger.info(
-            "auth: effective api_key source=%s configured=%s",
-            key_source,
-            bool(effective_key),
-        )
+        _log_key_provenance(effective_key, key_source, _settings_key_at_boot)
 
         from .middleware.auth import enforce_strict_auth
 
@@ -3092,7 +3122,11 @@ class Server:
         # Preload models from PRELOAD_MODELS env var or settings.json
         await self._preload_models()
 
-        await _adapter_registry.reconcile(self.pool)
+        # #2081: boot-path reconcile registers persisted adapter state but
+        # must NOT eagerly load engines — a persisted adapter for a large
+        # base model otherwise pulls tens of GB during startup and gets the
+        # boot jetsam-killed under host memory pressure.
+        await _adapter_registry.reconcile(self.pool, remount=False)
 
         # Load prefix cache from disk (best-effort)
         try:

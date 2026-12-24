@@ -2357,6 +2357,8 @@ FUSION_ASYNC_DENOISE=1 fusion-mlx serve --model SkyReels-V3-R2V-14B-MLX
 
 ## Project Structure
 
+To reproduce a [CI test shard](docs/ci-shards.md), run `python -m pytest -p scripts.pytest_shard --ci-shard core tests/unit` from the repository root.
+
 ```
 fusion-mlx/
 ├── fusion_mlx/

@@ -161,13 +161,30 @@ async def _wait_for_status(route, job_id, statuses, timeout=4.0):
         await asyncio.sleep(0.01)
 
 
-async def _wait_for_lease_release(manager, job_id, timeout=4.0):
-    # _run marks the record failed before its finally block awaits release_fn,
-    # so a status poll can return while the lease is still held (#2069).
+async def _wait_for_tasks_drained(service, timeout=4.0):
+    # Status flips to terminal inside the _run coroutine, but the
+    # done_callback that pops service._tasks fires only after the
+    # coroutine's post-status cleanup (lease release, persist) exits —
+    # under load that window exceeds one poll interval, so asserting
+    # immediately after _wait_for_status races the bookkeeping.
+    deadline = asyncio.get_running_loop().time() + timeout
+    while service._tasks:
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(
+                f"Timed out waiting for tasks to drain: {list(service._tasks)}"
+            )
+        await asyncio.sleep(0.01)
+
+
+async def _wait_for_lease_released(manager, job_id, timeout=4.0):
+    # Same post-status cleanup race as _wait_for_tasks_drained: the lease
+    # is released after the terminal status is visible to the poller.
     deadline = asyncio.get_running_loop().time() + timeout
     while manager.snapshot(job_id):
         if asyncio.get_running_loop().time() >= deadline:
-            raise AssertionError(f"Lease not released: {manager.snapshot(job_id)}")
+            raise AssertionError(
+                f"Timed out waiting for lease release: {manager.snapshot(job_id)}"
+            )
         await asyncio.sleep(0.01)
 
 
@@ -207,7 +224,9 @@ async def test_eval_job_acquires_heartbeats_persists_and_releases(tmp_path):
         assert final["lease"]["step"] == 2
         assert final["lease"]["directive"] == "RUN"
         assert final["lease"]["heartbeat_age_s"] is not None
+        await _wait_for_lease_released(manager, created["job_id"])
         assert manager.snapshot(created["job_id"]) == []
+        await _wait_for_tasks_drained(service)
         assert len(service._tasks) == 0
         persisted = json.loads((tmp_path / "eval-jobs.json").read_text())
         assert persisted[0]["job_id"] == created["job_id"]
@@ -331,7 +350,9 @@ async def test_eval_job_cancel_cooperatively_cleans_task_and_lease(tmp_path):
         await eval_route.cancel_eval_job(created["job_id"], is_admin=True)
         final = await _wait_for_status(eval_route, created["job_id"], {"cancelled"})
         assert final["status"] == "cancelled"
+        await _wait_for_lease_released(manager, created["job_id"])
         assert manager.snapshot(created["job_id"]) == []
+        await _wait_for_tasks_drained(service)
         assert len(service._tasks) == 0
     finally:
         await service.shutdown()
@@ -355,6 +376,7 @@ async def test_eval_job_failure_and_denied_lease_are_terminal_and_released(tmp_p
         )
         failed = await _wait_for_status(eval_route, created["job_id"], {"failed"})
         assert "synthetic worker failure" in failed["error"]
+        await _wait_for_lease_released(manager, created["job_id"])
         assert manager.snapshot(created["job_id"]) == []
         denied_manager = MemoryLeaseManager(free_headroom_fn=lambda: 0)
         denied_service = _eval_service(tmp_path, worker, denied_manager)
@@ -366,6 +388,7 @@ async def test_eval_job_failure_and_denied_lease_are_terminal_and_released(tmp_p
             )
             denied = await _wait_for_status(eval_route, created["job_id"], {"failed"})
             assert denied["error_code"] == "insufficient_memory"
+            await _wait_for_lease_released(denied_manager, created["job_id"])
             assert denied_manager.snapshot(created["job_id"]) == []
         finally:
             await denied_service.shutdown()
@@ -537,7 +560,7 @@ async def test_eval_job_preempt_directive_fails_and_releases(tmp_path, monkeypat
         final = await _wait_for_status(eval_route, created["job_id"], {"failed"})
         assert final["error_code"] == "lease_preempted"
         assert final["lease"]["directive"] == "PREEMPT"
-        await _wait_for_lease_release(manager, created["job_id"])
+        await _wait_for_lease_released(manager, created["job_id"])
         assert manager.snapshot(created["job_id"]) == []
     finally:
         await service.shutdown()
