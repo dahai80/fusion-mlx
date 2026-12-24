@@ -27,6 +27,7 @@ def _run_resolve(
     settings_json: str | None,
     keychain_out: str | None,
     fusion_keychain: str | None,
+    stub_security: bool = False,
 ) -> str:
     env = {
         "HOME": os.environ.get("HOME", "/tmp"),
@@ -42,7 +43,10 @@ def _run_resolve(
             f.write(settings_json)
     elif os.path.exists(settings_path):
         os.remove(settings_path)
-    if keychain_out is not None:
+    # stub_security=True forces a failing `security` stub even when the
+    # expected outcome is "no credential": without it the real keychain on
+    # a dev/self-hosted host answers the lookup and breaks hermeticity.
+    if keychain_out is not None or stub_security:
         fake_bin = os.path.join(tmpdir, "fakebin")
         os.makedirs(fake_bin, exist_ok=True)
         fake_security = os.path.join(fake_bin, "security")
@@ -109,5 +113,6 @@ def test_keychain_missing_credential_resolves_empty():
         settings_json='{"auth": {"api_key": null}}',
         keychain_out=None,
         fusion_keychain="on",
+        stub_security=True,
     )
     assert key == ""
