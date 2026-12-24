@@ -16,6 +16,10 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Fixed
+
+- Training memory floors (`ACT_HEADROOM` preflight floor and the #1877 generation free floor) now scale with host size — `min(cap, max(1GiB, 30% of physical))` — instead of a flat 4GiB/4GB: tiny-model training jobs on small CI runners are no longer structurally inadmissible at preflight or the first GRPO train step. Workstation-class hosts are unchanged (cap still applies) (#2071).
+
 ## [0.10.97] - 2026-12-21 — native macOS app capability catch-up + Agent Canvas route fix
 
 (0.10.89 through 0.10.96 sections below also ship in this release; they were
