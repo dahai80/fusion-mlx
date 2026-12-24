@@ -1161,9 +1161,38 @@ do_uninstall_launchd() {
 }
 
 # ── doctor ──────────────────────────────────────────────────────────
+key_auth_check() {
+    # #2081: the configured key must authenticate against the RUNNING
+    # server; key drift 401'd the gateway for 11+ hours with no surfaced
+    # error. Match the caller config against the sha256_8 the server logs
+    # at boot (never log the key itself).
+    resolve_api_key
+    if [[ -z "${API_KEY:-}" ]]; then
+        log_warn "doctor: no API key configured (settings.json auth.api_key empty, Keychain off)"
+        return 0
+    fi
+    local code
+    if is_uds; then
+        code=$(curl -s -o /dev/null -w '%{http_code}' --unix-socket "$(uds_socket)" -H "Authorization: Bearer ${API_KEY}" http://localhost/v1/models 2>/dev/null || echo 000)
+    else
+        code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_KEY}" "http://${HOST}:${PORT}/v1/models" 2>/dev/null || echo 000)
+    fi
+    local fp
+    fp=$(printf '%s' "${API_KEY}" | shasum -a 256 | cut -c1-8)
+    if [[ "${code}" == "200" ]]; then
+        log_info "doctor: configured API key authenticates (sha256_8=${fp})"
+    elif [[ "${code}" == "401" ]]; then
+        log_warn "doctor: configured API key REJECTED by running server (401) — key drift; align settings.json/Keychain with the server's effective key (match key_sha256_8=${fp} against the server boot log)"
+    else
+        log_warn "doctor: could not verify API key against running server (http_code=${code})"
+    fi
+    return 0
+}
+
 do_doctor() {
     ensure_venv
     fusion-mlx doctor 2>&1 || true
+    key_auth_check
 }
 
 # ── Web module bridge (#1276) ───────────────────────────────────────
