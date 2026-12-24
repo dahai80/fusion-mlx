@@ -40,6 +40,7 @@ source_of_truth:
 
 ### Fixed
 - Paged copy-on-write cache: block ownership, per-engine registries, and batched merge correctness (#2050); SSD cache drain-before-close ownership and idempotent close (#2051).
+- Speculative-decode/mixed-batching row drift in `GenerationBatch.filter` no longer crashes abort processing and kills all in-flight requests (R-23 force-finish storms) (#2084).
 - App DMG delegate Sendable conformance and homebrew wheel sha repinned by filename (#2065).
 - Lease-release test race and keychain hermeticity fixes on self-hosted runners (#2069/#2077); CI test shards collect once via a directory filter plugin (#2074); report-only pytest-cov dropped from PR shards (#2079).
 
