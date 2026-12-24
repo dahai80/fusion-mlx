@@ -262,8 +262,9 @@ class TestHealthRoutes:
             self._restore_pool(orig_pool)
             self._restore_config(orig)
 
-    def test_get_root_returns_200(self):
+    def test_get_root_returns_200(self, monkeypatch, tmp_path):
         """GET / must return 200 so FastAPI auto-generates HEAD / → 200."""
+        monkeypatch.setenv("FUSION_MLX_WEB_DIST", str(tmp_path / "absent"))
         orig = self._patch_config(engine=None, mcp_manager=None, model_name=None)
         try:
             app = self._make_app()

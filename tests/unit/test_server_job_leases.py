@@ -161,6 +161,16 @@ async def _wait_for_status(route, job_id, statuses, timeout=4.0):
         await asyncio.sleep(0.01)
 
 
+async def _wait_for_lease_release(manager, job_id, timeout=4.0):
+    # _run marks the record failed before its finally block awaits release_fn,
+    # so a status poll can return while the lease is still held (#2069).
+    deadline = asyncio.get_running_loop().time() + timeout
+    while manager.snapshot(job_id):
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(f"Lease not released: {manager.snapshot(job_id)}")
+        await asyncio.sleep(0.01)
+
+
 def _eval_service(tmp_path, worker, manager=None, max_records=100):
     from fusion_mlx.admin.eval_jobs import EvalJobService
 
@@ -527,6 +537,7 @@ async def test_eval_job_preempt_directive_fails_and_releases(tmp_path, monkeypat
         final = await _wait_for_status(eval_route, created["job_id"], {"failed"})
         assert final["error_code"] == "lease_preempted"
         assert final["lease"]["directive"] == "PREEMPT"
+        await _wait_for_lease_release(manager, created["job_id"])
         assert manager.snapshot(created["job_id"]) == []
     finally:
         await service.shutdown()

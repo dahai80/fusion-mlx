@@ -464,6 +464,9 @@ Examples:
     #   --kv-cache-turboquant              → V-only legacy (v4)
     #   --kv-cache-turboquant v4           → V-only explicit
     #   --kv-cache-turboquant k8v4         → K-8bit + V-4bit mix (R15 Phase 4)
+    #   --kv-cache-turboquant none         → explicit off-switch (#2075):
+    #       disables TurboQuant even when the model alias carries a
+    #       turboquant_tier default (resolved in serve_command).
     #
     # The bare-flag form preserves PR #157 backward compatibility.
     serve_parser.add_argument(
@@ -471,13 +474,15 @@ Examples:
         nargs="?",
         const="v4",
         default=None,
-        choices=["v4", "k8v4"],
-        help="Enable TurboQuant KV-cache compression. ``v4`` (default when "
+        choices=["v4", "k8v4", "none"],
+        help="TurboQuant KV-cache compression mode. ``v4`` (default when "
         "the flag is bare) is V-only 3-4 bit Lloyd-Max with K in FP16; "
         "``k8v4`` is the R15 Phase 4 mix — K at 8-bit Walsh-Hadamard + V at "
-        "4-bit Lloyd-Max (~4.6x KV compression on dense models). "
-        "Experimental — takes over the V cache, so pair it with "
-        "--kv-cache-dtype bf16 rather than a quantized dtype.",
+        "4-bit Lloyd-Max (~4.6x KV compression on dense models); ``none`` "
+        "explicitly disables TurboQuant even when the model alias defaults "
+        "it on. Experimental — the compression modes take over the V cache, "
+        "so pair them with --kv-cache-dtype bf16 rather than a quantized "
+        "dtype.",
     )
     serve_parser.add_argument(
         "--kv-cache-turboquant-bits",

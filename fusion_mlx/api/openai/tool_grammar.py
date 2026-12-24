@@ -108,7 +108,7 @@ def _build_qwen_coder_grammar(entries):
         tool_rules.append(fn_rule)
     alternatives = " | ".join(tool_rules)
     rules.append(f"qwen_tool_call: {HERMES_START} ( {alternatives} ) {HERMES_END}")
-    rules.append("start: qwen_tool_call* free_text")
+    rules.append("start: free_text ( qwen_tool_call free_text )*")
     rules.append("free_text: /(.|\\n)*/")
     return "\n".join(rules) + "\n"
 
