@@ -188,7 +188,9 @@ class MultiLoRARegistry:
         logger.info("multi-lora-registry: restored mounted %s", entry.adapter_id)
         return entry
 
-    async def reconcile(self, pool: Any, strict: bool = False) -> None:
+    async def reconcile(
+        self, pool: Any, strict: bool = False, remount: bool = True
+    ) -> None:
         if pool is None:
             raise RuntimeError("Engine pool not initialized")
         async with self._lifecycle_lock:
@@ -205,6 +207,19 @@ class MultiLoRARegistry:
                     )
                     continue
                 if pool.get_entry(self._engine_key(entry)) is None:
+                    if not remount:
+                        # #2081: boot-path callers pass remount=False — a
+                        # persisted adapter for a large base (e.g. a 27B
+                        # VLM) otherwise gets pulled into memory during
+                        # server startup and jetsam-kills the boot on a
+                        # memory-pressured host. Register state only;
+                        # the engine loads on first request.
+                        logger.info(
+                            "multi-lora-registry: deferred %s; engine loads "
+                            "on first request (boot remount skipped)",
+                            entry.adapter_id,
+                        )
+                        continue
                     await pool.get_engine(
                         entry.base_model, adapter_path=entry.adapter_path
                     )
