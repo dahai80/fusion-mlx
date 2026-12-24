@@ -34,8 +34,10 @@ class _FakeEngine:
 
     def __init__(self, chunks):
         self._chunks = chunks
+        self.stream_kwargs = None
 
     async def stream_chat(self, messages, **kwargs):
+        self.stream_kwargs = kwargs
         for c in self._chunks:
             yield c
 
@@ -153,6 +155,21 @@ async def _drive(streaming, engine, req, headers):
     ):
         chunks_out.append(piece)
     return chunks_out
+
+
+async def test_streaming_installs_default_tool_grammar(monkeypatch):
+    marker = object()
+    routes, streaming, engine = _patch_routes(monkeypatch, [])
+    monkeypatch.setattr(
+        "fusion_mlx.api.openai.tool_grammar.compile_tool_grammar",
+        lambda engine_arg, request_arg: marker,
+    )
+    req = _make_request()
+    req.tools = [{"type": "function", "function": {"name": "read_file"}}]
+
+    await _drive(streaming, engine, req, None)
+
+    assert engine.stream_kwargs["compiled_grammar"] is marker
 
 
 def test_streaming_emit_request_and_activation_when_consent_on(

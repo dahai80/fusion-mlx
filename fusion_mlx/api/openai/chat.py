@@ -507,6 +507,7 @@ async def _run_chat(
             # when FUSION_TENANT_ISOLATION is enabled; None keeps the legacy
             # globally-shared cache behavior.
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
+            prefix_tokens=request.prefix_tokens,
         )
         gen = await engine.chat(**_gen_kwargs)
         # R12-4 (#514): strict json_schema post-generate validation +
@@ -546,6 +547,8 @@ async def _run_chat(
                     "stop": sampling.stop,
                     "chat_template_kwargs": ct_kwargs if ct_kwargs else None,
                     "compiled_grammar": compiled_grammar,
+                    "prefix_id": request.prefix_id,
+                    "prefix_tokens": request.prefix_tokens,
                 }
                 logger.info(
                     "Strict json_schema mode active on /v1/chat/completions "

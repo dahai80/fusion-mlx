@@ -500,28 +500,53 @@ def _free_paged_pool_cache(self, request) -> int:
         FusionPagedRequestCache,
     )
 
+    extracted_cache = getattr(request, "_extracted_cache", None)
+    extracted_pool_handles = [
+        c for c in extracted_cache or [] if isinstance(c, FusionPagedRequestCache)
+    ]
+    if extracted_pool_handles:
+        prompt_cache = extracted_cache
+
     freed = 0
-    if prompt_cache:
-        for c in prompt_cache:
+    if self is None:
+        # Standalone test/legacy cleanup has no scheduler-scoped pool id;
+        # these handles have no same-id registry ownership to fence.
+        for c in prompt_cache or []:
             if isinstance(c, FusionPagedRequestCache):
                 try:
                     freed += c.free_all()
                 except Exception as e:
-                    logger.warning("paged_kv pool free failed: %s", e)
-    # Namespace fix (#955): when the paged-pool path is active, the cache
-    # handles live inside BatchGenerator (request.prompt_cache is None at
-    # finish time — never back-written from the local cache_to_use). The
-    # pool-side id (pool_N) was stored on the request as _fusion_pool_id at
-    # insert time. Free directly through the pool so blocks recycle instead
-    # of leaking (pool exhaustion across ~10 requests without this).
-    if freed == 0:
-        pool = getattr(self.model, "_fusion_paged_pool", None)
-        pool_id = getattr(request, "_fusion_pool_id", None)
-        if pool is not None and pool_id:
-            try:
-                freed = pool.free_request(pool_id)
-            except Exception as e:
-                logger.warning("paged_kv pool free_request failed: %s", e)
+                    logger.warning("paged_kv standalone pool free failed: %s", e)
+        return freed
+    pool = getattr(self.model, "_fusion_paged_pool", None)
+    pool_id = getattr(request, "_fusion_pool_id", None)
+    generation = getattr(request, "_fusion_pool_generation", None)
+    if generation is None and prompt_cache:
+        handles = [c for c in prompt_cache if isinstance(c, FusionPagedRequestCache)]
+        generations = {
+            getattr(c, "_registry_generation", None)
+            for c in handles
+            if c.pool is pool and c.request_id == pool_id
+        }
+        if len(generations) == 1:
+            generation = generations.pop()
+    # The admission generation is authoritative. A stale prompt_cache may
+    # reference a later same-id registration, so completion must never use
+    # raw per-handle free_all() or adopt the registry's current generation.
+    if pool is not None and pool_id:
+        try:
+            from fusion_mlx.custom_kernels.fusion_paged_kv import (
+                release_pool_request,
+            )
+
+            freed = release_pool_request(
+                pool,
+                pool_id,
+                expected_generation=generation,
+                stale_handles=prompt_cache,
+            )
+        except Exception as e:
+            logger.warning("paged_kv pool free_request failed: %s", e)
     if freed:
         logger.info(
             "paged_kv pool released %d blocks for request %s",
@@ -732,6 +757,9 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                         request, "cache_namespace", "default"
                                     ),
                                     tenant_id=getattr(request, "tenant_id", None),
+                                    prefix_tokens=getattr(
+                                        request, "prefix_tokens", None
+                                    ),
                                 )
                             except BaseException:
                                 if gate is not None:
@@ -758,6 +786,7 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                     request, "cache_namespace", "default"
                                 ),
                                 tenant_id=getattr(request, "tenant_id", None),
+                                prefix_tokens=getattr(request, "prefix_tokens", None),
                             )
                         logger.debug(
                             f"Submitted async store_cache for {request_id} "
@@ -780,9 +809,15 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                         if block_table is None and hasattr(request, "block_table"):
                             block_table = request.block_table
                     if block_table and self.paged_cache_manager:
-                        self.paged_cache_manager.release_for_eviction(
-                            block_table.block_ids
+                        release_table = getattr(
+                            self.paged_cache_manager, "release_table_for_eviction", None
                         )
+                        if callable(release_table):
+                            release_table(block_table)
+                        else:
+                            self.paged_cache_manager.release_for_eviction(
+                                block_table.block_ids
+                            )
                     # #1007: release_for_eviction already decremented refs;
                     # clear_request_entry would double-free (delete_block_table
                     # -> free_block). Shared blocks could be recycled while a
@@ -1139,6 +1174,14 @@ def _reschedule_running_requests(
                 # Clean up from requests dict (prevent memory leak)
                 req = self.requests.pop(request_id, None)
                 if req is not None:
+                    try:
+                        self._free_paged_pool_cache(req)
+                    except Exception:
+                        logger.warning(
+                            "reschedule: paged pool release failed for %s",
+                            request_id,
+                            exc_info=True,
+                        )
                     req._extracted_cache = None
                     req.prompt_cache = None
                 continue
@@ -1148,11 +1191,21 @@ def _reschedule_running_requests(
         request.batch_uid = None
 
         # Reset cache state
+        try:
+            self._free_paged_pool_cache(request)
+        except Exception:
+            logger.warning(
+                "reschedule: paged pool release failed for %s",
+                request_id,
+                exc_info=True,
+            )
         request.prompt_cache = None
         request.cached_tokens = 0
+        request.cached_prefix_tokens = 0
         request.remaining_tokens = request.prompt_token_ids
         request.block_table = None
         request.shared_prefix_blocks = 0
+        self._prefix_cache_prepared.discard(request_id)
 
         # Reset generation output (prevent duplicate tokens on re-prefill)
         request.output_token_ids = []
@@ -1202,6 +1255,8 @@ def _finalize_spec_outputs(self, request, outputs) -> list:
     for out in outputs:
         if out.time_to_first_token is None:
             out.time_to_first_token = _ttft_val
+        out.cached_prefix_tokens = getattr(request, "cached_prefix_tokens", 0)
+        out.prefix_id = getattr(request, "prefix_id", None)
     for out in outputs:
         if out.finished:
             _model_name = _model_label(

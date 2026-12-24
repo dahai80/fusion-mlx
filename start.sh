@@ -81,9 +81,23 @@ resolve_hf_mirror() {
 resolve_api_key() {
     if [[ -f "${SETTINGS}" ]]; then
         local key
-        key=$(python3 -c "import json; d=json.load(open('${SETTINGS}')); print(d.get('auth',{}).get('api_key',''))" 2>/dev/null || echo "")
+        # #2034: json null (Keychain-migrated settings) used to print the
+        # string "None" and pass the -n check; coerce null/None to empty.
+        key=$(python3 -c "import json; d=json.load(open('${SETTINGS}')); v=d.get('auth',{}).get('api_key') or d.get('api_key') or ''; print(v if isinstance(v,str) else '')" 2>/dev/null || echo "")
         if [[ -n "${key}" ]]; then
             API_KEY="${key}"
+            return 0
+        fi
+    fi
+    # #2034: after the #770 Keychain migration clears plaintext, resolve
+    # from the Keychain so ./start.sh start does not silently boot the
+    # server with auth disabled. Same service/account as
+    # fusion_mlx.admin.keychain. Credential never logged (only "set/none").
+    if [[ "${FUSION_KEYCHAIN:-}" == "on" ]] && command -v security >/dev/null 2>&1; then
+        local kc
+        kc=$(security find-generic-password -s fusion-mlx.api-key -a fusion-mlx -w 2>/dev/null || echo "")
+        if [[ -n "${kc}" ]]; then
+            API_KEY="${kc}"
             return 0
         fi
     fi

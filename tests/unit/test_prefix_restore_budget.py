@@ -37,6 +37,8 @@ def _block_table(num_tokens=4096, block_ids=("b1",)):
     bt = types.SimpleNamespace()
     bt.num_tokens = num_tokens
     bt.block_ids = list(block_ids)
+    bt.block_hashes = []
+    bt.block_epochs = []
     return bt
 
 
@@ -64,6 +66,14 @@ class _FakeBlock:
 class _FakePaged:
     def __init__(self, blocks):
         self.allocated_blocks = blocks
+        self.released_tables = []
+        self.detached_requests = []
+
+    def release_table_for_eviction(self, table):
+        self.released_tables.append(table)
+
+    def detach_request_table(self, request_id):
+        self.detached_requests.append(request_id)
 
 
 class _FakeBlockAwareCache:
@@ -115,7 +125,7 @@ def _fake_self(cache, enable_prefix_cache=True, restore_budget=0):
         paged_ssd_cache_dir="/tmp/ssd",
     )
     self._prefix_cache_prepared = set()
-    self.paged_cache_manager = None
+    self.paged_cache_manager = cache.paged_cache
     self._model_has_stateful_non_sliceable_cache = None
     self._find_relevant_inflight_store = lambda request: None
     self._has_unfinished_store_futures = lambda: False

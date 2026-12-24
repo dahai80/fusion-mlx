@@ -130,6 +130,7 @@ class Request:
     prefix_id: str | None = None
     cache_namespace: str = "default"
     adapter_cache_identity: str = ""
+    prefix_tokens: int | None = None
     cached_prefix_tokens: int = 0
     remaining_tokens: list[int] | None = None
 

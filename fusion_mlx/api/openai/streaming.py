@@ -484,6 +484,10 @@ async def _stream_chat_generator(
             ct_kwargs_stream, client_thinking=client_thinking_from_request(request)
         )
         compiled_grammar = _compile_grammar_for_request(engine, request)
+        if compiled_grammar is None:
+            from .tool_grammar import compile_tool_grammar
+
+            compiled_grammar = compile_tool_grammar(engine, request)
         _engine_agen = engine.stream_chat(
             messages=messages,
             max_tokens=sampling.max_tokens,
@@ -525,6 +529,7 @@ async def _stream_chat_generator(
             # #2000: tenant namespace for the radix prefix cache; None keeps
             # the legacy globally-shared cache behavior.
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
+            prefix_tokens=request.prefix_tokens,
         )
         # Prefill-phase keepalive: engine yields nothing before first token,
         # so long prefills left the stream silent past client idle timeouts.
