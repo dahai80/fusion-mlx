@@ -734,7 +734,10 @@ async def test_server_startup_wires_and_reconciles_one_live_registry(
     assert registry.list_adapters() == []
     await registry.mount(server.pool, "canary", adapter_path, "base")
     await server._startup()
-    assert server.pool.mounts == [("base", adapter_path)]
+    # #2081: boot-path reconcile registers the persisted adapter but must
+    # NOT pull the base model into memory — engine loads on first request.
+    assert server.pool.mounts == []
+    assert registry.get("canary") is not None
 
 
 async def test_completion_adapter_id_forwards_to_chat(monkeypatch):
@@ -1013,3 +1016,21 @@ async def test_legacy_aliases_use_same_registry_lifecycle(
     assert result["served_model_id"] == f"base::lora::{adapter_dir}"
     assert await svc.unload_adapter_engine("base", "canary")
     assert registry.get("canary").state == AdapterState.RETIRED
+
+
+async def test_reconcile_remount_false_defers_engine_load(registry, adapter_path):
+    # #2081 part 2: boot-path reconcile must not pull full base-model loads
+    # (a persisted 27B LoRA adapter jetsam-killed 14 consecutive boots on a
+    # memory-pressured host). With remount=False the registry verifies state
+    # and defers engine load to the first request.
+    pool = FakePool()
+    await registry.mount(pool, "canary", adapter_path, "base")
+    restarted_pool = FakePool()
+    reloaded = MultiLoRARegistry(registry._path)
+    await reloaded.reconcile(restarted_pool, remount=False)
+    assert restarted_pool.mounts == []
+    assert restarted_pool.engines == {}
+    assert reloaded.get("canary") is not None
+    # Explicit remount on demand still works afterwards.
+    await reloaded.reconcile(restarted_pool, remount=True)
+    assert restarted_pool.mounts == [("base", adapter_path)]

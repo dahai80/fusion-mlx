@@ -3122,7 +3122,11 @@ class Server:
         # Preload models from PRELOAD_MODELS env var or settings.json
         await self._preload_models()
 
-        await _adapter_registry.reconcile(self.pool)
+        # #2081: boot-path reconcile registers persisted adapter state but
+        # must NOT eagerly load engines — a persisted adapter for a large
+        # base model otherwise pulls tens of GB during startup and gets the
+        # boot jetsam-killed under host memory pressure.
+        await _adapter_registry.reconcile(self.pool, remount=False)
 
         # Load prefix cache from disk (best-effort)
         try:
