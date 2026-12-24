@@ -41,6 +41,12 @@ def _frag_warnings(caplog):
 
 def test_fragmentation_warning_is_throttled(monkeypatch, caplog):
     _force_high_fragmentation(monkeypatch)
+    # Pin the clock: the throttle compares against _last_frag_warning_at=0.0
+    # (reset by the fixture), so a runner host with <300s uptime would make
+    # time.monotonic() land inside the throttle window and suppress the
+    # first warning — flaky by host uptime, not by code.
+    clock = _Clock(1000.0)
+    monkeypatch.setattr(metrics, "time", clock)
     with caplog.at_level(logging.WARNING, logger="fusion_mlx.routes_internal.metrics"):
         for _ in range(10):
             metrics._render_uptime_metal()
@@ -95,6 +101,9 @@ def test_no_warning_when_mlx_holds_no_memory(monkeypatch, caplog):
 
 
 def test_warning_resumes_once_mlx_holds_memory(monkeypatch, caplog):
+    # Pinned clock, same host-uptime gotcha as
+    # test_fragmentation_warning_is_throttled.
+    monkeypatch.setattr(metrics, "time", _Clock(1000.0))
     monkeypatch.setattr(
         "fusion_mlx.utils.proc_memory.get_phys_footprint",
         lambda: 64 * 1024**3,
