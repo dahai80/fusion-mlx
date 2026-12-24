@@ -6,7 +6,7 @@ on:
     pull_request:
         branches: [main]
 
-# #1397: one CI run per ref, newest wins. Without this, a force-push after a
+# #1397: one CI run per ref, newest wins (comment touch to retrigger). Without this, a force-push after a
 # rebase left the previous run holding macOS slots for hours (run 40164779555
 # kept seven macOS jobs alive for 2 h 21 m while the next run for the same
 # branch sat queued). A superseded run for the same commit series can never
@@ -314,3 +314,4 @@ jobs:
             - name: Run eval gate unit tests
               if: needs.changes.outputs.code == 'true'
               run: pytest tests/unit/test_eval_gates.py -q
+
