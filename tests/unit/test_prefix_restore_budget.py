@@ -113,7 +113,12 @@ class _FakeBlockAwareCache:
         self.reconstruct_called = True
         return self.reconstruct_result
 
+    def clear_request_entry(self, request_id):
+        self.clear_called = True
+
     def clear_request_entry_no_free(self, request_id):
+        # #2050: the abandon path pairs release_table_for_eviction with the
+        # no-free detach; ownership release still counts as cleared.
         self.clear_called = True
 
 

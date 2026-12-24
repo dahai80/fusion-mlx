@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from .prefix_cache import BlockAwarePrefixCache
     from .tiered_cache import TieredCacheManager
 
+from .selection import DEFAULT_PREFIX_CACHE_INDEX, resolve_prefix_cache_index
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,6 +54,7 @@ class CacheConfig:
     max_paged_ssd_cache_size: int = 100 * 1024 * 1024 * 1024  # 100GB
     max_kv_cache_memory: int | None = None
     model_name: str = ""
+    prefix_cache_index: str = DEFAULT_PREFIX_CACHE_INDEX
 
 
 class CacheFactory:
@@ -155,9 +158,7 @@ class CacheFactory:
         if paged_cache is None:
             return None
 
-        import os
-
-        impl = os.environ.get("FUSION_MLX_PREFIX_CACHE", "").strip().lower()
+        impl = resolve_prefix_cache_index(config)
         if impl == "radix":
             from .radix_prefix_cache import RadixPrefixCache
 

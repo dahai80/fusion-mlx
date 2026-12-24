@@ -11,7 +11,7 @@ from fusion_mlx._cli_base import (
     _mark_tip_seen,
     _print_unknown_model_help,
 )
-from fusion_mlx.cli_serve import (
+from fusion_mlx.cli_serve.model_download import (
     _ensure_model_downloaded,
     _try_mirror_prefetch,
 )

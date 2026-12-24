@@ -48,6 +48,7 @@ from ..cache.observability import CacheRateTracker
 from ..cache.paged_cache import PagedCacheManager
 from ..cache.paged_ssd_cache import PagedSSDCacheManager
 from ..cache.prefix_cache import BlockAwarePrefixCache
+from ..cache.selection import resolve_prefix_cache_index
 from ..memory_monitor import MemoryMonitor
 from ..prefill_transient_tracker import PrefillTransientTracker
 from ..request import Request
@@ -391,9 +392,7 @@ def __init__(
         # for the boundary/prefix chain hashes (paged_cache_manager folds its
         # own copy at init). Falls back to "" when no path is set.
         self._model_cache_sig = self.paged_cache_manager.model_name
-        import os as _os
-
-        _prefix_impl = _os.environ.get("FUSION_MLX_PREFIX_CACHE", "").strip().lower()
+        _prefix_impl = resolve_prefix_cache_index(self.config)
         _ssd_tq = bool(getattr(self.config, "paged_ssd_turboquant", False))
         if _prefix_impl == "radix":
             from ..cache.radix_prefix_cache import RadixPrefixCache

@@ -2325,6 +2325,7 @@ def _named_prep_fallback_scheduler(monkeypatch):
     sched.block_aware_cache = SimpleNamespace(
         fetch_cache=lambda *args, **kwargs: (table, request.prompt_token_ids[256:]),
         match_named_prefix=lambda *args, **kwargs: 256,
+        clear_request_entry=lambda request_id: None,
         clear_request_entry_no_free=lambda request_id: None,
         preload_blocks_async=lambda table: None,
         reconstruct_cache=lambda table: [],
