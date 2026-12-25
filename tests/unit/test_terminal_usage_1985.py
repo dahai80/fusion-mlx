@@ -86,7 +86,7 @@ def test_pending_expired_and_instance_identity(monkeypatch):
     import fusion_mlx.terminal_usage as tu
 
     class _Clock:
-        now = 1_000_000_000.0
+        now = 1_000_000_001.0
 
         def monotonic(self):
             return _Clock.now
