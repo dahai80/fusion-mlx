@@ -32,8 +32,17 @@ def _make_model_dir(tmp_path: Path, size_bytes: int) -> Path:
 # -- estimate_training_peak_bytes ------------------------------------------
 
 
-def test_peak_estimate_without_reference(tmp_path):
+def test_peak_estimate_without_reference(monkeypatch, tmp_path):
     # 10GB weights, no reference: peak = weights + headroom(0.35x).
+    # Host pinned: #2071 made the headroom floor host-relative, so an
+    # unpinned run on a small CI runner would flip max() to the floor.
+    import psutil
+
+    monkeypatch.setattr(
+        psutil,
+        "virtual_memory",
+        lambda: type("VM", (), {"total": 128 * 2**30})(),
+    )
     d = _make_model_dir(tmp_path, 10 * 1024**3)
     peak = estimate_training_peak_bytes(d, needs_reference=False)
     # estimate_model_size adds a 5% runtime-buffer overhead.
