@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-import time
 from types import SimpleNamespace
 
 from fusion_mlx.engine_core import EngineCore
@@ -103,7 +102,7 @@ def test_pending_expired_and_instance_identity(monkeypatch):
     assert first["terminal_at"] > 1_000_000_000
     assert first["engine_instance_id"]
     assert registry.lookup("running")["record"]["terminal_at"] == first["terminal_at"]
-    clock.now += 0.01
+    _Clock.now += 0.01
     result = registry.lookup("running")
     assert result["status"] == "expired"
     assert registry.evictions_total == 1
