@@ -226,13 +226,18 @@ GENERATION_PROBE_EVERY_TOKENS = 64
 
 
 def _auto_generation_floor_gb() -> float:
-    # Auto floor: max(4GB, 5% of physical). Keeps the host out of the
-    # swap-thrash regime the #1877 GRPO job drove it to (0% free mid-iteration).
+    # Auto floor: min(4GB, max(1GB, 30% of physical)) (#2071). Keeps the
+    # host out of the swap-thrash regime the #1877 GRPO job drove it to
+    # (0% free mid-iteration). On a workstation-class host the cap wins
+    # and this is the unchanged 4GB; on a small CI runner (7GB) it scales
+    # down to ~2.1GB so a tiny-model GRPO job is not structurally
+    # inadmissible at the first train step. Never below 1GB — below that
+    # the protection is gone.
     try:
         import psutil
 
         total = psutil.virtual_memory().total / (2**30)
-        return max(4.0, 0.05 * total)
+        return min(4.0, max(1.0, 0.30 * total))
     except Exception:
         logger.debug("physical memory read unavailable — using 4GB floor (#1877)")
         return 4.0

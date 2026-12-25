@@ -50,12 +50,36 @@ def test_peak_estimate_with_reference_doubles_weights(tmp_path):
     assert with_ref - without_ref == weights
 
 
-def test_peak_estimate_headroom_floor_for_small_model(tmp_path):
-    # 100MB model: headroom floor (4GB) dominates over 0.35x.
+def test_peak_estimate_headroom_floor_for_small_model(monkeypatch, tmp_path):
+    # 100MB model: headroom floor (4GiB on a workstation host — pinned via
+    # #2071 host-relative scaling) dominates over 0.35x.
+    import psutil
+
+    monkeypatch.setattr(
+        psutil,
+        "virtual_memory",
+        lambda: type("VM", (), {"total": 128 * 2**30})(),
+    )
     d = _make_model_dir(tmp_path, 100 * 1024**2)
     peak = estimate_training_peak_bytes(d, needs_reference=False)
     weights = int(100 * 1024**2 * 1.05)
     assert peak == weights + ACT_HEADROOM_FLOOR_BYTES
+
+
+def test_peak_estimate_headroom_floor_scales_down_on_small_host(monkeypatch, tmp_path):
+    # #2071: 7GB CI host — floor scales to 30% (2.1GB) so a tiny-model
+    # job projects under a 6GB budget instead of a guaranteed abort.
+    import psutil
+
+    monkeypatch.setattr(
+        psutil,
+        "virtual_memory",
+        lambda: type("VM", (), {"total": 7 * 2**30})(),
+    )
+    d = _make_model_dir(tmp_path, 2 * 1024**3)
+    peak = estimate_training_peak_bytes(d, needs_reference=False)
+    weights = int(2 * 1024**3 * 1.05)
+    assert peak == weights + int(0.30 * 7 * 1024**3)
 
 
 # -- train_mem_budget_ceiling_bytes ----------------------------------------

@@ -38,6 +38,31 @@ ACT_HEADROOM_FRACTION = 0.35
 # realistic working set (4B-4bit step peak measured ~6.7GB total on a
 # ~2.3GB weight set — headroom alone was ~4.4GB).
 ACT_HEADROOM_FLOOR_BYTES = 4 * 1024**3
+# #2071: never reserve less than 1GiB of activation headroom even on the
+# smallest host — below that the swap-thrash protection the floor exists
+# for is gone.
+ACT_HEADROOM_FLOOR_MIN_BYTES = 1 * 1024**3
+
+
+def act_headroom_floor_bytes() -> int:
+    # #2071: host-relative floor — min(4GiB, max(1GiB, 30% of physical)).
+    # On a workstation-class host (>= ~14GB) this is the unchanged 4GiB
+    # cap; on a small CI runner (7GB) it scales down to ~2.1GB so a
+    # tiny-model job is not structurally inadmissible at preflight.
+    try:
+        import psutil
+
+        total = psutil.virtual_memory().total
+        return min(
+            ACT_HEADROOM_FLOOR_BYTES,
+            max(ACT_HEADROOM_FLOOR_MIN_BYTES, int(0.30 * total)),
+        )
+    except Exception:
+        logger.debug(
+            "physical memory read unavailable — using 4GiB activation "
+            "headroom floor (#2071)"
+        )
+        return ACT_HEADROOM_FLOOR_BYTES
 
 
 def estimate_training_peak_bytes(model_path, needs_reference: bool) -> int:
@@ -49,7 +74,7 @@ def estimate_training_peak_bytes(model_path, needs_reference: bool) -> int:
 
     weights = int(estimate_model_size(Path(model_path)))
     ref = weights if needs_reference else 0
-    headroom = max(ACT_HEADROOM_FLOOR_BYTES, int(weights * ACT_HEADROOM_FRACTION))
+    headroom = max(act_headroom_floor_bytes(), int(weights * ACT_HEADROOM_FRACTION))
     return weights + ref + headroom
 
 
