@@ -159,7 +159,8 @@ class TestPureMemoryZeroCopy:
             layer_cache_types=["KVCache"] * 4,
         )
 
-        entry = manager._hot_cache_get(block_hash)
+        physical_hash = manager.get_block_metadata(block_hash).block_hash
+        entry = manager._hot_cache_get(physical_hash)
         assert entry is not None
         assert "tensors_raw" in entry
         raw_bytes = sum(len(r) for r, _, _ in entry["tensors_raw"].values())
@@ -185,7 +186,8 @@ class TestPureMemoryZeroCopy:
             )
             assert ok is True
 
-            entry = mgr._hot_cache_get(block_hash)
+            physical_hash = mgr.get_block_metadata(block_hash).block_hash
+            entry = mgr._hot_cache_get(physical_hash)
             assert entry is not None
             assert "tensors_raw" in entry
             assert len(entry["tensors_raw"]) > 0
