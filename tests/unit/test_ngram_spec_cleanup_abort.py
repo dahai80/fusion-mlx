@@ -25,16 +25,22 @@ def test_ngram_state_exposes_cleanup_request():
     assert hasattr(NGramSpecState, "cleanup_request")
 
 
-def test_cleanup_request_drops_ownership_and_adaptive_state():
+def test_cleanup_request_drops_ownership_and_per_request_state():
+    # #2072: learned adaptive state (_paused, _recent_rates, _d1_rates)
+    # persists across requests — cleanup drops ownership and per-request
+    # counters only, so the next request does not re-pay the pause probe.
     state = _active_state("req-a")
     state.cleanup_request("req-a")
 
     assert state._last_request_id is None
     assert state.steps == 0
-    assert state._paused is False
-    assert state._recent_rates == []
-    assert state._d1_rates == []
+    assert state._paused is True
     assert state._probing is False
+
+    # on_new_request resumes ownership without touching the learned pause.
+    state.on_new_request("req-b")
+    assert state._last_request_id == "req-b"
+    assert state._paused is True
 
 
 def test_cleanup_request_ignores_other_requests():

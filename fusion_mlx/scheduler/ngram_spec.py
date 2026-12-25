@@ -261,13 +261,17 @@ class NGramSpecState:
         # are lifecycle (cumulative) counters matching eagle3/DSpark/dflash —
         # they feed Prometheus _total gauges and accumulate across requests.
         # Only per-request adaptive state resets here.
+        # #2072: learned adaptive state (_paused, _recent_rates, _d1_rates)
+        # persists across requests. Resetting it made every request re-pay
+        # the rejected-draft verify cost from scratch: the drafter fires,
+        # measures 0-8% acceptance against a 50% break-even, pauses, and the
+        # next request starts from zero again. The probe-based resume path
+        # re-checks a persisted pause every _probe_interval steps, so a
+        # workload change recovers without a hard re-arm.
         if self._last_request_id != request_id:
             self.predictor.reset()
             self._last_request_id = request_id
             self.steps = 0
-            self._paused = False
-            self._recent_rates.clear()
-            self._d1_rates.clear()
             self._probe_counter = 0
             self._probing = False
             self._req_draft_proposed = 0
@@ -279,13 +283,12 @@ class NGramSpecState:
         # N-gram state holds no KV or generator, but it does keep the adaptive
         # bookkeeping for the request that owned it; drop it so the next
         # request starts clean and the abort stops logging a false leak.
+        # #2072: like on_new_request, keep the learned pause/acceptance
+        # history — only the predictor index and per-request counters die.
         if self._last_request_id == request_id:
             self.predictor.reset()
             self._last_request_id = None
             self.steps = 0
-            self._paused = False
-            self._recent_rates.clear()
-            self._d1_rates.clear()
             self._probe_counter = 0
             self._probing = False
 

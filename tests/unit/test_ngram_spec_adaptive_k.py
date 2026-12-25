@@ -33,6 +33,9 @@ class _StubPredictor:
     def get_stats(self):
         return {}
 
+    def reset(self):
+        pass
+
 
 def _state(num_draft=16):
     return ns.NGramSpecState(predictor=_StubPredictor(num_draft))
@@ -96,3 +99,42 @@ def test_adaptive_disabled_keeps_k_constant(monkeypatch):
     for _ in range(12):
         st.record_result(3, 3, verify_dt=0.02, decode_dt=0.01)
     assert st._current_k == st._base_k
+
+
+def test_pause_persists_across_requests(monkeypatch):
+    # #2072: a request whose acceptance lands below break-even pauses spec.
+    # The next request must start paused (probe-based resume re-checks)
+    # instead of re-paying rejected-draft verify cost from scratch.
+    monkeypatch.setattr(ns, "NGRAM_SPEC_ADAPTIVE_K", True)
+    st = _state(num_draft=16)
+    for _ in range(12):
+        st.record_result(1, 16, verify_dt=0.05, decode_dt=0.01)
+    assert st._paused
+    st.on_new_request("request-2")
+    assert st._paused
+
+
+def test_learned_rates_persist_across_requests(monkeypatch):
+    monkeypatch.setattr(ns, "NGRAM_SPEC_ADAPTIVE_K", True)
+    st = _state(num_draft=16)
+    for _ in range(12):
+        st.record_result(1, 16, verify_dt=0.05, decode_dt=0.01)
+    st._d1_rates.extend([0.0, 0.1, 0.0])
+    st.on_new_request("request-2")
+    assert st._recent_rates, "rolling acceptance rates must survive request switch"
+    assert st._d1_rates, "D1 gate samples must survive request switch"
+    assert st.steps == 0
+    assert st._req_draft_proposed == 0
+
+
+def test_cleanup_request_keeps_learned_state(monkeypatch):
+    monkeypatch.setattr(ns, "NGRAM_SPEC_ADAPTIVE_K", True)
+    st = _state(num_draft=16)
+    st.on_new_request("request-1")
+    for _ in range(12):
+        st.record_result(1, 16, verify_dt=0.05, decode_dt=0.01)
+    st._d1_rates.extend([0.0, 0.0])
+    st.cleanup_request("request-1")
+    assert st._paused
+    assert st._recent_rates
+    assert st._d1_rates

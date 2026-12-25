@@ -113,13 +113,16 @@ class SpecDecodeState:
         self._last_request_id = None
 
     def on_new_request(self, request_id: str, prompt_tokens: list[int]):
+        # #2072: learned adaptive state (_spec_paused, _recent_accepted)
+        # persists across requests — resetting it re-armed the drafter on
+        # every request, re-paying rejected-draft verify cost before the
+        # pause re-learned. The periodic re-probe path recovers when the
+        # workload changes; per-request counters still reset here.
         if self._last_request_id != request_id:
             if self.draft_model:
                 self.draft_model.on_new_request(request_id, prompt_tokens)
             self._last_request_id = request_id
             self.steps_since_start = 0
-            self._spec_paused = False
-            self._recent_accepted.clear()
             self._paused_steps = 0
             self._req_draft_proposed = 0
             self._req_draft_accepted = 0
