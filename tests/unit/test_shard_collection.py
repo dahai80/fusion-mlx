@@ -48,9 +48,13 @@ def test_directory_shard_matches_explicit_files_before_import(tmp_path):
 def test_ci_uses_directory_collection_in_both_matrices():
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     for name, shard in (("test", "${{ matrix.shard }}"), ("test-versions", "core")):
+        # #2079: PR shards dropped report-only pytest-cov — select the step
+        # by the collect-once plugin flag, not a coverage flag.
         command = next(
-            s["run"] for s in jobs[name]["steps"] if "--cov=" in s.get("run", "")
+            s["run"] for s in jobs[name]["steps"] if "pytest_shard" in s.get("run", "")
         )
         assert f"-p scripts.pytest_shard --ci-shard {shard} tests/unit" in command
         assert "set -eo pipefail" in command
         assert "--timeout=600" in command
+        # #2079: report-only coverage stays off the PR shards.
+        assert "--cov" not in command
