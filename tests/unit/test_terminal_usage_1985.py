@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-import time
 from types import SimpleNamespace
 
 from fusion_mlx.engine_core import EngineCore
@@ -80,7 +79,22 @@ def test_count_clamps_and_missing_usage_is_unknown():
     assert unknown["total_tokens"] is None
 
 
-def test_pending_expired_and_instance_identity():
+def test_pending_expired_and_instance_identity(monkeypatch):
+    # Pin the registry's clock: a real 1ms TTL races on a loaded CI host
+    # (lookup after finalize can already be past expiry -> KeyError).
+    import fusion_mlx.terminal_usage as tu
+
+    class _Clock:
+        now = 1_000_000_001.0
+
+        def monotonic(self):
+            return _Clock.now
+
+        def time(self):
+            return _Clock.now
+
+    clock = _Clock()
+    monkeypatch.setattr(tu, "time", clock)
     registry = TerminalUsageRegistry(max_entries=1, ttl_s=0.001)
     registry.start("running")
     assert registry.lookup("running")["status"] == "pending"
@@ -88,7 +102,7 @@ def test_pending_expired_and_instance_identity():
     assert first["terminal_at"] > 1_000_000_000
     assert first["engine_instance_id"]
     assert registry.lookup("running")["record"]["terminal_at"] == first["terminal_at"]
-    time.sleep(0.002)
+    _Clock.now += 0.01
     result = registry.lookup("running")
     assert result["status"] == "expired"
     assert registry.evictions_total == 1

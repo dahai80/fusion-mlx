@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.96
-updated: 2026-12-11
+version: 0.10.98
+updated: 2026-12-24
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -16,9 +16,35 @@ source_of_truth:
 
 ## [Unreleased]
 
-### Fixed
+## [0.10.98] - 2026-12-24 — cache correctness sweep, launcher key hardening, boot-crashloop fix
 
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Persisted LoRA adapters are no longer loaded into memory during server boot — `MultiLoRARegistry.reconcile()` at startup registers/verifies state only (`remount=False`) and the engine loads on first request; a large base (e.g. a 27B VLM) previously pulled tens of GB at boot and was jetsam-killed under host memory pressure (#2081) | on | call the existing admin remount path or `PRELOAD_MODELS` to pre-load |
+| Server boot log adds `key_sha256_8=<sha256[:8]>` to the effective-key line and warns explicitly when auth is enforced via a cli/env key while `settings.json auth.api_key` is null/empty (#2081); `start.sh doctor` verifies the configured key against the running server and warns on 401 drift | on | none — log-only plus one doctor check |
+| `start.sh resolve_api_key` no longer turns JSON-null `auth.api_key` into the literal string "None" as the effective key, and resolves the Keychain credential after the #770 plaintext migration (#2076) | on | none |
+| n-gram/suffix spec-decode adaptive pause state persists across requests instead of resetting on `cleanup_request` (#2072) — small-model decode no longer regresses after a cleanup cycle | on | none |
+| TurboQuant KV auto-enable no longer breaks the block-aware prefix cache (bit-suffixed class names defeated cache identity, invalidating all hits on Llama-3.1-8B), and `--kv-cache-turboquant none` is reachable (#2075) | on | set `turboquant_kv_enabled=false` in model_settings |
+| `public_api` prefix-index setting selects the active radix prefix-cache implementation (#2054) | on | previous default implementation remains selectable |
+| HF-cache text checkpoints with HF-format safetensors are admitted instead of rejected (#2042) | on | none |
+| Qwen tool-call parsing accepts reasoning blocks before the tool call (#2064) | on | none |
+| `lora_alpha` is treated as the HF-convention alpha, not the raw mlx-lm scale (#2027) — fine-tune configs written against HF semantics now reproduce | on | divide by `rank` in legacy configs that relied on the old scaling |
+| Scheduler applies generation deadlines to prefill-only and KV-handoff requests (#2052) — such requests can no longer wedge the batch | on | none |
+
+### Added
+- Paired real-model prefill/decode interference benchmark (`python -m tests.benchmark_interference_2037`) and decode-prioritized mixed batching with cost-gated merge (#2037/#2059/#2057/#2070).
+- `save_native` / `load_native` promoted into the stable public API surface (#2056).
+- Key provenance fingerprint `key_sha256_8` in the boot log and a `start.sh doctor` key-drift check (#2081/#2082).
+
+### Fixed
+- Paged copy-on-write cache: block ownership, per-engine registries, and batched merge correctness (#2050); SSD cache drain-before-close ownership and idempotent close (#2051).
+- Speculative-decode/mixed-batching row drift in `GenerationBatch.filter` no longer crashes abort processing and kills all in-flight requests (R-23 force-finish storms) (#2084).
+- App DMG delegate Sendable conformance and homebrew wheel sha repinned by filename (#2065).
+- Lease-release test race and keychain hermeticity fixes on self-hosted runners (#2069/#2077); CI test shards collect once via a directory filter plugin (#2074); report-only pytest-cov dropped from PR shards (#2079).
 - Training memory floors (`ACT_HEADROOM` preflight floor and the #1877 generation free floor) now scale with host size — `min(cap, max(1GiB, 30% of physical))` — instead of a flat 4GiB/4GB: tiny-model training jobs on small CI runners are no longer structurally inadmissible at preflight or the first GRPO train step. Workstation-class hosts are unchanged (cap still applies) (#2071).
+- `start.sh` serializes concurrent `start` invocations with a lock file — two simultaneous starts can no longer load the same model twice and exhaust unified memory (#2083).
 
 ## [0.10.97] - 2026-12-21 — native macOS app capability catch-up + Agent Canvas route fix
 
