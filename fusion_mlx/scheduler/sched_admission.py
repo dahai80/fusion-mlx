@@ -502,9 +502,9 @@ def add_request(self, request: Request) -> None:
                         if (
                             request.cached_tokens < len(request.prompt_token_ids) - 1
                             and self._try_tail_snapshot_warm_start(request)
-                            and self.paged_cache_manager is not None
+                            and self.block_aware_cache is not None
                         ):
-                            self.paged_cache_manager.delete_block_table(
+                            self.block_aware_cache.clear_request_entry(
                                 request.request_id
                             )
                             request.block_table = None
@@ -522,8 +522,8 @@ def add_request(self, request: Request) -> None:
                                 # Stateful non-sliceable caches (Rotating/Arrays)
                                 # cannot be safely converted from N to N-1 state
                                 # without cache-type-specific logic.
-                                if self.paged_cache_manager is not None:
-                                    self.paged_cache_manager.delete_block_table(
+                                if self.block_aware_cache is not None:
+                                    self.block_aware_cache.clear_request_entry(
                                         request.request_id
                                     )
                                 request.prompt_cache = None
@@ -553,8 +553,8 @@ def add_request(self, request: Request) -> None:
                                 # Fallback to full recompute when cache layers cannot
                                 # be safely trimmed by one token (e.g., non-trimmable
                                 # recurrent state caches).
-                                if self.paged_cache_manager is not None:
-                                    self.paged_cache_manager.delete_block_table(
+                                if self.block_aware_cache is not None:
+                                    self.block_aware_cache.clear_request_entry(
                                         request.request_id
                                     )
                                 request.prompt_cache = None
@@ -585,8 +585,8 @@ def add_request(self, request: Request) -> None:
                         # below): a failed block reconstruction must not discard
                         # a persisted tail/prefix snapshot that can still cover
                         # the prompt (issue #1543 follow-up).
-                        if self.paged_cache_manager is not None:
-                            self.paged_cache_manager.delete_block_table(
+                        if self.block_aware_cache is not None:
+                            self.block_aware_cache.clear_request_entry(
                                 request.request_id
                             )
                         request.block_table = None
@@ -1536,8 +1536,8 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                 ]
                 if len(request.remaining_tokens) == 0 and request.cached_tokens > 0:
                     if self._cache_list_needs_boundary_snapshot(request.prompt_cache):
-                        if self.paged_cache_manager is not None:
-                            self.paged_cache_manager.delete_block_table(
+                        if self.block_aware_cache is not None:
+                            self.block_aware_cache.clear_request_entry(
                                 request.request_id
                             )
                         request.prompt_cache = None
@@ -1560,8 +1560,8 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                             f"remaining={len(request.remaining_tokens)})"
                         )
                     else:
-                        if self.paged_cache_manager is not None:
-                            self.paged_cache_manager.delete_block_table(
+                        if self.block_aware_cache is not None:
+                            self.block_aware_cache.clear_request_entry(
                                 request.request_id
                             )
                         request.prompt_cache = None
@@ -1587,8 +1587,8 @@ def _prepare_prefix_cache_for_request(self, request: Request) -> None:
                         f"{len(request.remaining_tokens)} tokens remaining, cache reconstructed"
                     )
             else:
-                if self.paged_cache_manager is not None:
-                    self.paged_cache_manager.delete_block_table(request.request_id)
+                if self.block_aware_cache is not None:
+                    self.block_aware_cache.clear_request_entry(request.request_id)
                 # #1299: a hook-seeded request keeps its kv_resume checkpoint
                 # when the paged reconstruct fails — resetting remaining to
                 # the full prompt would re-prefill already-seeded tokens.

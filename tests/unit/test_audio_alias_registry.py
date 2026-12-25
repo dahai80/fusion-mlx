@@ -916,9 +916,9 @@ class TestTextServeServedModelNameDoesNotRegress:
         import ast
         import inspect
 
-        from fusion_mlx import cli
+        from fusion_mlx.cli_serve.serve_command import serve_command
 
-        tree = ast.parse(inspect.getsource(cli.serve_command))
+        tree = ast.parse(inspect.getsource(serve_command))
         # Locate the FunctionDef itself (inspect.getsource returns the
         # decorators + def header + body as a module-level fragment).
         func_def = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)

@@ -130,10 +130,8 @@ def bench_command(args):
             completion_batch_size=args.completion_batch_size,
             enable_prefix_cache=enable_prefix_cache,
             prefix_cache_size=args.prefix_cache_size,
-            # R15-P1 (task #303): radix-tree prefix-cache index. Same
-            # default as the main serve path so benches reflect the
-            # production index choice.
-            prefix_cache_index=getattr(args, "prefix_cache_index", "radix"),
+            # Explicit radix opt-in; same BlockAware default as serve.
+            prefix_cache_index=getattr(args, "prefix_cache_index", "hash"),
             # Memory-aware cache options
             use_memory_aware_cache=not args.no_memory_aware_cache,
             cache_memory_mb=args.cache_memory_mb,

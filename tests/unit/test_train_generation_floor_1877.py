@@ -52,7 +52,10 @@ class TestFloorResolution:
             assert ta.generation_free_floor_gb() == 0.0
         assert "FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB" in caplog.text
 
-    def test_auto_floor_at_least_4gb(self):
+    def test_auto_floor_at_least_4gb(self, monkeypatch):
+        # #2071: 4GB cap applies on workstation-class hosts; pin the host
+        # size so the assertion holds on small CI runners too.
+        _fake_free_gb(monkeypatch, 100.0)
         assert ta.generation_free_floor_gb() >= 4.0
 
 

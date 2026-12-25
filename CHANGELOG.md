@@ -43,6 +43,8 @@ source_of_truth:
 - Speculative-decode/mixed-batching row drift in `GenerationBatch.filter` no longer crashes abort processing and kills all in-flight requests (R-23 force-finish storms) (#2084).
 - App DMG delegate Sendable conformance and homebrew wheel sha repinned by filename (#2065).
 - Lease-release test race and keychain hermeticity fixes on self-hosted runners (#2069/#2077); CI test shards collect once via a directory filter plugin (#2074); report-only pytest-cov dropped from PR shards (#2079).
+- Training memory floors (`ACT_HEADROOM` preflight floor and the #1877 generation free floor) now scale with host size — `min(cap, max(1GiB, 30% of physical))` — instead of a flat 4GiB/4GB: tiny-model training jobs on small CI runners are no longer structurally inadmissible at preflight or the first GRPO train step. Workstation-class hosts are unchanged (cap still applies) (#2071).
+- `start.sh` serializes concurrent `start` invocations with a lock file — two simultaneous starts can no longer load the same model twice and exhaust unified memory (#2083).
 
 ## [0.10.97] - 2026-12-21 — native macOS app capability catch-up + Agent Canvas route fix
 

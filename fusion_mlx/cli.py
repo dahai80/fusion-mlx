@@ -41,11 +41,20 @@ from fusion_mlx.cli_commands import (
     upgrade_command,
     web_serve_command,
 )
-from fusion_mlx.cli_serve import (
-    _add_pflash_args,
-    bench_command,
-    serve_command,
-)
+from fusion_mlx.cli_serve.config_resolve import _add_pflash_args
+
+
+def serve_command(args):
+    from fusion_mlx.cli_serve.serve_command import serve_command as command
+
+    return command(args)
+
+
+def bench_command(args):
+    from fusion_mlx.cli_serve.bench_command import bench_command as command
+
+    return command(args)
+
 
 _PRIMARY_COMMANDS = ("serve", "chat", "pull", "models", "ps")
 
@@ -367,20 +376,16 @@ Examples:
         action="store_true",
         help="Disable memory-aware cache, use legacy entry-count based cache",
     )
-    # R15-P1 (task #303): radix-tree prefix-cache index. Default ``radix``
-    # accelerates lookup and accounts for cross-request prefix dedup on
-    # shared-system-prompt workloads. ``hash`` is the legacy bisect path,
-    # kept as an escape hatch if a regression is found in production.
+    # Explicit radix opt-in; omitted flag preserves the BlockAware hash index.
     serve_parser.add_argument(
         "--prefix-cache-index",
         type=str,
-        default="radix",
+        default="hash",
         choices=("radix", "hash"),
         help=(
-            "Prefix-cache lookup index: 'radix' (default, R15-P1) uses a "
-            "token trie for O(prefix_len) lookups and surfaces dedup-bytes-"
-            "saved on /metrics; 'hash' falls back to the legacy bisect-over-"
-            "sorted-keys path."
+            "Prefix-cache lookup index: 'hash' (default) uses BlockAwarePrefixCache; "
+            "'radix' uses a token trie for O(prefix_len) lookups and surfaces "
+            "dedup-bytes-saved on /metrics."
         ),
     )
     # KV cache quantization options

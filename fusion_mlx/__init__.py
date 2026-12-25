@@ -21,13 +21,21 @@ Public API: 下游推荐用 `from fusion_mlx.public_api import X`（稳定承诺
 from ._version import __version__
 from .config import MemoryConfig, MemoryTier, ServerConfig
 from .dispatch import CloudRouter, RequestRouter
-from .engine_core import AsyncEngineCore, EngineConfig
-from .pool import EnginePool, MemoryProfile, ModelDiscovery, ProcessMemoryEnforcer
 from .request import Request, RequestOutput, RequestStatus, SamplingParams
-from .scheduler import Scheduler, SchedulerConfig, SchedulerOutput, SchedulingPolicy
-from .server import Server, create_app
 
 _LAZY_ENGINES: dict[str, tuple[str, str]] = {
+    "Server": (".server", "Server"),
+    "create_app": (".server", "create_app"),
+    "Scheduler": (".scheduler", "Scheduler"),
+    "SchedulerConfig": (".scheduler", "SchedulerConfig"),
+    "SchedulingPolicy": (".scheduler", "SchedulingPolicy"),
+    "SchedulerOutput": (".scheduler", "SchedulerOutput"),
+    "AsyncEngineCore": (".engine_core", "AsyncEngineCore"),
+    "EngineConfig": (".engine_core", "EngineConfig"),
+    "EnginePool": (".pool", "EnginePool"),
+    "ProcessMemoryEnforcer": (".pool", "ProcessMemoryEnforcer"),
+    "MemoryProfile": (".pool", "MemoryProfile"),
+    "ModelDiscovery": (".pool", "ModelDiscovery"),
     "BaseEngine": (".engines", "BaseEngine"),
     "BaseNonStreamingEngine": (".engines", "BaseNonStreamingEngine"),
     "GenerationOutput": (".engines", "GenerationOutput"),

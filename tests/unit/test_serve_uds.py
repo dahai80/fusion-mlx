@@ -296,7 +296,7 @@ def test_server_run_tcp_when_host_is_ip(monkeypatch):
 
 
 @pytest.fixture
-def stub_heavy_serve_deps(monkeypatch):
+def stub_heavy_serve_deps(monkeypatch, tmp_path_factory):
     # Stub the heavyweight prologue of ``serve_command`` so behavioral
     # tests reach the ``uvicorn.run`` call site without downloading a
     # model, importing mlx, or booting an engine. Mirror the
@@ -314,6 +314,7 @@ def stub_heavy_serve_deps(monkeypatch):
     serve_command_mod = importlib.import_module("fusion_mlx.cli_serve.serve_command")
     from fusion_mlx import server as server_mod
 
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("fusion-serve-home")))
     monkeypatch.setattr(_version_check, "prompt_upgrade_if_available", lambda: False)
     monkeypatch.setattr(_version_check, "print_staleness_warning_if_any", lambda: None)
     monkeypatch.setattr(

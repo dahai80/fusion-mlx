@@ -205,8 +205,10 @@ class RadixPrefixCache:
     def _block_slices(self, tokens: list[int]):
         n = len(tokens)
         for start in range(0, n - n % self.block_size, self.block_size):
-            yield start, start + self.block_size, tuple(
-                tokens[start : start + self.block_size]
+            yield (
+                start,
+                start + self.block_size,
+                tuple(tokens[start : start + self.block_size]),
             )
 
     def _get_model_num_layers(self, model: Any) -> int:
@@ -235,6 +237,12 @@ class RadixPrefixCache:
 
     def preload_blocks(self, block_table: Any) -> int:
         return self._kv_cache.preload_blocks(block_table)
+
+    def preload_blocks_async(self, block_table: Any):
+        return self._kv_cache.preload_blocks_async(block_table)
+
+    def estimate_restore_bytes(self, block_table: Any) -> int:
+        return self._kv_cache.estimate_restore_bytes(block_table)
 
     def reconstruct_cache(
         self, block_table: Any, promote_to_hot_cache: bool = True
@@ -786,10 +794,15 @@ class RadixPrefixCache:
             self._request_tables.pop(request_id, None)
         logger.debug("radix released cache for %s", request_id)
 
-    def clear_request_entry_no_free(self, request_id: str) -> None:
-        self._kv_cache.clear_request_entry_no_free(request_id)
+    def evict(self, key: Any) -> bool:
+        if not isinstance(key, str):
+            return False
         with self._cache_lock:
-            self._request_tables.pop(request_id, None)
+            present = key in self._request_tables
+        if present:
+            self.release_cache(key)
+            logger.info("radix evicted request cache: %s", key)
+        return present
 
     def clear_request_entry(self, request_id: str) -> None:
         self._kv_cache.clear_request_entry(request_id)
@@ -801,6 +814,20 @@ class RadixPrefixCache:
         with self._cache_lock:
             self._request_tables.pop(request_id, None)
         logger.debug("radix cleared request entry for %s (blocks retained)", request_id)
+
+    def clear_request_entry_no_free(self, request_id: str) -> None:
+        self._kv_cache.clear_request_entry_no_free(request_id)
+        try:
+            self.paged_cache.detach_request_table(request_id)
+        except Exception as e:
+            logger.debug(
+                "radix clear_request_entry_no_free: detach(%s) failed: %s",
+                request_id,
+                e,
+            )
+        with self._cache_lock:
+            self._request_tables.pop(request_id, None)
+        logger.debug("radix detached request entry for %s", request_id)
 
     def fork_cache(
         self,

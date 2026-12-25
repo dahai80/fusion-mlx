@@ -146,7 +146,7 @@ Copy-on-write prefix sharing for common prompts:
 
 **Pure-memory mode (#158)**: When `prefix_cache_enabled=True` and `paged_ssd_cache_dir` is unset (the default), prefix-cache hits reconstruct KV tensors from an in-memory LRU store instead of always reporting `cached_tokens=0`. KV tensors are kept in `hot_cache` bounded by `hot_cache_max_size` (1 GiB default when unset); evicted blocks are dropped cleanly with no disk backing. This is the default `serve` behavior - no extra flags required.
 
-**Radix-tree cache (optional)**: Set env `FUSION_MLX_PREFIX_CACHE=radix` to use `RadixPrefixCache` instead of the default `BlockAwarePrefixCache`. The radix variant organizes prefixes in a radix tree for exact-match prefix lookup; the default chain-hash variant is block-granular and COW-friendly. Both provide cross-request reuse.
+**Radix-tree cache (optional)**: Set `prefix_cache_index="radix"`, pass `--prefix-cache-index radix`, or set env `FUSION_MLX_PREFIX_CACHE=radix` to use `RadixPrefixCache` instead of the default `BlockAwarePrefixCache`. The `hash` value selects BlockAware explicitly. When set to `radix` or `hash`, the environment variable overrides the configured value. The radix variant organizes prefixes in a radix tree for exact-match prefix lookup; the default chain-hash variant is block-granular and COW-friendly. Both provide cross-request reuse.
 
 To opt into SSD offload for larger working sets, set `paged_ssd_cache_dir` (a `SchedulerConfig` field, advanced/internal):
 

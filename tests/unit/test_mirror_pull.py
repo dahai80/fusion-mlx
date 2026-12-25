@@ -2825,9 +2825,9 @@ def test_serve_command_calls_ensure_model_downloaded():
     a bytecode-level wiring assertion that requires both the LOAD and
     a CALL following it.
     """
-    from fusion_mlx import cli
+    from fusion_mlx.cli_serve.serve_command import serve_command
 
-    assert _function_calls_global(cli.serve_command, "_ensure_model_downloaded"), (
+    assert _function_calls_global(serve_command, "_ensure_model_downloaded"), (
         "serve_command must CALL _ensure_model_downloaded (not just "
         "reference it) so cold-cache serves go through the R2 mirror "
         "(issue #651). Codex round-1 BLOCKING #1 to PR #654."

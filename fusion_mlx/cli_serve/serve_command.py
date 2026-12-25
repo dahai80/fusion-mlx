@@ -11,6 +11,7 @@ from fusion_mlx._cli_base import (
     _run_uvicorn,
     _uds_path_from_host,
 )
+from fusion_mlx.cache.selection import resolve_prefix_cache_index
 
 from .audio_mode import (
     _display_host,
@@ -616,8 +617,8 @@ def serve_command(args):
         completion_batch_size=args.completion_batch_size,
         enable_prefix_cache=enable_prefix_cache,
         prefix_cache_size=args.prefix_cache_size,
-        # R15-P1 (task #303): radix-tree prefix-cache index.
-        prefix_cache_index=getattr(args, "prefix_cache_index", "radix"),
+        # Explicit radix opt-in; omitted flag preserves BlockAware.
+        prefix_cache_index=getattr(args, "prefix_cache_index", "hash"),
         # Memory-aware cache options
         use_memory_aware_cache=not args.no_memory_aware_cache,
         cache_memory_mb=args.cache_memory_mb,
@@ -923,7 +924,7 @@ def serve_command(args):
             if args.cache_memory_mb
             else f"{args.cache_memory_percent * 100:.0f}% of RAM"
         )
-        index_choice = getattr(args, "prefix_cache_index", "radix")
+        index_choice = resolve_prefix_cache_index(scheduler_config)
         print(f"Memory-aware cache: {cache_info} (index={index_choice})")
         if args.kv_cache_turboquant:
             mode = args.kv_cache_turboquant

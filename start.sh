@@ -460,8 +460,47 @@ _parse_start_args() {
 }
 
 # ── start ───────────────────────────────────────────────────────────
+# #2083: serialize concurrent `start` invocations. Two cold starts both
+# passed the is_running check before the server came up and loaded the
+# same model twice, exhausting unified memory. Atomic mkdir lock + PID
+# liveness check (portable: macOS ships neither flock(1) nor a usable
+# fcntl helper; a dead owner's lock is reclaimed as stale).
+acquire_start_lock() {
+    local lock_dir="${FUSION_MLX_RUNTIME_DIR:-${HOME}/.fusion-mlx}"
+    local lock_path="${lock_dir}/start.lock"
+    mkdir -p "${lock_dir}" 2>/dev/null || true
+    local wait_s="${FUSION_MLX_START_LOCK_WAIT:-120}"
+    local deadline=$((SECONDS + wait_s))
+    while ! mkdir "${lock_path}" 2>/dev/null; do
+        local owner
+        owner=$(cat "${lock_path}/pid" 2>/dev/null || true)
+        if [[ -z "${owner}" ]] || ! kill -0 "${owner}" 2>/dev/null; then
+            log_warn "Removing stale start lock (owner pid=${owner:-unknown} dead)"
+            rm -rf "${lock_path}"
+            continue
+        fi
+        if (( SECONDS >= deadline )); then
+            log_warn "Start lock still held after ${wait_s}s (owner pid=${owner}) — refusing to double-load models (#2083)"
+            return 1
+        fi
+        sleep 1
+    done
+    echo "$$" > "${lock_path}/pid"
+    return 0
+}
+
 do_start() {
     _parse_start_args "$@"
+
+    if ! acquire_start_lock; then
+        if is_running; then
+            log_warn "Server already running on ${HOST} (PID $(get_pid))"
+            wait_healthy 10
+            return 0
+        fi
+        return 1
+    fi
+
     preflight
 
     if is_running; then
@@ -1161,9 +1200,38 @@ do_uninstall_launchd() {
 }
 
 # ── doctor ──────────────────────────────────────────────────────────
+key_auth_check() {
+    # #2081: the configured key must authenticate against the RUNNING
+    # server; key drift 401'd the gateway for 11+ hours with no surfaced
+    # error. Match the caller config against the sha256_8 the server logs
+    # at boot (never log the key itself).
+    resolve_api_key
+    if [[ -z "${API_KEY:-}" ]]; then
+        log_warn "doctor: no API key configured (settings.json auth.api_key empty, Keychain off)"
+        return 0
+    fi
+    local code
+    if is_uds; then
+        code=$(curl -s -o /dev/null -w '%{http_code}' --unix-socket "$(uds_socket)" -H "Authorization: Bearer ${API_KEY}" http://localhost/v1/models 2>/dev/null || echo 000)
+    else
+        code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_KEY}" "http://${HOST}:${PORT}/v1/models" 2>/dev/null || echo 000)
+    fi
+    local fp
+    fp=$(printf '%s' "${API_KEY}" | shasum -a 256 | cut -c1-8)
+    if [[ "${code}" == "200" ]]; then
+        log_info "doctor: configured API key authenticates (sha256_8=${fp})"
+    elif [[ "${code}" == "401" ]]; then
+        log_warn "doctor: configured API key REJECTED by running server (401) — key drift; align settings.json/Keychain with the server's effective key (match key_sha256_8=${fp} against the server boot log)"
+    else
+        log_warn "doctor: could not verify API key against running server (http_code=${code})"
+    fi
+    return 0
+}
+
 do_doctor() {
     ensure_venv
     fusion-mlx doctor 2>&1 || true
+    key_auth_check
 }
 
 # ── Web module bridge (#1276) ───────────────────────────────────────

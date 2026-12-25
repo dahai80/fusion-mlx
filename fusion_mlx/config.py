@@ -221,8 +221,8 @@ class SchedulerConfig:
     # shed itself can never wedge the queue.
     admission_guard_max_shed: int = 64
 
-    # R15-P1 additions
-    prefix_cache_index: str = "radix"
+    # Explicit radix opt-in; hash preserves the historical BlockAware default.
+    prefix_cache_index: str = "hash"
     spec_decode: str = "none"
     # Tensor-parallel size (plan v4 §六). 1 = plain tp1 path (zero
     # overhead, no TPDriver). >1 = per-rank TP step driver + watchdog;

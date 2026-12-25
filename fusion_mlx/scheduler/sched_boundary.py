@@ -620,7 +620,7 @@ def _try_tail_snapshot_warm_start(self, request: Request) -> bool:
     # them would poison the block index for later reconstruct attempts.
     request.tail_snapshot_warm_started = True
     logger.info(
-        "Tail snapshot warm-start for %s: %d tokens recovered, " "%d tokens remaining",
+        "Tail snapshot warm-start for %s: %d tokens recovered, %d tokens remaining",
         request.request_id,
         tc,
         len(request.remaining_tokens),
@@ -695,8 +695,8 @@ def _try_prefix_snapshot_warm_start(self, request: Request) -> bool:
     # would reconstruct a cache claiming more tokens than it actually holds
     # and corrupt generation, so release it and fall back to a clean prefill.
     if block_table is None or block_table.num_tokens < matched_tc:
-        if block_table is not None and self.paged_cache_manager is not None:
-            self.paged_cache_manager.delete_block_table(request.request_id)
+        if block_table is not None and self.block_aware_cache is not None:
+            self.block_aware_cache.clear_request_entry(request.request_id)
         logger.debug(
             "Prefix snapshot for %s materialized %s/%d tokens "
             "(non-sliceable or hybrid cache); falling back to full prefill",
@@ -710,8 +710,8 @@ def _try_prefix_snapshot_warm_start(self, request: Request) -> bool:
         block_table, promote_to_hot_cache=False
     )
     if not reconstructed:
-        if self.paged_cache_manager is not None:
-            self.paged_cache_manager.delete_block_table(request.request_id)
+        if self.block_aware_cache is not None:
+            self.block_aware_cache.clear_request_entry(request.request_id)
         logger.debug(
             "Prefix snapshot for %s reconstructed to None; "
             "falling back to full prefill",
