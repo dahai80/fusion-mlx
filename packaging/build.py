@@ -42,10 +42,15 @@ ENGINE_COMMIT_REPOS = {
 # exclude-newer cutoff, venvstacks resolves latest-compatible, which drifted
 # transformers to 5.13.0 — its AutoTokenizer.register() requires a config
 # CLASS, but mlx_lm 0.31.3 passes the string "NewlineTokenizer", crashing at
-# import. 5.0.0 is the tested-working version. Add more pins here as drift
+# import. 5.0.0 was the tested-working version for the 0.31.3 wheel era.
+# 2026-12-25: pyproject's [tool.uv] override-dependencies now forces the
+# mlx-lm git build (0.32.3.dev8+g0d4d3d04f), which requires transformers
+# >=5.7.0 — the 5.0.0 pin made the venvstacks lock unsatisfiable (DMG job
+# failed on the v0.10.97/v0.10.98 release runs). 5.24.1 is the dev-.venv
+# production combo (tokenizer import verified). Add more pins as drift
 # surfaces.
 LAYER_PIN_OVERRIDES = {
-    "transformers": "transformers==5.0.0",
+    "transformers": "transformers==5.24.1",
 }
 
 

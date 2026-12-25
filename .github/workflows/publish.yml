@@ -79,7 +79,13 @@ jobs:
 
   macos-dmg:
     needs: build
-    runs-on: macos-15
+    # macOS 26 SDK required: Sources/Theme/Glass.swift uses the Tahoe
+    # SwiftUICore Glass API (Glass.regular / glassEffect) behind an
+    # #available(macOS 26.0, *) runtime guard — the guard does not remove
+    # the compile-time type reference, so the macos-15 image (Xcode 16,
+    # no macOS 26 SDK) fails with "cannot find 'Glass' in scope" (the
+    # v0.10.97/v0.10.98 release runs). macos-26 images ship Xcode 26+.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
