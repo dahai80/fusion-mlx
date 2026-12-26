@@ -16,6 +16,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Added
+- KV demand-aware admission gate (#2096): new admissions defer while the projected worst-case KV demand of open sessions (current tokens + remaining generation bound) sits at a high watermark (default 0.9) of the paged pool's token capacity, releasing at a lower watermark (default 0.75) via a hysteresis latch. Trips earlier than the phys-memory pause — a lagging signal — and prevents the eviction-recompute feedback loop under burst arrivals. Idle seed admits one request when nothing is in flight; knobs: `FUSION_MLX_KV_DEMAND_ADMISSION` (disable), `FUSION_MLX_KV_DEMAND_HIGH`, `FUSION_MLX_KV_DEMAND_LOW`.
+
 ### Fixed
 - SSD prefix blocks no longer collide across cache-layout variants of the
   same model: block physical hashes are now scoped by model identity plus a

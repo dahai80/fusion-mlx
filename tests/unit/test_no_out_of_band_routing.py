@@ -176,6 +176,13 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # decode-prioritized mixed merge (falling back to the sequential
         # path); which model loads or which parser fires never changes.
         "FUSION_MLX_MIXED_PREFILL_DECODE",
+        # #2096: KV demand-aware admission knobs (kv_demand_gate.py).
+        # Admission pacing, not routing: master switch + watermark levels
+        # for deferring new admissions under pool pressure; which model
+        # loads or which parser fires never changes.
+        "FUSION_MLX_KV_DEMAND_ADMISSION",
+        "FUSION_MLX_KV_DEMAND_HIGH",
+        "FUSION_MLX_KV_DEMAND_LOW",
         # #1930: fail-fast margin below the kernel iogpu.wired_limit_mb cap
         # (memory_enforcer.py). Memory-tuning knob, not routing: it trades
         # over-limit abort margin for reachability on dedicated long-context
