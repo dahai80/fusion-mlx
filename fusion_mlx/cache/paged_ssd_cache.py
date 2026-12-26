@@ -135,6 +135,25 @@ def _canonicalize_layer_cache_types(
     return canonical
 
 
+def _layout_scoped_block_hash(
+    block_hash: bytes,
+    model_name: str,
+    layer_cache_types: list[str] | tuple[str, ...] | None,
+) -> bytes:
+    canonical = _canonicalize_layer_cache_types(layer_cache_types)
+    if not canonical:
+        return block_hash
+    layout = json.dumps(canonical, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(
+        b"fusion-mlx-ssd-layout-v1\0"
+        + block_hash
+        + b"\0"
+        + (model_name or "").encode("utf-8")
+        + b"\0"
+        + layout.encode("ascii")
+    ).digest()
+
+
 def _cache_compat_signature(
     *,
     model_name: str = "",
@@ -217,6 +236,8 @@ class PagedSSDBlockMetadata:
     content_hash: str = ""
     layer_cache_types: list[str] | None = None
     layer_meta_states: list[tuple[int, ...]] | None = None
+    layout_scoped: bool = False
+    source_block_hash: bytes = b""
 
     def touch(self):
         self.last_access = time.time()
@@ -234,6 +255,8 @@ class PagedSSDBlockMetadata:
             "block_size": self.block_size,
             "cache_signature": self.cache_signature,
             "content_hash": self.content_hash,
+            "layout_scoped": self.layout_scoped,
+            "source_block_hash": self.source_block_hash.hex(),
         }
         if self.layer_cache_types is not None:
             d["layer_cache_types"] = list(self.layer_cache_types)
@@ -259,6 +282,12 @@ class PagedSSDBlockMetadata:
             block_size=d.get("block_size", 0),
             cache_signature=d.get("cache_signature", ""),
             content_hash=d.get("content_hash", ""),
+            layout_scoped=d.get("layout_scoped", False),
+            source_block_hash=(
+                bytes.fromhex(d["source_block_hash"])
+                if d.get("source_block_hash")
+                else b""
+            ),
             layer_cache_types=d.get("layer_cache_types"),
             layer_meta_states=(
                 [tuple(s) for s in d["layer_meta_states"]]
@@ -276,6 +305,7 @@ class PagedSSDCacheIndex:
     )
     _total_size: int = 0
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _by_source: dict[bytes, set[bytes]] = field(default_factory=dict, repr=False)
 
     def __post_init__(self):
         if not isinstance(self.blocks, OrderedDict):
@@ -300,22 +330,65 @@ class PagedSSDCacheIndex:
             old = self.blocks.get(metadata.block_hash)
             if old is not None:
                 self._total_size = max(0, self._total_size - old.file_size)
+                self._remove_source(old)
             self.blocks[metadata.block_hash] = metadata
             self._total_size += metadata.file_size
+            source = metadata.source_block_hash or metadata.block_hash
+            metadata.source_block_hash = source
+            self._by_source.setdefault(source, set()).add(metadata.block_hash)
+
+    def _remove_source(self, metadata: PagedSSDBlockMetadata) -> None:
+        source = metadata.source_block_hash or metadata.block_hash
+        keys = self._by_source.get(source)
+        if keys is None:
+            return
+        keys.discard(metadata.block_hash)
+        if not keys:
+            self._by_source.pop(source, None)
+
+    def _protected_keys(self, protected_hashes: set[bytes]) -> set[bytes]:
+        with self._lock:
+            protected = set(protected_hashes)
+            for source in protected_hashes:
+                protected.update(self._by_source.get(source, ()))
+            return protected
+
+    def get_by_source(self, source_block_hash: bytes):
+        with self._lock:
+            return [
+                (key, self.blocks[key])
+                for key in self._by_source.get(source_block_hash, ())
+                if key in self.blocks
+            ]
+
+    def _resolve_legacy_source(self, block_hash: bytes) -> bytes:
+        if block_hash in self.blocks:
+            return block_hash
+        candidates = [
+            key
+            for key in self._by_source.get(block_hash, ())
+            if key in self.blocks and not self.blocks[key].layout_scoped
+        ]
+        if len(candidates) == 1:
+            return candidates[0]
+        return block_hash
 
     def get(self, block_hash: bytes) -> PagedSSDBlockMetadata | None:
         with self._lock:
-            return self.blocks.get(block_hash)
+            return self.blocks.get(self._resolve_legacy_source(block_hash))
 
     def remove(self, block_hash: bytes) -> PagedSSDBlockMetadata | None:
         with self._lock:
+            block_hash = self._resolve_legacy_source(block_hash)
             meta = self.blocks.pop(block_hash, None)
             if meta is not None:
                 self._total_size = max(0, self._total_size - meta.file_size)
+                self._remove_source(meta)
             return meta
 
     def touch(self, block_hash: bytes):
         with self._lock:
+            block_hash = self._resolve_legacy_source(block_hash)
             if block_hash in self.blocks:
                 self.blocks.move_to_end(block_hash)
                 self.blocks[block_hash].touch()
@@ -341,12 +414,13 @@ class PagedSSDCacheIndex:
                 )
                 meta = self.blocks.pop(lru_hash)
                 self._total_size = max(0, self._total_size - meta.file_size)
+                self._remove_source(meta)
                 evicted.append(meta)
         return evicted
 
     def contains(self, block_hash: bytes) -> bool:
         with self._lock:
-            return block_hash in self.blocks
+            return self._resolve_legacy_source(block_hash) in self.blocks
 
     def get_all_hashes(self) -> list[bytes]:
         with self._lock:
@@ -771,21 +845,35 @@ class SharedHotCacheBudget:
     ) -> int:
         target_bytes = max(0, int(target_bytes))
         protected_hashes = protected_hashes or set()
+        with self._lock:
+            entries = list(self._entries.items())
+            total_bytes = self._total_bytes
+        owners = {}
+        for _, entry in entries:
+            owners.setdefault(id(entry.owner), entry.owner)
+        protected_by_owner = {
+            owner_id: owner._protected_hot_cache_hashes(protected_hashes)
+            for owner_id, owner in owners.items()
+        }
+        selected: dict[tuple, Any] = {}
+        for key, candidate in entries:
+            if total_bytes <= target_bytes:
+                break
+            if candidate.block_hash in protected_by_owner[key[0]]:
+                continue
+            selected[key] = candidate
+            total_bytes = max(0, total_bytes - candidate.size_bytes)
         victims: list[tuple[Any, bytes, int]] = []
         with self._lock:
-            while self._total_bytes > target_bytes and self._entries:
-                victim_key = None
-                victim = None
-                for key, candidate in self._entries.items():
-                    if candidate.block_hash not in protected_hashes:
-                        victim_key = key
-                        victim = candidate
-                        break
-                if victim_key is None or victim is None:
-                    break
-                self._entries.pop(victim_key)
-                self._total_bytes = max(0, self._total_bytes - victim.size_bytes)
-                victims.append((victim.owner, victim.block_hash, victim.size_bytes))
+            for key, candidate in selected.items():
+                current = self._entries.get(key)
+                if current is not candidate:
+                    continue
+                self._entries.pop(key)
+                self._total_bytes = max(0, self._total_bytes - candidate.size_bytes)
+                victims.append(
+                    (candidate.owner, candidate.block_hash, candidate.size_bytes)
+                )
         freed = 0
         for owner, block_hash, size_bytes in victims:
             evicted = owner._hot_cache_remove(block_hash, update_budget=False)
@@ -1021,29 +1109,94 @@ class PagedSSDCacheManager:
 
     def _get_file_path(self, block_hash: bytes) -> Path | None:
         if self._cache_dir is None:
-            # Pure-memory mode: no disk path. Callers that touch disk guard
-            # on hot_cache_only / file_path is not None.
             return None
         hex_str = block_hash.hex()
         sub_dir = hex_str[0]
         return self._cache_dir / sub_dir / f"{hex_str}.safetensors"
 
-    def has_block(self, block_hash: bytes) -> bool:
+    def _layout_scoped_block_hash(self, block_hash: bytes) -> bytes:
+        return _layout_scoped_block_hash(
+            block_hash,
+            self._expected_model_name,
+            self._expected_layer_cache_types,
+        )
+
+    def _lookup_block_metadata(
+        self, block_hash: bytes
+    ) -> tuple[bytes, PagedSSDBlockMetadata | None]:
+        scoped_hash = self._layout_scoped_block_hash(block_hash)
         with self._state_lock:
-            return self._index.contains(block_hash)
+            exact = self._index.blocks.get(block_hash)
+            if exact is not None and exact.layout_scoped:
+                return exact.block_hash, exact
+            meta = self._index.blocks.get(scoped_hash)
+            if meta is not None and self._is_compatible_block(meta):
+                return meta.block_hash, meta
+            if self._expected_layer_cache_types:
+                candidates = [
+                    (key, candidate)
+                    for key, candidate in self._index.get_by_source(block_hash)
+                    if not candidate.layout_scoped
+                ]
+                if len(candidates) == 1 and self._is_compatible_block(candidates[0][1]):
+                    return candidates[0]
+                return scoped_hash, None
+            candidates = self._index.get_by_source(block_hash)
+            if len(candidates) == 1:
+                return candidates[0]
+            return scoped_hash, None
+
+    def _is_other_layout_variant(
+        self, meta: PagedSSDBlockMetadata, expected_layer_cache_types: list[str] | None
+    ) -> bool:
+        if not meta.layout_scoped:
+            return False
+        if (
+            not self._expected_model_name
+            or meta.model_name != self._expected_model_name
+        ):
+            return False
+        if (
+            self._expected_num_layers > 0
+            and meta.num_layers != self._expected_num_layers
+        ):
+            return False
+        expected_block_size = (
+            self._expected_block_size or self._expected_block_size_tokens
+        )
+        if (
+            expected_block_size > 0
+            and meta.block_size > 0
+            and meta.block_size != expected_block_size
+        ):
+            return False
+        return _canonicalize_layer_cache_types(meta.layer_cache_types) != (
+            _canonicalize_layer_cache_types(expected_layer_cache_types)
+        )
+
+    def _metadata_file_path(self, meta: PagedSSDBlockMetadata | None) -> Path | None:
+        if meta is None:
+            return None
+        if meta.file_path:
+            return meta.file_path
+        return self._get_file_path(meta.block_hash)
+
+    def has_block(self, block_hash: bytes) -> bool:
+        return self._lookup_block_metadata(block_hash)[1] is not None
 
     def get_block_metadata(self, block_hash: bytes) -> PagedSSDBlockMetadata | None:
-        with self._state_lock:
-            return self._index.get(block_hash)
+        return self._lookup_block_metadata(block_hash)[1]
 
     def has_resident_data(self, block_hash: bytes) -> bool:
         # #1236: True when the block's tensor data is actually retrievable.
-        # SSD-backed mode always True (index implies disk file). In
-        # hot_cache_only mode the hot LRU is the sole store, so an index
-        # entry without a resident hot entry is a stale pointer.
+        # SSD-backed mode: full compat-checked resolution (unresolvable
+        # blocks get re-saved by callers). In hot_cache_only mode the hot
+        # LRU is the sole store, so an index entry without a resident hot
+        # entry is a stale pointer.
         if not self._hot_cache_only:
-            return True
-        return self._hot_cache_get(block_hash) is not None
+            return self.has_block(block_hash)
+        block_hash, meta = self._lookup_block_metadata(block_hash)
+        return meta is not None and self._hot_cache_get(block_hash) is not None
 
     def save_block(
         self,
@@ -1065,29 +1218,41 @@ class PagedSSDCacheManager:
             )
             return False
         with self._state_lock:
-            already = self._index.contains(block_hash)
-            if already and not verify_content:
-                # #1236: in hot_cache_only mode the hot LRU is the sole
-                # store — an index entry whose hot entry was evicted points
-                # at data that no longer exists. Deduping on the index
-                # alone made evicted blocks permanently unrecoverable (the
-                # store loop trusted the dedup and never re-saved), so
-                # every subsequent prefix hit truncated at the first
-                # evicted block. Only dedup when the data is resident.
-                if not self.has_resident_data(block_hash):
-                    logger.debug(
-                        "SSD hot-cache-only dedup skipped: index entry has "
-                        "no resident hot data, re-saving block %s",
-                        block_hash.hex()[:16],
-                    )
-                    self._index.remove(block_hash)
-                else:
-                    # Content-derived hash: same hash == same content, so
-                    # dedup cheaply without re-reading the block. A dedup
-                    # save is a save that no-ops, not a read hit (#1040).
-                    self._index.touch(block_hash)
-                    self._stats["saves_deduped"] += 1
-                    return True
+            exact_meta = self._index.blocks.get(block_hash)
+            if exact_meta is not None and not exact_meta.layout_scoped:
+                exact_meta = None
+        source_block_hash = (
+            exact_meta.source_block_hash if exact_meta is not None else block_hash
+        )
+        if layer_cache_types is None:
+            layer_cache_types = (
+                exact_meta.layer_cache_types
+                if exact_meta is not None
+                else self._expected_layer_cache_types
+            )
+        block_hash = _layout_scoped_block_hash(
+            source_block_hash,
+            model_name or self._expected_model_name,
+            layer_cache_types,
+        )
+        with self._state_lock:
+            already = self._index.blocks.get(block_hash)
+        layout_scoped = bool(_canonicalize_layer_cache_types(layer_cache_types))
+        if already is not None and not verify_content:
+            # #1236: in hot_cache_only mode the hot LRU is the sole store.
+            # An index entry without resident tensors must be re-saved.
+            if self._hot_cache_only and self._hot_cache_get(block_hash) is None:
+                logger.debug(
+                    "SSD hot-cache-only dedup skipped: index entry has "
+                    "no resident hot data, re-saving block %s",
+                    block_hash.hex()[:16],
+                )
+                self._index.remove(block_hash)
+            else:
+                # Content-derived hash: same hash == same content.
+                self._index.touch(block_hash)
+                self._stats["saves_deduped"] += 1
+                return True
 
         if cache_data is None:
             return False
@@ -1105,6 +1270,8 @@ class PagedSSDCacheManager:
                 or token_count
             ),
             "created_at": str(time.time()),
+            "layout_scoped": "1" if layout_scoped else "0",
+            "source_block_hash": source_block_hash.hex(),
         }
         if layer_cache_types is not None:
             file_metadata["layer_cache_types"] = json.dumps(layer_cache_types)
@@ -1260,6 +1427,8 @@ class PagedSSDCacheManager:
             content_hash=content_sig,
             layer_cache_types=layer_cache_types,
             layer_meta_states=layer_meta_states,
+            layout_scoped=layout_scoped,
+            source_block_hash=source_block_hash,
         )
 
         hot_entry = {
@@ -1272,22 +1441,34 @@ class PagedSSDCacheManager:
         }
         if self._hot_cache_only:
             hot_entry["cache_data_ref"] = cache_data
+        with self._pending_write_hashes_lock:
+            existing_pending = self._pending_writes.get(block_hash)
+            if existing_pending is not None:
+                pending_metadata = existing_pending.get("block_metadata")
+                if (
+                    pending_metadata is not None
+                    and pending_metadata.content_hash == content_sig
+                ):
+                    self._stats["saves_deduped"] += 1
+                    return True
         self._hot_cache_put(block_hash, hot_entry)
 
-        with self._state_lock:
-            self._index.add(block_metadata)
-            self._stats["saves"] += 1
-
         if self._hot_cache_only:
-            # Pure-memory mode: hot_cache (populated above) is the sole store.
-            # Skip _pending_writes - the writer thread never runs in this mode,
-            # so pending entries would never drain and would leak memory while
-            # pinning the tensors even after hot_cache LRU eviction.
+            with self._state_lock:
+                replaced_meta = self._index.blocks.get(block_hash)
+                self._index.add(block_metadata)
+                self._stats["saves"] += 1
+            self._retire_replaced_legacy_file(block_metadata, replaced_meta)
             return True
 
         with self._pending_write_hashes_lock:
             self._pending_write_hashes.add(block_hash)
             self._pending_writes[block_hash] = hot_entry
+        with self._state_lock:
+            replaced_meta = self._index.blocks.get(block_hash)
+            self._index.add(block_metadata)
+            self._stats["saves"] += 1
+        self._retire_replaced_legacy_file(block_metadata, replaced_meta)
 
         if not self._try_queue_write(
             block_hash, tensors_raw, file_metadata, block_metadata
@@ -1312,7 +1493,7 @@ class PagedSSDCacheManager:
         # keeps its own error policy. Raises on failure.
         file_path = self._get_file_path(block_hash)
         file_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path = file_path.with_suffix(".tmp")
+        temp_path = file_path.with_suffix(f".{id(block_metadata):x}.tmp")
         try:
             actual_size = _write_safetensors_no_mx(
                 str(temp_path), tensors_raw, file_metadata
@@ -1329,30 +1510,44 @@ class PagedSSDCacheManager:
                 self._index.update_file_size(block_hash, actual_size)
             else:
                 block_metadata.file_size = actual_size
+        return True
 
     def _write_block_inline(
         self, block_hash, tensors_raw, file_metadata, block_metadata
     ):
         try:
-            self._persist_block_file(
+            persisted = self._persist_block_file(
                 block_hash, tensors_raw, file_metadata, block_metadata
             )
-            self._stats["saves_persisted"] += 1
+            if persisted:
+                self._stats["saves_persisted"] += 1
         except Exception as e:
             logger.error(
                 "Inline write failed for block %s: %s", block_hash.hex()[:16], e
             )
             self._stats["errors"] += 1
             with self._state_lock:
-                self._index.remove(block_hash)
+                if self._index.blocks.get(block_hash) is block_metadata:
+                    self._index.remove(block_hash)
         finally:
             with self._pending_write_hashes_lock:
-                self._pending_write_hashes.discard(block_hash)
-                self._pending_writes.pop(block_hash, None)
+                pending = self._pending_writes.get(block_hash)
+                if (
+                    pending is not None
+                    and pending.get("block_metadata") is block_metadata
+                ):
+                    self._pending_write_hashes.discard(block_hash)
+                    self._pending_writes.pop(block_hash, None)
 
     def load_block(self, block_hash: bytes) -> list | None:
+        block_hash, meta_obj = self._lookup_block_metadata(block_hash)
         with self._pending_write_hashes_lock:
             pending = self._pending_writes.get(block_hash)
+            if pending is not None:
+                meta_obj = pending.get("block_metadata") or meta_obj
+        if pending is None and not self._hot_cache_only and meta_obj is None:
+            self._stats["misses"] += 1
+            return None
         if pending is not None:
             # The block is also resident in the hot cache (save_block put it
             # there before enqueuing the SSD write). A load — even one served
@@ -1369,18 +1564,20 @@ class PagedSSDCacheManager:
             return self._restore_from_pending(pending)
 
         hot = self._hot_cache_get(block_hash)
+        if hot is not None and meta_obj is not None:
+            hot_meta = hot.get("block_metadata")
+            if hot_meta is not None and hot_meta.block_hash != meta_obj.block_hash:
+                hot = None
         if hot is not None:
             self._stats["loads"] += 1
             self._stats["hot_cache_hits"] += 1
             self._stats["hits"] += 1
             return self._restore_from_pending(hot)
 
-        with self._state_lock:
-            if not self._index.contains(block_hash):
-                self._stats["misses"] += 1
-                return None
-
-        file_path = self._get_file_path(block_hash)
+        file_path = self._metadata_file_path(meta_obj)
+        if file_path is None:
+            self._stats["misses"] += 1
+            return None
         if not file_path.exists():
             logger.debug(
                 "SSD cache miss (file missing): block %s", block_hash.hex()[:16]
@@ -1460,8 +1657,11 @@ class PagedSSDCacheManager:
     def load_block_with_metadata(
         self, block_hash: bytes
     ) -> tuple[list | None, dict | None]:
+        block_hash, meta_obj = self._lookup_block_metadata(block_hash)
         with self._pending_write_hashes_lock:
             pending = self._pending_writes.get(block_hash)
+            if pending is not None:
+                meta_obj = pending.get("block_metadata") or meta_obj
         if pending is not None:
             data = self._restore_from_pending(pending)
             meta = self._metadata_from_pending(pending)
@@ -1473,7 +1673,6 @@ class PagedSSDCacheManager:
             meta = self._metadata_from_pending(hot)
             return data, meta
 
-        meta_obj = self.get_block_metadata(block_hash)
         if meta_obj is None:
             return None, None
 
@@ -1899,26 +2098,19 @@ class PagedSSDCacheManager:
         )
 
     def delete_block(self, block_hash: bytes) -> bool:
+        block_hash, _ = self._lookup_block_metadata(block_hash)
         with self._state_lock:
             meta = self._index.remove(block_hash)
             if meta is None:
                 return False
             if not self._hot_cache_only:
-                file_path = self._get_file_path(block_hash)
+                file_path = self._metadata_file_path(meta)
                 try:
                     if file_path.exists():
                         file_path.unlink()
                 except OSError as e:
                     logger.debug("Failed to unlink %s: %s", file_path, e)
             self._hot_cache_remove(block_hash)
-        # Drop any in-flight pending-write copy. save_block enqueues an SSD
-        # write AND keeps a resident copy in _pending_writes; load_block
-        # serves that copy on a fast path that bypasses the index check.
-        # Without this drop, a block deleted from the index + disk can still
-        # be read back via the pending buffer until the writer thread drains
-        # it (a delete/load race, surfaced as test_delete_block_clears_pending_buffer
-        # failing intermittently on CI). The writer thread's finally clause
-        # also pops _pending_writes, so this is a no-op once drained.
         with self._pending_write_hashes_lock:
             self._pending_write_hashes.discard(block_hash)
             self._pending_writes.pop(block_hash, None)
@@ -1929,6 +2121,7 @@ class PagedSSDCacheManager:
         return self.delete_block(block_hash)
 
     def forget_block(self, block_hash: bytes) -> bool:
+        block_hash, _ = self._lookup_block_metadata(block_hash)
         with self._state_lock:
             meta = self._index.remove(block_hash)
             if meta is None:
@@ -1951,16 +2144,16 @@ class PagedSSDCacheManager:
             if self._hot_cache_only:
                 count = len(self._index.blocks) + len(self._incompatible_index.blocks)
             else:
-                for block_hash in list(self._index.blocks.keys()):
-                    file_path = self._get_file_path(block_hash)
+                for block_hash, meta in list(self._index.blocks.items()):
+                    file_path = self._metadata_file_path(meta)
                     try:
                         if file_path.exists():
                             file_path.unlink()
                             count += 1
                     except OSError as e:
                         logger.debug("Failed to unlink during clear: %s", e)
-                for block_hash in list(self._incompatible_index.blocks.keys()):
-                    file_path = self._get_file_path(block_hash)
+                for block_hash, meta in list(self._incompatible_index.blocks.items()):
+                    file_path = self._metadata_file_path(meta)
                     try:
                         if file_path.exists():
                             file_path.unlink()
@@ -2152,13 +2345,28 @@ class PagedSSDCacheManager:
     def _hot_cache_entry_size(self, entry: dict) -> int:
         return entry.get("_estimated_bytes", 0)
 
+    def _protected_hot_cache_hashes(self, protected_hashes: set[bytes]) -> set[bytes]:
+        with self._state_lock:
+            protected = self._index._protected_keys(protected_hashes)
+            protected.update(self._incompatible_index._protected_keys(protected_hashes))
+        protected.update(protected_hashes)
+        with self._hot_cache_lock:
+            for block_hash, entry in self._hot_cache.items():
+                metadata = entry.get("block_metadata")
+                if (
+                    metadata is not None
+                    and metadata.source_block_hash in protected_hashes
+                ):
+                    protected.add(block_hash)
+        return protected
+
     def shrink_hot_cache_to(
         self,
         target_bytes: int,
         protected_hashes: set[bytes] | None = None,
     ) -> int:
         target_bytes = max(0, int(target_bytes))
-        protected_hashes = protected_hashes or set()
+        protected_hashes = self._protected_hot_cache_hashes(protected_hashes or set())
 
         if self._hot_cache_budget is not None:
             return self._hot_cache_budget.shrink_to(
@@ -2331,10 +2539,11 @@ class PagedSSDCacheManager:
                 # writer thread — every later SSD write was then queued and
                 # never persisted.
                 block_hash, tensors_raw, file_metadata, block_metadata = item
-                self._persist_block_file(
+                persisted = self._persist_block_file(
                     block_hash, tensors_raw, file_metadata, block_metadata
                 )
-                self._stats["saves_persisted"] += 1
+                if persisted:
+                    self._stats["saves_persisted"] += 1
             except Exception as e:
                 # Audit 1019 L17: one failure policy for the writer thread.
                 # ENOSPC is an operational condition (warn + drop), anything
@@ -2358,23 +2567,31 @@ class PagedSSDCacheManager:
                     )
                 if block_hash is not None:
                     with self._state_lock:
-                        self._index.remove(block_hash)
+                        if self._index.blocks.get(block_hash) is block_metadata:
+                            self._index.remove(block_hash)
                 self._stats["errors"] += 1
             finally:
                 if block_hash is not None:
                     with self._pending_write_hashes_lock:
-                        self._pending_write_hashes.discard(block_hash)
-                        self._pending_writes.pop(block_hash, None)
+                        pending = self._pending_writes.get(block_hash)
+                        if (
+                            pending is not None
+                            and pending.get("block_metadata") is block_metadata
+                        ):
+                            self._pending_write_hashes.discard(block_hash)
+                            self._pending_writes.pop(block_hash, None)
                 self._write_queue.task_done()
 
     def _scan_disk_index(self):
+        target_index = self._index
+        target_incompatible_index = self._incompatible_index
         scanned = 0
         skipped_incompatible = 0
-        for hex_dir in "0123456789abcdef":
+        for hex_dir in sorted("0123456789abcdef"):
             dir_path = self._cache_dir / hex_dir
             if not dir_path.is_dir():
                 continue
-            for f in dir_path.glob("*.safetensors"):
+            for f in sorted(dir_path.glob("*.safetensors"), reverse=True):
                 if not f.is_file():
                     continue
                 scanned += 1
@@ -2384,7 +2601,9 @@ class PagedSSDCacheManager:
                         continue
                     fmt_ver = file_metadata.get("fusion_cache_format_version")
                     if fmt_ver is None:
-                        self._add_to_incompatible_index(f, file_metadata)
+                        self._add_to_incompatible_index(
+                            f, file_metadata, target_incompatible_index
+                        )
                         skipped_incompatible += 1
                         continue
                     block_hash_hex = file_metadata.get("block_hash", "")
@@ -2430,20 +2649,41 @@ class PagedSSDCacheManager:
                             if "layer_meta_states" in file_metadata
                             else None
                         ),
+                        layout_scoped=file_metadata.get("layout_scoped") == "1",
+                        source_block_hash=bytes.fromhex(
+                            file_metadata.get("source_block_hash", block_hash_hex)
+                        ),
                     )
-                    if not self._is_compatible_block(meta):
-                        self._add_to_incompatible_index(f, file_metadata)
+                    if not self._is_compatible_block(meta) and not (
+                        meta.layout_scoped
+                        and self._is_other_layout_variant(
+                            meta, self._expected_layer_cache_types
+                        )
+                    ):
+                        self._add_to_incompatible_index(
+                            f, file_metadata, target_incompatible_index
+                        )
                         skipped_incompatible += 1
                         continue
-                    self._index.add(meta)
+                    existing = target_index.blocks.get(meta.block_hash)
+                    if existing is None:
+                        target_index.add(meta)
+                        continue
+                    if existing.layout_scoped == meta.layout_scoped:
+                        continue
+                    if existing.layout_scoped:
+                        self._retire_replaced_legacy_file(existing, meta)
+                    else:
+                        target_index.add(meta)
+                        self._retire_replaced_legacy_file(meta, existing)
                 except Exception as e:
                     logger.debug("Failed to scan SSD cache file %s: %s", f, e)
 
-        self._enforce_incompatible_at_startup()
+        self._enforce_incompatible_at_startup(target_index, target_incompatible_index)
 
         logger.info(
             "SSD cache scan complete: %d compatible, skipped_incompatible=%d blocks",
-            self._index.count,
+            target_index.count,
             skipped_incompatible,
         )
 
@@ -2453,7 +2693,7 @@ class PagedSSDCacheManager:
         # restarts. Run it once now (disk mode only — _scan_disk_index is
         # not reached in hot_cache_only mode) so each boot starts clean.
         try:
-            repair = self.verify_and_repair_index()
+            repair = self.verify_and_repair_index(target_index)
             if repair["orphaned_files_removed"] or repair["stale_entries_evicted"]:
                 logger.info(
                     "SSD cache startup repair: removed %d orphan files, evicted %d stale entries",
@@ -2465,7 +2705,9 @@ class PagedSSDCacheManager:
                 "SSD cache startup verify_and_repair_index failed", exc_info=True
             )
 
-    def _add_to_incompatible_index(self, file_path: Path, file_metadata: dict):
+    def _add_to_incompatible_index(
+        self, file_path: Path, file_metadata: dict, target_index=None
+    ):
         block_hash_hex = file_metadata.get("block_hash", "")
         if not block_hash_hex:
             return
@@ -2492,25 +2734,41 @@ class PagedSSDCacheManager:
             last_access=last_access,
             num_layers=int(file_metadata.get("num_layers", 0)),
             model_name=file_metadata.get("model_name", ""),
+            layer_cache_types=(
+                json.loads(file_metadata["layer_cache_types"])
+                if "layer_cache_types" in file_metadata
+                else None
+            ),
+            layout_scoped=file_metadata.get("layout_scoped") == "1",
+            source_block_hash=bytes.fromhex(
+                file_metadata.get("source_block_hash", block_hash_hex)
+            ),
         )
-        self._incompatible_index.add(meta)
+        (target_index or self._incompatible_index).add(meta)
 
-    def _enforce_incompatible_at_startup(self):
+    def _enforce_incompatible_at_startup(
+        self, target_index=None, target_incompatible=None
+    ):
+        if target_index is None:
+            target_index = self._index
+        if target_incompatible is None:
+            target_incompatible = self._incompatible_index
         effective = self._get_effective_max_size()
         while (
-            self._tracked_ssd_size() > effective and self._incompatible_index.count > 0
+            target_index.total_size + target_incompatible.total_size > effective
+            and target_incompatible.count > 0
         ):
-            victim = self._pick_reclaimable_incompatible()
+            victim = self._pick_reclaimable_incompatible(target_incompatible)
             if victim is None:
                 logger.info(
                     "SSD startup reclaim stopped: %d incompatible blocks all "
                     "belong to another live model sharing this cache_dir "
                     "(expected=%s)",
-                    self._incompatible_index.count,
+                    target_incompatible.count,
                     (self._expected_model_name or "<unset>")[:12],
                 )
                 break
-            file_path = self._get_file_path(victim.block_hash)
+            file_path = self._metadata_file_path(victim)
             try:
                 # #681: _get_file_path returns None in pure-memory mode.
                 if file_path is not None and file_path.exists():
@@ -2520,9 +2778,11 @@ class PagedSSDCacheManager:
                 # the file; the orphan sweep reclaims it. Warn + count.
                 logger.warning("SSD startup unlink failed: %s: %s", file_path, e)
                 self._stats["evict_unlink_failures"] += 1
-            self._incompatible_index.remove(victim.block_hash)
+            target_incompatible.remove(victim.block_hash)
 
-    def _reclaimable_incompatible(self, count: int) -> list[PagedSSDBlockMetadata]:
+    def _reclaimable_incompatible(
+        self, count: int, target_index=None
+    ) -> list[PagedSSDBlockMetadata]:
         # Several models share one cache_dir. A block stamped with the
         # fingerprint of a model that still has a live manager here is that
         # model's warm prefix cache — deleting it forces its next request into
@@ -2530,7 +2790,9 @@ class PagedSSDCacheManager:
         # stamp) stays allowed, otherwise a switched-away model's disk usage
         # would be pinned forever.
         live_foreign = self._live_foreign_models()
-        entries = self._incompatible_index.get_lru_entries(max(1, count))
+        entries = (target_index or self._incompatible_index).get_lru_entries(
+            max(1, count)
+        )
         return [
             meta
             for meta in entries
@@ -2546,8 +2808,11 @@ class PagedSSDCacheManager:
         live.discard(self._expected_model_name or "")
         return live
 
-    def _pick_reclaimable_incompatible(self) -> PagedSSDBlockMetadata | None:
-        victims = self._reclaimable_incompatible(max(1, self._incompatible_index.count))
+    def _pick_reclaimable_incompatible(
+        self, target_index=None
+    ) -> PagedSSDBlockMetadata | None:
+        index = target_index or self._incompatible_index
+        victims = self._reclaimable_incompatible(max(1, index.count), index)
         return victims[0] if victims else None
 
     def _is_compatible_block(self, meta: PagedSSDBlockMetadata) -> bool:
@@ -2573,7 +2838,11 @@ class PagedSSDCacheManager:
             and meta.block_size != expected_block_size
         ):
             return False
-        if self._expected_layer_cache_types and meta.cache_signature:
+        if (
+            self._expected_layer_cache_types
+            and meta.layer_cache_types is not None
+            and not meta.layout_scoped
+        ):
             # Recompute BOTH sides under the current canonicalization
             # instead of comparing the stored signature verbatim: blocks
             # saved before a canonicalization change (e.g. P1-4 TQ
@@ -2638,7 +2907,7 @@ class PagedSSDCacheManager:
                 if self._incompatible_index.count > 0:
                     victim = self._pick_reclaimable_incompatible()
                     if victim is not None:
-                        victims.append(self._get_file_path(victim.block_hash))
+                        victims.append(self._metadata_file_path(victim))
                         self._incompatible_index.remove(victim.block_hash)
                         continue
                 if self._index.count == 0:
@@ -2649,7 +2918,7 @@ class PagedSSDCacheManager:
                 if not lru:
                     break
                 victim = lru[0]
-                victims.append(self._get_file_path(victim.block_hash))
+                victims.append(self._metadata_file_path(victim))
                 self._index.remove(victim.block_hash)
                 unlinks_done += 1
 
@@ -2708,7 +2977,7 @@ class PagedSSDCacheManager:
                         ):
                             break
                         batch_freed += victim.file_size
-                        victims.append(self._get_file_path(victim.block_hash))
+                        victims.append(self._metadata_file_path(victim))
                         self._incompatible_index.remove(victim.block_hash)
                         unlinks_done += 1
                 # Then compatible (current-model) blocks if still over.
@@ -2725,7 +2994,7 @@ class PagedSSDCacheManager:
                         ):
                             break
                         batch_freed += victim.file_size
-                        victims.append(self._get_file_path(victim.block_hash))
+                        victims.append(self._metadata_file_path(victim))
                         self._index.remove(victim.block_hash)
                         unlinks_done += 1
             if not victims:
@@ -2752,11 +3021,12 @@ class PagedSSDCacheManager:
             return 0
         cold_hashes = []
         for bh in block_hashes:
-            if not self._index.contains(bh):
+            resolved_hash, meta = self._lookup_block_metadata(bh)
+            if meta is None:
                 continue
-            if self._hot_cache_get(bh) is not None:
+            if self._hot_cache_get(resolved_hash) is not None:
                 continue
-            cold_hashes.append(bh)
+            cold_hashes.append(resolved_hash)
         if len(cold_hashes) < 4:
             return 0
         # P2-21: read under lock
@@ -2778,12 +3048,8 @@ class PagedSSDCacheManager:
             if self._hot_cache_budget is not None:
                 if self._hot_cache_budget.remaining_bytes < meta.file_size:
                     break
-            file_path = self._get_file_path(bh)
+            file_path = self._metadata_file_path(meta)
             if file_path is None or not file_path.exists():
-                # _get_file_path returns None in pure-memory mode
-                # (_cache_dir is None); without this guard the .exists()
-                # call crashes with AttributeError and 500s every chat
-                # request that hits preload_matched_blocks (issue #681).
                 continue
             result = self._load_safetensors_raw(str(file_path))
             if result is None:
@@ -2841,6 +3107,8 @@ class PagedSSDCacheManager:
                 if not self._signatures_match(
                     meta.layer_cache_types, self._expected_layer_cache_types
                 ):
+                    if meta.layout_scoped:
+                        continue
                     self._index.remove(block_hash)
                     dropped += 1
         self._signature_sweep_completed = True
@@ -2862,17 +3130,48 @@ class PagedSSDCacheManager:
         self._signature_sweep_completed = False
         return True
 
+    def _retire_replaced_legacy_file(self, new_meta, replaced_meta) -> None:
+        if (
+            replaced_meta is None
+            or replaced_meta.layout_scoped
+            or not new_meta.layout_scoped
+            or replaced_meta.file_path is None
+            or replaced_meta.file_path == new_meta.file_path
+        ):
+            return
+        self._incompatible_index.add(replaced_meta)
+        logger.warning(
+            "SSD cache has both scoped and legacy representations for one "
+            "derived key; keeping legacy file for safe reclamation: %s",
+            replaced_meta.file_path,
+        )
+
     def _signatures_match(self, a: list[str], b: list[str]) -> bool:
         return _canonicalize_layer_cache_types(a) == _canonicalize_layer_cache_types(b)
 
     def _recover_from_block_error(self, block_hash: bytes):
-        file_path = self._get_file_path(block_hash)
+        with self._state_lock:
+            meta = self._index.get(block_hash)
+        file_path = (
+            self._metadata_file_path(meta)
+            if meta is not None
+            else self._get_file_path(block_hash)
+        )
+        if file_path is None:
+            with self._state_lock:
+                self._index.remove(block_hash)
+            return
         temp_path = file_path.with_suffix(".tmp")
+        identity_temp_path = None
+        if meta is not None:
+            identity_temp_path = file_path.with_suffix(f".{id(meta):x}.tmp")
         try:
             if file_path.exists():
                 file_path.unlink()
             if temp_path.exists():
                 temp_path.unlink()
+            if identity_temp_path is not None and identity_temp_path.exists():
+                identity_temp_path.unlink()
         except OSError as e:
             logger.debug("Failed to clean up block files: %s", e)
         with self._state_lock:
@@ -2919,13 +3218,13 @@ class PagedSSDCacheManager:
                     "SSD orphan sweep skipped: shared cache_dir %s", self._cache_dir
                 )
                 return 0
-        # Snapshot the indexed hashes once (single lock hold) so the per-file
-        # orphan check below does not churn _state_lock for every file.
+        indexed: set[Path] = set()
         with self._state_lock:
-            indexed = set(self._index.get_all_hashes()) | set(
-                self._incompatible_index.get_all_hashes()
-            )
-        removed = 0
+            for index in (self._index, self._incompatible_index):
+                for metadata in index.blocks.values():
+                    if metadata.file_path:
+                        indexed.add(metadata.file_path)
+        candidates: list[Path] = []
         for shard in _HEX_SHARD_DIRS:
             shard_dir = self._cache_dir / shard
             if not shard_dir.is_dir():
@@ -2933,11 +3232,7 @@ class PagedSSDCacheManager:
             for f in shard_dir.glob("*.safetensors"):
                 if not f.is_file() or not _is_hex_blob_name(f.stem):
                     continue
-                try:
-                    block_hash = bytes.fromhex(f.stem)
-                except ValueError:
-                    continue
-                if block_hash in indexed:
+                if f in indexed:
                     continue
                 # Orphan candidate (no index entry in the snapshot). Only sweep
                 # files that have been on disk a while, so a file mid-write or
@@ -2947,25 +3242,32 @@ class PagedSSDCacheManager:
                         continue
                 except OSError:
                     continue
-                # Re-check the index right before unlink to close the race with
-                # a concurrent re-save (which would have added an index entry
-                # after the snapshot above).
-                with self._state_lock:
-                    if self._index.contains(
-                        block_hash
-                    ) or self._incompatible_index.contains(block_hash):
-                        continue
-                try:
-                    f.unlink()
-                    removed += 1
-                except OSError as e:
-                    logger.debug("SSD orphan sweep unlink failed: %s: %s", f, e)
+                candidates.append(f)
+        # Re-check actual index paths before unlink to close the race with a
+        # concurrent layout rescan or save (single pass, no per-file rescan).
+        with self._state_lock:
+            current_paths = {
+                metadata.file_path
+                for index in (self._index, self._incompatible_index)
+                for metadata in index.blocks.values()
+                if metadata.file_path
+            }
+        to_remove = [f for f in candidates if f not in current_paths]
+        removed = 0
+        for f in to_remove:
+            try:
+                f.unlink()
+                removed += 1
+            except OSError as e:
+                logger.debug("SSD orphan sweep unlink failed: %s: %s", f, e)
         if removed:
             logger.warning("SSD orphan sweep removed %d orphaned file(s)", removed)
         return removed
 
-    def verify_and_repair_index(self) -> dict[str, int]:
+    def verify_and_repair_index(self, target_index=None) -> dict[str, int]:
         report = {"orphaned_files_removed": 0, "stale_entries_evicted": 0}
+        if target_index is None:
+            target_index = self._index
         if self._cache_dir is None:
             return report
         for f in self._cache_dir.rglob("*.tmp"):
@@ -2976,7 +3278,7 @@ class PagedSSDCacheManager:
             # never foreign files another process left there.
             if f.parent.name not in _HEX_SHARD_DIRS:
                 continue
-            if not _is_hex_blob_name(f.stem):
+            if not _is_hex_blob_name(f.name.removesuffix(".tmp").split(".", 1)[0]):
                 continue
             # Age gate (same rule as _sweep_orphaned_files): a fresh .tmp
             # belongs to an in-flight background write of another active
@@ -2996,11 +3298,9 @@ class PagedSSDCacheManager:
             except OSError:
                 pass
         with self._state_lock:
-            for block_hash in list(self._index.blocks.keys()):
-                meta = self._index.get(block_hash)
+            for block_hash in list(target_index.blocks.keys()):
+                meta = target_index.get(block_hash)
                 if meta and meta.file_path and not meta.file_path.exists():
-                    file_path = self._get_file_path(block_hash)
-                    if not file_path.exists():
-                        self._index.remove(block_hash)
-                        report["stale_entries_evicted"] += 1
+                    target_index.remove(block_hash)
+                    report["stale_entries_evicted"] += 1
         return report

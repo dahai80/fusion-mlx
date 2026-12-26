@@ -22,6 +22,12 @@ except ImportError:
     HAS_MLX = False
 
 
+def _hot_cache_get(manager, block_hash):
+    metadata = manager.get_block_metadata(block_hash)
+    physical_hash = metadata.block_hash if metadata is not None else block_hash
+    return manager._hot_cache_get(physical_hash)
+
+
 @pytest.mark.skipif(not HAS_MLX, reason="MLX not available")
 class TestHotCacheDisabled:
     """Verify that hot_cache_max_bytes=0 preserves existing behaviour."""
@@ -113,7 +119,7 @@ class TestHotCacheEnabled:
         self._save_block(manager, block_hash)
 
         # Verify hot cache has the entry
-        entry = manager._hot_cache_get(block_hash)
+        entry = _hot_cache_get(manager, block_hash)
         assert entry is not None
         assert "tensors_raw" in entry
         assert entry["num_layers"] == 4
@@ -160,12 +166,12 @@ class TestHotCacheEnabled:
         self._save_block(manager, block_hash)
 
         # Verify it's in hot cache
-        assert manager._hot_cache_get(block_hash) is not None
+        assert _hot_cache_get(manager, block_hash) is not None
 
         manager.delete_block(block_hash)
 
         # Verify it's gone from hot cache
-        assert manager._hot_cache_get(block_hash) is None
+        assert _hot_cache_get(manager, block_hash) is None
 
     def test_close_clears_hot_cache(self, tmp_path):
         """close() should clear all hot cache entries."""
@@ -238,10 +244,10 @@ class TestHotCacheLRU:
                 )
 
             # Block 0 should have been evicted (LRU)
-            assert mgr._hot_cache_get(b"lru_block_0") is None
+            assert _hot_cache_get(mgr, b"lru_block_0") is None
             # Blocks 1 and 2 should still be in hot cache
-            assert mgr._hot_cache_get(b"lru_block_1") is not None
-            assert mgr._hot_cache_get(b"lru_block_2") is not None
+            assert _hot_cache_get(mgr, b"lru_block_1") is not None
+            assert _hot_cache_get(mgr, b"lru_block_2") is not None
 
             stats = mgr.get_stats()
             assert stats.hot_cache_evictions >= 1
@@ -310,11 +316,11 @@ class TestHotCacheLRU:
             )
 
             # Block 0 was accessed so should still be present
-            assert mgr._hot_cache_get(b"order_block_0") is not None
+            assert _hot_cache_get(mgr, b"order_block_0") is not None
             # Block 1 was LRU and should be evicted
-            assert mgr._hot_cache_get(b"order_block_1") is None
+            assert _hot_cache_get(mgr, b"order_block_1") is None
             # Block 2 was just added
-            assert mgr._hot_cache_get(b"order_block_2") is not None
+            assert _hot_cache_get(mgr, b"order_block_2") is not None
         finally:
             mgr.close()
 
@@ -362,7 +368,7 @@ class TestHotCachePromotion:
         )
 
         try:
-            assert mgr._hot_cache_get(block_hash) is None
+            assert _hot_cache_get(mgr, block_hash) is None
 
             # Load from SSD — should promote to hot cache
             loaded = mgr.load_block(block_hash)
@@ -370,7 +376,7 @@ class TestHotCachePromotion:
             assert len(loaded) == 4
 
             # Verify promotion happened
-            assert mgr._hot_cache_get(block_hash) is not None
+            assert _hot_cache_get(mgr, block_hash) is not None
             stats = mgr.get_stats()
             assert stats.hot_cache_promotions >= 1
         finally:
@@ -787,6 +793,75 @@ class TestHotCacheByteAccounting:
             mgr_a.close()
             mgr_b.close()
 
+    def test_shared_budget_shrink_resolves_layout_source_hash(self, tmp_path):
+        import mlx.core as mx
+
+        budget = SharedHotCacheBudget(1024 * 1024)
+        mgr = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            hot_cache_max_bytes=budget.max_bytes,
+            hot_cache_budget=budget,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        block_hash = b"shared-protected-source-block"
+        try:
+            assert mgr.save_block(
+                block_hash,
+                [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+                64,
+                "model-fingerprint",
+                ["KVCache"],
+            )
+
+            freed = budget.shrink_to(0, protected_hashes={block_hash})
+
+            assert freed == 0
+            assert mgr.has_resident_data(block_hash)
+        finally:
+            mgr.close()
+
+    def test_shared_budget_shrink_skips_entry_replaced_during_scan(self, tmp_path):
+        _, entry_size = self._make_raw_entry(tmp_path, b"budget_race_probe")
+        budget = SharedHotCacheBudget(entry_size * 4)
+        mgr = PagedSSDCacheManager(
+            cache_dir=tmp_path / "budget_race",
+            max_size_bytes=100 * 1024**2,
+            hot_cache_max_bytes=budget.max_bytes,
+            hot_cache_only=True,
+            hot_cache_budget=budget,
+        )
+        try:
+            h0 = b"budget_race_a0"
+            e0, _ = self._make_raw_entry(tmp_path, h0)
+            mgr._hot_cache_put(h0, e0)
+            snapshot_entry = budget._entries[(id(mgr), h0)]
+
+            original_protected = mgr._protected_hot_cache_hashes
+
+            def replace_during_scan(protected_hashes):
+                e0_new, _ = self._make_raw_entry(tmp_path, h0)
+                mgr._hot_cache_put(h0, e0_new)
+                return original_protected(protected_hashes)
+
+            with patch.object(
+                mgr,
+                "_protected_hot_cache_hashes",
+                side_effect=replace_during_scan,
+            ):
+                freed = budget.shrink_to(0)
+
+            assert freed == 0
+            assert budget.total_bytes == entry_size
+            current = budget._entries.get((id(mgr), h0))
+            assert current is not None and current is not snapshot_entry
+            assert mgr._hot_cache_get(h0) is not None
+        finally:
+            mgr.close()
+
     def test_local_hot_cache_shrink_respects_protected_hashes(self, tmp_path):
         _, entry_size = self._make_raw_entry(tmp_path, b"local_shrink_probe")
         mgr = PagedSSDCacheManager(
@@ -927,7 +1002,7 @@ class TestHotCacheWriteBack:
             )
 
             # Block should be in hot cache
-            assert mgr._hot_cache_get(block_hash) is not None
+            assert _hot_cache_get(mgr, block_hash) is not None
 
             # SSD write may happen immediately or via background writer
             time.sleep(0.3)
@@ -1463,7 +1538,7 @@ class TestSSDWriteBackSaturation:
             with mgr._pending_write_hashes_lock:
                 assert b"qf_drop_block_00" not in mgr._pending_writes
                 assert b"qf_drop_block_00" not in mgr._pending_write_hashes
-            metadata = mgr._index.get(b"qf_drop_block_00")
+            metadata = mgr.get_block_metadata(b"qf_drop_block_00")
             assert metadata is not None
             assert metadata.file_path.exists()
             assert mgr.load_block(b"qf_drop_block_00") is not None
@@ -1515,7 +1590,7 @@ class TestSSDWriteBackSaturation:
             assert stats.saves == 1
             assert stats.saves_persisted == 1
             assert stats.errors == 0
-            assert mgr._index.contains(block_hash)
+            assert mgr.get_block_metadata(block_hash) is not None
             with mgr._pending_write_hashes_lock:
                 assert block_hash not in mgr._pending_write_hashes
             assert mgr.load_block(block_hash) is not None
@@ -1556,7 +1631,7 @@ class TestSSDWriteBackSaturation:
             assert stats.ssd_inline_write_fallbacks == 1
             assert stats.saves == 1
             assert stats.saves_persisted == 1
-            assert mgr._index.contains(block_hash)
+            assert mgr.get_block_metadata(block_hash) is not None
             with mgr._pending_write_hashes_lock:
                 assert block_hash not in mgr._pending_write_hashes
             assert mgr.load_block(block_hash) is not None

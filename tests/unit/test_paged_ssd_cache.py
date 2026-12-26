@@ -12,10 +12,12 @@ import logging
 import os
 import queue
 import shutil
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from fusion_mlx.cache.paged_ssd_cache import (
@@ -27,6 +29,7 @@ from fusion_mlx.cache.paged_ssd_cache import (
     _cache_compat_signature,
     _extract_tensor_bytes,
     _is_hex_blob_name,
+    _layout_scoped_block_hash,
     _restore_tensor_from_bytes,
     _write_safetensors_no_mx,
     parse_size,
@@ -1820,7 +1823,9 @@ class TestAsyncWriteAndTimeoutLoad:
         import time as time_mod
 
         for _ in range(50):  # Wait up to 5s
-            file_path = ssd_cache._get_file_path(block_hash)
+            file_path = ssd_cache._metadata_file_path(
+                ssd_cache.get_block_metadata(block_hash)
+            )
             if file_path.exists():
                 break
             time_mod.sleep(0.1)
@@ -2716,7 +2721,8 @@ class TestPreloadMatchedBlocks:
 
         # Verify blocks ARE in hot cache after preload
         for h in hashes:
-            assert manager2._hot_cache_get(h) is not None
+            physical_hash = manager2.get_block_metadata(h).block_hash
+            assert manager2._hot_cache_get(physical_hash) is not None
 
         manager2.close()
 
@@ -2737,7 +2743,10 @@ class TestPreloadMatchedBlocks:
 
         try:
             assert manager2.load_block(hashes[0]) is not None
-            first_entry = manager2._hot_cache_get(hashes[0])
+            physical_hashes = [
+                manager2.get_block_metadata(h).block_hash for h in hashes
+            ]
+            first_entry = manager2._hot_cache_get(physical_hashes[0])
             assert first_entry is not None
             assert first_entry["dirty"] is False
 
@@ -2745,8 +2754,8 @@ class TestPreloadMatchedBlocks:
                 assert manager2.load_block(hashes[1]) is not None
                 enqueue_write.assert_not_called()
 
-            assert manager2._hot_cache_get(hashes[0]) is None
-            assert manager2._hot_cache_get(hashes[1]) is not None
+            assert manager2._hot_cache_get(physical_hashes[0]) is None
+            assert manager2._hot_cache_get(physical_hashes[1]) is not None
         finally:
             manager2.close()
 
@@ -2760,16 +2769,17 @@ class TestPreloadMatchedBlocks:
         manager2, hashes = self._save_test_blocks(manager, mx, count=5)
 
         # Delete one block file from SSD to simulate failure
-        metadata = manager2._index.get(hashes[1])
+        metadata = manager2.get_block_metadata(hashes[1])
         metadata.file_path.unlink()
 
         loaded = manager2.preload_matched_blocks(hashes)
 
         # 4 of 5 should succeed (1 deleted)
         assert loaded == 4
-        assert manager2._hot_cache_get(hashes[0]) is not None
-        assert manager2._hot_cache_get(hashes[1]) is None  # deleted file
-        assert manager2._hot_cache_get(hashes[2]) is not None
+        physical_hashes = [manager2.get_block_metadata(h).block_hash for h in hashes]
+        assert manager2._hot_cache_get(physical_hashes[0]) is not None
+        assert manager2._hot_cache_get(physical_hashes[1]) is None  # deleted file
+        assert manager2._hot_cache_get(physical_hashes[2]) is not None
 
         manager2.close()
 
@@ -2784,7 +2794,7 @@ class TestPreloadMatchedBlocks:
 
         # Place one block into hot cache directly (load_block does not populate hot cache,
         # and preload requires >= 4 cold blocks to proceed)
-        meta = manager2._index.get(hashes[0])
+        meta = manager2.get_block_metadata(hashes[0])
         fake_entry = {
             "tensors_raw": {},
             "file_metadata": {},
@@ -2794,8 +2804,9 @@ class TestPreloadMatchedBlocks:
             "dirty": False,
             "_estimated_bytes": 0,
         }
-        manager2._hot_cache[hashes[0]] = fake_entry
-        assert manager2._hot_cache_get(hashes[0]) is not None
+        physical_hash = meta.block_hash
+        manager2._hot_cache[physical_hash] = fake_entry
+        assert manager2._hot_cache_get(physical_hash) is not None
         promotions_before = manager2._stats["hot_cache_promotions"]
 
         # Preload all — should only load the 4 cold blocks
@@ -2871,15 +2882,18 @@ class TestPreloadMatchedBlocks:
         manager2, hashes = self._save_test_blocks(manager, mx, count=5)
 
         try:
-            file_sizes = [manager2._index.get(h).file_size for h in hashes]
+            file_sizes = [manager2.get_block_metadata(h).file_size for h in hashes]
             manager2._hot_cache_max_bytes = sum(file_sizes[:4])
 
             loaded = manager2.preload_matched_blocks(hashes)
 
             assert loaded == 4
-            for h in hashes[:4]:
-                assert manager2._hot_cache_get(h) is not None
-            assert manager2._hot_cache_get(hashes[4]) is None
+            physical_hashes = [
+                manager2.get_block_metadata(h).block_hash for h in hashes
+            ]
+            for physical_hash in physical_hashes[:4]:
+                assert manager2._hot_cache_get(physical_hash) is not None
+            assert manager2._hot_cache_get(physical_hashes[4]) is None
         finally:
             manager2.close()
 
@@ -3009,7 +3023,7 @@ class TestPreloadMatchedBlocks:
         manager._hot_cache.clear()
         manager._hot_cache_total_bytes = 0
         for h in hashes:
-            assert manager._index.contains(h)
+            assert manager.get_block_metadata(h) is not None
             assert manager._hot_cache_get(h) is None
 
         # Must not raise AttributeError; nothing to load from disk (no
@@ -3156,7 +3170,8 @@ class TestPreloadBlocks:
 
         # Verify blocks are in hot cache
         for bh in hashes:
-            assert ssd_manager2._hot_cache_get(bh) is not None
+            physical_hash = ssd_manager2.get_block_metadata(bh).block_hash
+            assert ssd_manager2._hot_cache_get(physical_hash) is not None
 
         ssd_manager2.close()
 
@@ -3784,6 +3799,850 @@ class TestSharedHotCacheBudgetClearAllOwners:
 
     def test_empty_budget_is_noop(self):
         assert SharedHotCacheBudget(1 << 20).clear_all_owners() == 0
+
+
+class TestLayerSignatureVariants:
+    def test_save_defaults_to_expected_layout(self):
+        import mlx.core as mx
+
+        manager = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        block_hash = b"default-layout-source"
+        physical_hash = _layout_scoped_block_hash(
+            block_hash, "model-fingerprint", ["KVCache"]
+        )
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+        )
+        assert physical_hash in manager._index.blocks
+        assert manager.load_block(physical_hash) is not None
+        manager.set_expected_layer_signature(["RotatingKVCache"])
+        assert manager.load_block(block_hash) is None
+        manager.close()
+
+    def test_exact_physical_save_is_idempotent_after_layout_switch(self):
+        import mlx.core as mx
+
+        manager = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        source_hash = b"exact-physical-source"
+        physical_hash = _layout_scoped_block_hash(
+            source_hash, "model-fingerprint", ["KVCache"]
+        )
+        assert manager.save_block(
+            source_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+        )
+        manager.set_expected_layer_signature(["RotatingKVCache"])
+        assert manager.save_block(physical_hash)
+        assert manager._index.blocks[physical_hash].source_block_hash == source_hash
+        assert len(manager._index.blocks) == 1
+        manager.close()
+
+    def test_layout_variants_do_not_collide_on_disk(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        block_hash = b"layout-collision-source"
+        data_a = [
+            (mx.full((1, 1, 2, 2), 1.0), mx.full((1, 1, 2, 2), 1.0)),
+            (mx.full((1, 1, 2, 2), 1.0), mx.full((1, 1, 2, 2), 1.0)),
+        ]
+        data_b = [
+            (mx.full((1, 1, 2, 2), 2.0), mx.full((1, 1, 2, 2), 2.0)),
+            (mx.full((1, 1, 2, 2), 2.0), mx.full((1, 1, 2, 2), 2.0)),
+        ]
+
+        def make_manager(layer_cache_types):
+            return PagedSSDCacheManager(
+                cache_dir=cache_dir,
+                expected_model_name="model-fingerprint",
+                expected_num_layers=2,
+                expected_block_size=64,
+                expected_layer_cache_types=layer_cache_types,
+            )
+
+        writer_a = make_manager(["KVCache", "KVCache"])
+        assert writer_a.save_block(
+            block_hash, data_a, 64, "model-fingerprint", ["KVCache", "KVCache"]
+        )
+        writer_a.close()
+
+        writer_b = make_manager(["RotatingKVCache", "RotatingKVCache"])
+        assert writer_b.save_block(
+            block_hash,
+            data_b,
+            64,
+            "model-fingerprint",
+            ["RotatingKVCache", "RotatingKVCache"],
+        )
+        writer_b.close()
+
+        reader = make_manager(["KVCache", "KVCache"])
+        loaded = reader.load_block(block_hash)
+        reader.close()
+
+        assert loaded is not None
+        k = loaded[0][0]
+        while isinstance(k, (list, tuple)):
+            k = k[0]
+        assert float(k[0, 0, 0, 0]) == 1.0
+
+    def test_cold_load_with_metadata_does_not_double_scope(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        block_hash = b"cold-layout-source"
+        writer = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        assert writer.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        writer.close()
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        loaded, metadata = reader.load_block_with_metadata(block_hash)
+        assert loaded is not None
+        assert metadata["layer_cache_types"] == ["KVCache"]
+        reader.close()
+
+    def test_unscoped_wrong_layout_never_falls_back(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        block_hash = b"unscoped-wrong-layout"
+        writer = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+        )
+        assert writer.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        writer.close()
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["RotatingKVCache"],
+        )
+        assert reader.load_block(block_hash) is None
+        assert reader.load_block_with_metadata(block_hash) == (None, None)
+        reader.close()
+
+    def test_repeated_save_dedupes_resident_layout_variant(self):
+        import mlx.core as mx
+
+        manager = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        block_hash = b"dedupe-layout-source-block"
+        cache_data = [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))]
+
+        assert manager.save_block(
+            block_hash, cache_data, 64, "model-fingerprint", ["KVCache"]
+        )
+        assert manager.save_block(
+            block_hash, cache_data, 64, "model-fingerprint", ["KVCache"]
+        )
+
+        assert manager._stats["saves_deduped"] == 1
+        assert len(manager._index.blocks) == 1
+        manager.close()
+
+    def test_hot_only_switch_keeps_other_variant_without_resave(self):
+        import mlx.core as mx
+
+        manager = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        block_hash = b"hot-variant-without-resave"
+        manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+
+        manager.set_expected_layer_signature(["RotatingKVCache"])
+        assert manager.load_block(block_hash) is None
+        manager.set_expected_layer_signature(["KVCache"])
+
+        assert manager.load_block(block_hash) is not None
+        manager.close()
+
+    def test_scan_preserves_legacy_and_scoped_variants(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"legacy-scoped-coexist-block"
+        cache_dir = tmp_path / "ssd"
+        writer = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        writer.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        writer.close()
+        scoped_hash = _layout_scoped_block_hash(
+            block_hash, "model-fingerprint", ["KVCache"]
+        )
+        scoped_path = writer._get_file_path(scoped_hash)
+        tensors_raw, file_metadata = writer._load_safetensors_raw(str(scoped_path))
+        file_metadata.pop("layout_scoped")
+        file_metadata.pop("source_block_hash")
+        file_metadata["block_hash"] = block_hash.hex()
+        legacy_path = writer._get_file_path(block_hash)
+        legacy_path.parent.mkdir(parents=True, exist_ok=True)
+        _write_safetensors_no_mx(str(legacy_path), tensors_raw, file_metadata)
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+
+        assert scoped_path.exists()
+        assert legacy_path.exists()
+        assert reader._index.blocks[scoped_hash].file_path == scoped_path
+        assert reader._index.blocks[block_hash].file_path == legacy_path
+        assert block_hash not in reader._incompatible_index.blocks
+        assert reader.get_block_metadata(block_hash).block_hash == scoped_hash
+        assert reader._index.total_size == (
+            scoped_path.stat().st_size + legacy_path.stat().st_size
+        )
+        reader.close()
+
+    def test_scan_preserves_variants_when_scoped_shard_scans_first(
+        self, tmp_path: Path
+    ):
+        import mlx.core as mx
+
+        source_hash = None
+        scoped_hash = None
+        for i in range(256):
+            candidate = f"coexist-reversed-{i}".encode()
+            candidate_scoped = _layout_scoped_block_hash(
+                candidate, "model-fingerprint", ["KVCache"]
+            )
+            if candidate_scoped[0] < candidate[0]:
+                source_hash = candidate
+                scoped_hash = candidate_scoped
+                break
+        assert source_hash is not None
+
+        cache_dir = tmp_path / "ssd"
+        writer = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        writer.save_block(
+            source_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        writer.close()
+        scoped_path = writer._get_file_path(scoped_hash)
+        tensors_raw, file_metadata = writer._load_safetensors_raw(str(scoped_path))
+        file_metadata.pop("layout_scoped")
+        file_metadata.pop("source_block_hash")
+        file_metadata["block_hash"] = source_hash.hex()
+        legacy_path = writer._get_file_path(source_hash)
+        legacy_path.parent.mkdir(parents=True, exist_ok=True)
+        _write_safetensors_no_mx(str(legacy_path), tensors_raw, file_metadata)
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+
+        assert scoped_path.exists()
+        assert legacy_path.exists()
+        assert reader._index.blocks[scoped_hash].file_path == scoped_path
+        assert reader._index.blocks[source_hash].file_path == legacy_path
+        assert source_hash not in reader._incompatible_index.blocks
+        assert reader.get_block_metadata(source_hash).block_hash == scoped_hash
+        reader.close()
+
+    def test_missing_layout_does_not_load_unique_other_variant(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        block_hash = b"wrong-layout-fallback-block"
+        writer = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        assert writer.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        writer.close()
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["RotatingKVCache"],
+        )
+        assert not reader.has_block(block_hash)
+        assert reader.load_block(block_hash) is None
+        reader.close()
+
+    def test_hot_only_public_source_hash_reports_resident_data(self):
+        import mlx.core as mx
+
+        manager = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        block_hash = b"resident-source-block"
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        assert manager.has_resident_data(block_hash)
+        manager.close()
+
+    def test_foreign_model_layout_variant_stays_incompatible(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        for model_name, block_hash in (
+            ("model-a", b"model-a-block"),
+            ("model-b", b"model-b-block"),
+        ):
+            writer = PagedSSDCacheManager(
+                cache_dir=cache_dir,
+                expected_model_name=model_name,
+                expected_num_layers=1,
+                expected_block_size=64,
+                expected_layer_cache_types=["KVCache"],
+            )
+            assert writer.save_block(
+                block_hash,
+                [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+                64,
+                model_name,
+                ["KVCache"],
+            )
+            writer.close()
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-a",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["RotatingKVCache"],
+        )
+        own_variant = _layout_scoped_block_hash(
+            b"model-a-block", "model-a", ["KVCache"]
+        )
+        foreign_variant = _layout_scoped_block_hash(
+            b"model-b-block", "model-b", ["KVCache"]
+        )
+        assert own_variant in reader._index.blocks
+        assert foreign_variant not in reader._index.blocks
+        assert foreign_variant in reader._incompatible_index.blocks
+        reader.close()
+
+    def test_missing_layout_does_not_delete_unique_other_variant(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        block_hash = b"wrong-layout-delete-block"
+        writer = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        assert writer.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        writer.close()
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["RotatingKVCache"],
+        )
+        assert not reader.delete_block(block_hash)
+        own_variant = _layout_scoped_block_hash(
+            block_hash, "model-fingerprint", ["KVCache"]
+        )
+        assert own_variant in reader._index.blocks
+        reader.close()
+
+    def test_variant_switch_preserves_both_disk_blocks(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"shared-prefix-block"
+        cache_dir = tmp_path / "ssd"
+        layouts = {
+            "KVCache": [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            "RotatingKVCache": [
+                (mx.full((1, 1, 2, 2), 2.0), mx.full((1, 1, 2, 2), 2.0))
+            ],
+        }
+        for layer_type, cache_data in layouts.items():
+            manager = PagedSSDCacheManager(
+                cache_dir=cache_dir,
+                expected_model_name="model-fingerprint",
+                expected_num_layers=1,
+                expected_block_size=64,
+                expected_layer_cache_types=[layer_type],
+            )
+            assert manager.save_block(
+                block_hash=block_hash,
+                cache_data=cache_data,
+                token_count=64,
+                model_name="model-fingerprint",
+                layer_cache_types=[layer_type],
+            )
+
+        restored = []
+        for layer_type, expected in layouts.items():
+            manager = PagedSSDCacheManager(
+                cache_dir=cache_dir,
+                expected_model_name="model-fingerprint",
+                expected_num_layers=1,
+                expected_block_size=64,
+                expected_layer_cache_types=[layer_type],
+            )
+            assert manager.has_block(
+                block_hash
+            ), f"{layer_type} block disappeared after layout switches"
+            loaded = manager.load_block(block_hash)
+            assert loaded is not None
+            np.testing.assert_array_equal(
+                np.array(loaded[0][0]), np.array(expected[0][0])
+            )
+            restored.append(layer_type)
+
+        assert restored == list(layouts)
+
+    def test_live_layout_switch_preserves_hot_and_disk_variants(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"shared-live-prefix-block"
+        manager = PagedSSDCacheManager(
+            cache_dir=tmp_path / "ssd",
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+        )
+        for layer_type, value in (("KVCache", 1.0), ("RotatingKVCache", 2.0)):
+            manager.set_expected_layer_signature([layer_type])
+            assert manager.save_block(
+                block_hash=block_hash,
+                cache_data=[
+                    (mx.full((1, 1, 2, 2), value), mx.full((1, 1, 2, 2), value))
+                ],
+                token_count=64,
+                model_name="model-fingerprint",
+                layer_cache_types=[layer_type],
+            )
+            manager._write_queue.join()
+
+        for layer_type, value in (("KVCache", 1.0), ("RotatingKVCache", 2.0)):
+            manager.set_expected_layer_signature([layer_type])
+            physical_hash = _layout_scoped_block_hash(
+                block_hash, "model-fingerprint", [layer_type]
+            )
+            assert physical_hash in manager._index.blocks
+            loaded = manager.load_block(block_hash)
+            assert loaded is not None
+            np.testing.assert_array_equal(
+                np.array(loaded[0][0]), np.full((1, 1, 2, 2), value)
+            )
+
+    def test_hot_only_live_layout_switch_preserves_index(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"shared-hot-prefix-block"
+        manager = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+        )
+        for layer_type, value in (("KVCache", 1.0), ("RotatingKVCache", 2.0)):
+            manager.set_expected_layer_signature([layer_type])
+            assert manager.save_block(
+                block_hash=block_hash,
+                cache_data=[
+                    (mx.full((1, 1, 2, 2), value), mx.full((1, 1, 2, 2), value))
+                ],
+                token_count=64,
+                model_name="model-fingerprint",
+                layer_cache_types=[layer_type],
+            )
+
+        for layer_type, value in (("KVCache", 1.0), ("RotatingKVCache", 2.0)):
+            manager.set_expected_layer_signature([layer_type])
+            physical_hash = _layout_scoped_block_hash(
+                block_hash, "model-fingerprint", [layer_type]
+            )
+            assert physical_hash in manager._index.blocks
+            loaded = manager.load_block(block_hash)
+            assert loaded is not None
+            np.testing.assert_array_equal(
+                np.array(loaded[0][0]), np.full((1, 1, 2, 2), value)
+            )
+
+    def test_legacy_unscoped_disk_block_remains_readable(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"legacy-prefix-block"
+        cache_dir = tmp_path / "ssd"
+        legacy = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+        )
+        assert legacy.save_block(
+            block_hash=block_hash,
+            cache_data=[(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            token_count=64,
+            model_name="model-fingerprint",
+            layer_cache_types=["KVCache"],
+        )
+        legacy._write_queue.join()
+        physical_path = legacy.get_block_metadata(block_hash).file_path
+        tensors_raw, file_metadata = legacy._load_safetensors_raw(str(physical_path))
+        legacy.close()
+        file_metadata.pop("layout_scoped")
+        file_metadata.pop("source_block_hash")
+        file_metadata["block_hash"] = block_hash.hex()
+        legacy_path = legacy._get_file_path(block_hash)
+        legacy_path.parent.mkdir(parents=True, exist_ok=True)
+        _write_safetensors_no_mx(str(legacy_path), tensors_raw, file_metadata)
+        physical_path.unlink()
+
+        manager = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        assert manager.has_block(block_hash)
+        loaded = manager.load_block(block_hash)
+        assert loaded is not None
+        np.testing.assert_array_equal(np.array(loaded[0][0]), np.ones((1, 1, 2, 2)))
+
+    def test_unscoped_save_remains_readable_after_restart(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        block_hash = b"unscoped-restart-block"
+        writer = PagedSSDCacheManager(cache_dir=cache_dir)
+        assert writer.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        writer.close()
+
+        reader = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        loaded = reader.load_block(block_hash)
+        assert loaded is not None
+        np.testing.assert_array_equal(np.array(loaded[0][0]), np.ones((1, 1, 2, 2)))
+
+    def test_layout_switch_cannot_serve_old_pending_variant(self, tmp_path: Path):
+        import mlx.core as mx
+
+        manager = PagedSSDCacheManager(
+            cache_dir=tmp_path / "ssd",
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        block_hash = b"pending-layout-block"
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        manager.set_expected_layer_signature(["RotatingKVCache"])
+        assert manager.load_block(block_hash) is None
+        manager.close()
+
+    def test_pending_variant_survives_layout_switch_and_reload(self, tmp_path: Path):
+        import mlx.core as mx
+
+        cache_dir = tmp_path / "ssd"
+        block_hash = b"pending-reload-block"
+        manager = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        persist = manager._persist_block_file
+        write_started = threading.Event()
+        release_write = threading.Event()
+
+        def blocked_persist(*args):
+            write_started.set()
+            if not release_write.wait(timeout=10):
+                raise TimeoutError("timed out waiting to release SSD test write")
+            return persist(*args)
+
+        manager._persist_block_file = blocked_persist
+        try:
+            assert manager.save_block(
+                block_hash,
+                [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+                64,
+                "model-fingerprint",
+                ["KVCache"],
+            )
+            assert write_started.wait(timeout=10)
+            manager.set_expected_layer_signature(["RotatingKVCache"])
+            assert manager.load_block(block_hash) is None
+        finally:
+            release_write.set()
+            manager._write_queue.join()
+            manager.close()
+
+        manager = PagedSSDCacheManager(
+            cache_dir=cache_dir,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        loaded = manager.load_block(block_hash)
+        assert loaded is not None
+        np.testing.assert_array_equal(np.array(loaded[0][0]), np.ones((1, 1, 2, 2)))
+        manager.close()
+
+    def test_deleting_legacy_block_uses_original_disk_path(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"legacy-delete-block"
+        manager = PagedSSDCacheManager(cache_dir=tmp_path / "ssd")
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+        )
+        manager._write_queue.join()
+        meta = manager.get_block_metadata(block_hash)
+        meta.layer_cache_types = None
+        manager.set_expected_layer_signature(["KVCache"])
+        assert meta.file_path.exists()
+        assert manager.delete_block(block_hash)
+        assert not meta.file_path.exists()
+        assert not manager.has_block(block_hash)
+
+    def test_legacy_missing_file_recovery_uses_original_path(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"legacy-recovery-block"
+        manager = PagedSSDCacheManager(cache_dir=tmp_path / "ssd")
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+        )
+        manager._write_queue.join()
+        meta = manager.get_block_metadata(block_hash)
+        meta.layer_cache_types = None
+        manager.clear_hot_cache()
+        manager.set_expected_layer_signature(["KVCache"])
+        original_path = meta.file_path
+        original_path.unlink()
+        manager._index.add(meta)
+        assert manager.load_block(block_hash) is None
+        assert manager.get_block_metadata(block_hash) is None
+        manager.close()
+
+    def test_pressure_protection_resolves_source_hash(self):
+        import mlx.core as mx
+
+        manager = PagedSSDCacheManager(
+            cache_dir=None,
+            hot_cache_only=True,
+            hot_cache_max_bytes=1024 * 1024,
+            expected_model_name="model-fingerprint",
+            expected_num_layers=1,
+            expected_block_size=64,
+            expected_layer_cache_types=["KVCache"],
+        )
+        block_hash = b"protected-source-block"
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+            "model-fingerprint",
+            ["KVCache"],
+        )
+        freed = manager.shrink_hot_cache_to(0, protected_hashes={block_hash})
+        assert freed == 0
+        assert manager.has_resident_data(block_hash)
+        manager.close()
+
+    def test_legacy_orphan_sweep_uses_original_filename(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"legacy-orphan-block"
+        manager = PagedSSDCacheManager(cache_dir=tmp_path / "ssd")
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+        )
+        manager._write_queue.join()
+        meta = manager.get_block_metadata(block_hash)
+        meta.layer_cache_types = None
+        manager.set_expected_layer_signature(["KVCache"])
+        original_path = meta.file_path
+        assert manager._sweep_orphaned_files() == 0
+        assert original_path.exists()
+        manager.close()
+
+    def test_legacy_stale_repair_uses_original_filename(self, tmp_path: Path):
+        import mlx.core as mx
+
+        block_hash = b"legacy-stale-repair-block"
+        manager = PagedSSDCacheManager(cache_dir=tmp_path / "ssd")
+        assert manager.save_block(
+            block_hash,
+            [(mx.ones((1, 1, 2, 2)), mx.ones((1, 1, 2, 2)))],
+            64,
+        )
+        manager._write_queue.join()
+        meta = manager.get_block_metadata(block_hash)
+        meta.layer_cache_types = None
+        manager.set_expected_layer_signature(["KVCache"])
+        original_path = meta.file_path
+        original_path.unlink()
+
+        report = manager.verify_and_repair_index()
+
+        assert report["stale_entries_evicted"] == 1
+        assert not manager.has_block(block_hash)
+        manager.close()
+
+    def test_layout_metadata_round_trip(self):
+        metadata = PagedSSDBlockMetadata(
+            block_hash=b"physical-hash",
+            layout_scoped=True,
+            source_block_hash=b"source-hash",
+        )
+        restored = PagedSSDBlockMetadata.from_dict(metadata.to_dict())
+        assert restored.layout_scoped is True
+        assert restored.source_block_hash == b"source-hash"
+
+    def test_legacy_metadata_round_trip_defaults_to_unscoped(self):
+        restored = PagedSSDBlockMetadata.from_dict({"block_hash": "aa"})
+        assert restored.layout_scoped is False
+        assert restored.source_block_hash == b""
 
 
 class TestLayerSignatureSweep:

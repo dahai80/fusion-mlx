@@ -679,7 +679,10 @@ def test_glm_cachelist_hot_and_cold_round_trip(tmp_path):
             layer_cache_types=layer_types,
             layer_meta_states=layer_meta,
         )
-        assert manager._hot_cache_get(block_hash) is not None
+        assert (
+            manager._hot_cache_get(manager.get_block_metadata(block_hash).block_hash)
+            is not None
+        )
         hot_loaded = manager.load_block(block_hash)
         assert hot_loaded is not None
         assert len(hot_loaded[0]) == 2
@@ -702,6 +705,11 @@ def test_glm_cachelist_hot_and_cold_round_trip(tmp_path):
         assert len(cold_loaded[0]) == 2
         assert len(cold_loaded[1]) == 1
         assert cold_loaded[0][1][2][1].shape[-1] == 0
-        assert cold_manager._hot_cache_get(block_hash) is not None
+        assert (
+            cold_manager._hot_cache_get(
+                cold_manager.get_block_metadata(block_hash).block_hash
+            )
+            is not None
+        )
     finally:
         cold_manager.close()

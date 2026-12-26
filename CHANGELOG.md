@@ -16,6 +16,17 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Fixed
+- SSD prefix blocks no longer collide across cache-layout variants of the
+  same model: block physical hashes are now scoped by model identity plus a
+  canonical layer-cache-types layout signature, while public source hashes
+  keep resolving through the manager with exact -> current-layout ->
+  unique-legacy lookup order. Legacy unscoped entries on disk stay
+  loadable; startup scan preserves legacy and scoped variants instead of
+  retiring one side.
+- `SharedHotCacheBudget.shrink_to` now skips entries replaced between its
+  scan and commit phases instead of evicting the replacement.
+
 ## [0.10.98] - 2026-12-24 — cache correctness sweep, launcher key hardening, boot-crashloop fix
 
 ### Behavior changes this release

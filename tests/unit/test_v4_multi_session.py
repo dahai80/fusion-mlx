@@ -85,7 +85,8 @@ def test_pooling_cache_round_trip_through_paged_ssd(applied_patch, tmp_path):
     manager.save_block(
         block_hash, [layer_marker], token_count=16, layer_cache_types=["PoolingCache"]
     )
-    assert _wait_for_file(manager._get_file_path(block_hash))
+    physical_hash = manager.get_block_metadata(block_hash).block_hash
+    assert _wait_for_file(manager._get_file_path(physical_hash))
 
     # Load and reconstruct.
     loaded = manager.load_block(block_hash)
@@ -148,7 +149,8 @@ def test_two_session_simulation_pooled_preserved(applied_patch, tmp_path):
         token_count=24,
         layer_cache_types=["PoolingCache"],
     )
-    assert _wait_for_file(manager._get_file_path(block_hash))
+    physical_hash = manager.get_block_metadata(block_hash).block_hash
+    assert _wait_for_file(manager._get_file_path(physical_hash))
 
     # Session 2: the same block hash is hit; reconstruct.
     loaded = manager.load_block(block_hash)
