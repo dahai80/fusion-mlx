@@ -76,6 +76,39 @@ def _validate_stt_processor(model_name: str, model: Any) -> None:
     raise RuntimeError(_missing_processor_hint(model_name))
 
 
+_TIMESTAMP_GUARD_APPLIED = False
+
+
+def ensure_whisper_timestamp_guard() -> None:
+    # Issue #2100: mlx-audio ApplyTimestampRules.apply crashes on
+    # English-only whisper tokenizers whose timestamp_begin == 0
+    # (empty text-token slice on the max reduction). Guarded monkeypatch:
+    # with no timestamp token range the timestamp rules are vacuous, so
+    # apply returns logits unchanged; otherwise delegate untouched.
+    # Upstream: Neywa-Labs/mlx-audio#1386.
+    try:
+        from mlx_audio.stt.models.whisper import decoding as _whisper_decoding
+    except ImportError:
+        logger.debug("whisper timestamp guard skipped: mlx_audio unavailable")
+        return
+    current = _whisper_decoding.ApplyTimestampRules.apply
+    if getattr(current, "_fusion_timestamp_guard", False):
+        return
+    _orig_apply = current
+
+    def _guarded_apply(self, logits, tokens):
+        try:
+            if getattr(self.tokenizer, "timestamp_begin", 1) == 0:
+                return logits
+        except Exception as exc:
+            logger.debug("whisper timestamp guard probe failed: %r", exc)
+        return _orig_apply(self, logits, tokens)
+
+    _guarded_apply._fusion_timestamp_guard = True
+    _whisper_decoding.ApplyTimestampRules.apply = _guarded_apply
+    logger.info("whisper timestamp guard installed (timestamp_begin == 0 tokenizers)")
+
+
 class STTEngine(BaseNonStreamingEngine):
     def __init__(self, model_name: str, **kwargs):
         super().__init__()
@@ -136,6 +169,7 @@ class STTEngine(BaseNonStreamingEngine):
 
         _validate_stt_processor(model_name, model)
         self._model = model
+        ensure_whisper_timestamp_guard()
 
     async def stop(self) -> None:
         if self._model is None:
