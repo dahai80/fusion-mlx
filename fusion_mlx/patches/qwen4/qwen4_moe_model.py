@@ -596,11 +596,25 @@ class SparseMoeBlock(nn.Module):
         )
         self.shared_expert = MLP(args.hidden_size, args.shared_expert_intermediate_size)
         self.shared_expert_gate = nn.Linear(args.hidden_size, 1, bias=False)
+        # #2106: footprint telemetry handle; layer_idx attached by
+        # DecoderLayer. -1 until then (accumulate is skipped).
+        self.layer_idx = -1
+        try:
+            from ...expert_footprint import get_expert_footprint
+
+            self._footprint = get_expert_footprint()
+            self._footprint.register_layer(args.num_experts)
+        except Exception:
+            self._footprint = None
 
     def __call__(self, x: mx.array) -> mx.array:
         logits = self.gate(x.astype(mx.float32))
         idx = mx.argpartition(-logits, self.top_k - 1, axis=-1)[..., : self.top_k]
         idx = mx.stop_gradient(idx)
+        # #2106: GPU-side expert histogram for verify cycles only; no host
+        # sync here. layer_idx is attached by DecoderLayer after init.
+        if getattr(self, "_footprint", None) is not None and self.layer_idx >= 0:
+            self._footprint.accumulate(self.layer_idx, idx)
         w = mx.softmax(mx.take_along_axis(logits, idx, axis=-1), axis=-1)
         out = (self.switch_mlp(x, idx) * w[..., None]).sum(axis=-2).astype(x.dtype)
         return out + mx.sigmoid(self.shared_expert_gate(x)) * self.shared_expert(x)
@@ -846,6 +860,7 @@ class DecoderLayer(nn.Module):
         else:
             self.self_attn = Attention(args)
         self.mlp = SparseMoeBlock(args)
+        self.mlp.layer_idx = layer_idx
         if layer_idx + 1 in args.ple_layer_ids:
             ple_index = args.ple_layer_ids.index(layer_idx + 1)
             self.ple = PLELayer(args, ple_layer_index=ple_index)
