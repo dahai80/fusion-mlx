@@ -183,6 +183,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         "FUSION_MLX_KV_DEMAND_ADMISSION",
         "FUSION_MLX_KV_DEMAND_HIGH",
         "FUSION_MLX_KV_DEMAND_LOW",
+        # #2106: expert-footprint telemetry toggle (expert_footprint.py).
+        # Accounting knob, not routing: it turns GPU-side expert histogram
+        # accumulation on/off and never changes which model loads or which
+        # parser fires.
+        "FUSION_MLX_EXPERT_FOOTPRINT",
         # #1930: fail-fast margin below the kernel iogpu.wired_limit_mb cap
         # (memory_enforcer.py). Memory-tuning knob, not routing: it trades
         # over-limit abort margin for reachability on dedicated long-context

@@ -2566,13 +2566,30 @@ def _run_verify_cycle(gen_batch: Any, state: _MtpState) -> None:
     serially, single backbone forward verifies K+1 positions, accept-prefix
     rollback on the hybrid GDN model uses per-position SSM snapshots.
     """
-    if state.is_block_drafter:
-        _run_verify_cycle_block_drafter(gen_batch, state)
-        return
-    if state.chain_k >= 2:
-        _run_verify_cycle_chain(gen_batch, state)
-        return
-    _run_verify_cycle_k1(gen_batch, state)
+    # #2106: expert-footprint telemetry gates accumulation to verify-cycle
+    # forwards; plain decode/prefill forwards are not accumulated.
+    fp = getattr(gen_batch.model, "_expert_footprint_flag", None)
+    if fp is None:
+        try:
+            from ...expert_footprint import get_expert_footprint
+
+            fp = get_expert_footprint()
+            gen_batch.model._expert_footprint_flag = fp
+        except Exception:
+            fp = False
+    if fp:
+        fp.set_verify_active(True)
+    try:
+        if state.is_block_drafter:
+            _run_verify_cycle_block_drafter(gen_batch, state)
+            return
+        if state.chain_k >= 2:
+            _run_verify_cycle_chain(gen_batch, state)
+            return
+        _run_verify_cycle_k1(gen_batch, state)
+    finally:
+        if fp:
+            fp.set_verify_active(False)
 
 
 def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:

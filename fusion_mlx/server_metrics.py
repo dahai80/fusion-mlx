@@ -148,6 +148,11 @@ class ServerMetrics:
     admission_admitted_by_kind: dict[str, int] = field(default_factory=dict)
     admission_rejected_by_kind: dict[str, int] = field(default_factory=dict)
     admission_deferred_by_kind: dict[str, int] = field(default_factory=dict)
+    # #2106: MoE expert-activation footprint telemetry. distinct experts
+    # routed per drained window and the number of accumulated verify
+    # samples, for expert-count-based verify cost modeling.
+    expert_footprint_distinct_total: int = 0
+    expert_footprint_samples: int = 0
     # #1189: executor-watchdog poison observability. Each fire abandons a
     # stuck Metal thread; a non-zero rate means the operator should look at
     # GPU contention / raise the watchdog windows rather than discovering
@@ -391,6 +396,13 @@ class ServerMetrics:
                 self.admission_rejected_by_kind[kind] = (
                     self.admission_rejected_by_kind.get(kind, 0) + 1
                 )
+
+    def record_expert_footprint(self, distinct_total: int, samples: int) -> None:
+        # #2106: called by the expert footprint drain (lazy, from metrics
+        # reads). distinct_total is the windowed distinct-expert count.
+        with self._lock:
+            self.expert_footprint_distinct_total += int(distinct_total)
+            self.expert_footprint_samples += int(samples)
 
     def record_fd_pressure_rejection(self) -> None:
         # #1192: FD pressure gate action counter. Called by FDWatchdog
