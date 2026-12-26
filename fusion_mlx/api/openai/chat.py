@@ -506,6 +506,9 @@ async def _run_chat(
             tools=None if getattr(request, "code_mode", False) else request.tools,
             stop=sampling.stop,
             priority=int(getattr(request, "priority", 0) or 0),
+            # #2101 Gap 2: steer-in-place epoch cancellation keys.
+            session_id=getattr(request, "session_id", None),
+            epoch_id=getattr(request, "epoch_id", None),
             chat_template_kwargs=ct_kwargs if ct_kwargs else None,
             prefix_cache_boundary=(
                 getattr(request, "prefix_cache_boundary", None)

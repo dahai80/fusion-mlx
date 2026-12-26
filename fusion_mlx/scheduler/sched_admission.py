@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 from typing import Any
 
 from ..prefill_progress import get_prefill_tracker
-from ..request import Request, RequestOutput
+from ..request import Request, RequestOutput, RequestStatus
 from ..speculative.vlm_mtp import VLMMTPDrafter
 from .config import SchedulingPolicy
 from .helpers import _tenant_cache_kwargs_for
@@ -230,6 +230,32 @@ def add_request(self, request: Request) -> None:
     """
     if request.request_id in self.requests:
         raise ValueError(f"Request {request.request_id} already exists")
+
+    # #2101 Gap 2: steer-in-place epoch cancellation. A new request with
+    # session_id + epoch_id aborts same-session in-flight requests holding
+    # a strictly lower epoch, before admission. The aborted request leaves
+    # the active set via the standard abort path, so it can never emit a
+    # late payload to the caller.
+    req_session = getattr(request, "session_id", None)
+    req_epoch = getattr(request, "epoch_id", None)
+    if req_session is not None and req_epoch is not None:
+        for other_id, other in list(self.requests.items()):
+            if other_id == request.request_id:
+                continue
+            if getattr(other, "session_id", None) != req_session:
+                continue
+            if other.status > RequestStatus.PREEMPTED:
+                continue
+            if (getattr(other, "epoch_id", None) or 0) < req_epoch:
+                logger.info(
+                    "epoch cancel: %s (epoch %s) aborts %s (epoch %s) session=%s",
+                    request.request_id,
+                    req_epoch,
+                    other_id,
+                    getattr(other, "epoch_id", None),
+                    req_session,
+                )
+                self._do_abort_request(other_id)
 
     # Cap in-flight work so client-side polling can't accumulate unbounded
     # requests and the scheduler can apply backpressure via 503. Count
