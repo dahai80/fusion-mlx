@@ -14,6 +14,11 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [Unreleased]
+
+### Fixed
+- STT no longer 500s on whisper checkpoints with degenerate tokenizers (`timestamp_begin == 0`): the engine installs a guarded monkeypatch that bypasses mlx-audio's `ApplyTimestampRules.apply` when the tokenizer has no timestamp token range and delegates untouched otherwise (#2100, upstream: Neywa-Labs/mlx-audio#1386).
+
 ## [0.10.99] - 2026-12-26 — tool_choice enforcement, logprobs channel split, KV demand admission, STT self-heal
 
 ### Behavior changes this release
