@@ -2126,6 +2126,32 @@ def _render_admission_metrics() -> list[str]:
                 )
     except Exception:
         logger.debug("admission metrics render error", exc_info=True)
+
+    # #2106: drain the expert-footprint accumulator lazily on metrics
+    # reads (pull-based; no background thread, no decode-loop sync).
+    try:
+        from ..expert_footprint import get_expert_footprint
+
+        snap = get_expert_footprint().drain(metrics=sm)
+        if snap["samples"] > 0:
+            lines.extend(
+                _fmt_metric(
+                    "fusion_mlx_expert_footprint_distinct_total",
+                    "counter",
+                    "Distinct experts routed during verify cycles since the last drain.",
+                    int(snap["distinct_total"]),
+                )
+            )
+            lines.extend(
+                _fmt_metric(
+                    "fusion_mlx_expert_footprint_samples",
+                    "counter",
+                    "Accumulated verify-cycle router samples since the last drain.",
+                    int(snap["samples"]),
+                )
+            )
+    except Exception:
+        logger.debug("expert footprint metrics render error", exc_info=True)
     return lines
 
 
