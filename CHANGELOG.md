@@ -7,14 +7,14 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.98
-updated: 2026-12-24
+version: 0.10.99
+updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
-## [Unreleased]
+## [0.10.99] - 2026-12-26 — KV demand admission gate, tool_choice enforcement, STT self-heal
 
 ### Added
 - KV demand-aware admission gate (#2096): new admissions defer while the projected worst-case KV demand of open sessions (current tokens + remaining generation bound) sits at a high watermark (default 0.9) of the paged pool's token capacity, releasing at a lower watermark (default 0.75) via a hysteresis latch. Trips earlier than the phys-memory pause — a lagging signal — and prevents the eviction-recompute feedback loop under burst arrivals. Idle seed admits one request when nothing is in flight; knobs: `FUSION_MLX_KV_DEMAND_ADMISSION` (disable), `FUSION_MLX_KV_DEMAND_HIGH`, `FUSION_MLX_KV_DEMAND_LOW`.
@@ -29,6 +29,8 @@ source_of_truth:
   retiring one side.
 - `SharedHotCacheBudget.shrink_to` now skips entries replaced between its
   scan and commit phases instead of evicting the replacement.
+- Prompt-level `tool_choice` is now enforced end-to-end on `/v1/chat/completions` (#2095): preflight validation (400 on unknown/malformed names, `required` without tools), forced-choice suffix injection, post-parse gate synthesizing/422ing (`required` with no calls, named-only ghost-tool defense #675), streaming gate before the #205 capability guard, and universal flat-dict tool-call normalization. Non-stream logprobs requests reroute through `engine.stream_chat` with per-channel accumulation (fixes #442-shaped reasoning bleed and the #569 silent-drop rescue). Both suites rescued from `tests/unit/debt_modules.txt`; the dead dflash quarantine stays by design.
+- STT engines self-heal mlx-community whisper checkpoints before load (#668 follow-up): `STTEngine.start()` maps the checkpoint to its `openai/whisper-*` upstream (never guesses an unknown shape), downloads only the missing `WhisperProcessor` files into the local model dir, and treats per-file hub failures as logged warnings with the existing fail-loud validator still surfacing real problems. Makes `/v1/audio/transcriptions` work without waiting on upstream Neywa-Labs/mlx-audio#1385.
 
 ## [0.10.98] - 2026-12-24 — cache correctness sweep, launcher key hardening, boot-crashloop fix
 
