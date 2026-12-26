@@ -7,28 +7,33 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.98
-updated: 2026-12-24
+version: 0.10.99
+updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
-## [Unreleased]
+## [0.10.99] - 2026-12-26 — tool_choice enforcement, logprobs channel split, KV demand admission
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| OpenAI `tool_choice` is now enforced prompt-level end-to-end on `/v1/chat/completions` (#445/#518/#2095): `none` strips tools, named form filters to the named tool and 400s on unknown/malformed names, `required` 422s when no parser/channel-routed lane/cloud backend can emit the guaranteed tool call, and post-parse responses that violate the forced choice are 422'd (empty responses synthesize the sole submitted tool) | on | send `tool_choice: "auto"` (previous pass-through behavior) |
+| Non-stream `logprobs=true` requests reroute through `engine.stream_chat` with per-channel text accumulation (#1756/#2095) — on harmony/gemma4 models `content` no longer leaks reasoning-channel text and `reasoning_content` is populated; the #569 silent-drop rescue surfaces reasoning as content when the turn is reasoning-only | on | none — matches the pre-#1756-refactor contract pinned by test_chat_logprobs_channel_routing |
+| KV demand-aware admission gate defers new admissions while projected worst-case KV demand of open sessions sits at a high watermark (default 0.9) of the paged pool's token capacity, releasing at a low watermark (default 0.75) via a hysteresis latch — trips earlier than the phys-memory pause and prevents the eviction-recompute feedback loop under burst arrivals (#2096) | on | `FUSION_MLX_KV_DEMAND_ADMISSION` to disable; `FUSION_MLX_KV_DEMAND_HIGH`/`_LOW` to retune |
+| SSD prefix block physical hashes are scoped by model identity plus a canonical layer-cache-types layout signature (#2093) — cache-layout variants of the same model no longer collide; legacy unscoped entries on disk stay loadable and the startup scan preserves both variants | on | none — legacy entries remain valid |
 
 ### Added
-- KV demand-aware admission gate (#2096): new admissions defer while the projected worst-case KV demand of open sessions (current tokens + remaining generation bound) sits at a high watermark (default 0.9) of the paged pool's token capacity, releasing at a lower watermark (default 0.75) via a hysteresis latch. Trips earlier than the phys-memory pause — a lagging signal — and prevents the eviction-recompute feedback loop under burst arrivals. Idle seed admits one request when nothing is in flight; knobs: `FUSION_MLX_KV_DEMAND_ADMISSION` (disable), `FUSION_MLX_KV_DEMAND_HIGH`, `FUSION_MLX_KV_DEMAND_LOW`.
+- KV demand-aware admission gate (#2096): knobs `FUSION_MLX_KV_DEMAND_ADMISSION` (disable), `FUSION_MLX_KV_DEMAND_HIGH`, `FUSION_MLX_KV_DEMAND_LOW`; idle seed admits one request when nothing is in flight.
 
 ### Fixed
-- SSD prefix blocks no longer collide across cache-layout variants of the
-  same model: block physical hashes are now scoped by model identity plus a
-  canonical layer-cache-types layout signature, while public source hashes
-  keep resolving through the manager with exact -> current-layout ->
-  unique-legacy lookup order. Legacy unscoped entries on disk stay
-  loadable; startup scan preserves legacy and scoped variants instead of
-  retiring one side.
-- `SharedHotCacheBudget.shrink_to` now skips entries replaced between its
-  scan and commit phases instead of evicting the replacement.
+- OpenAI `tool_choice` enforcement ported to the unified chat route (42/42 contract tests rescued from quarantine) and non-stream logprobs channel split restored (3/3) (#2095/#2098).
+- SSD prefix blocks no longer collide across cache-layout variants of the same model: block physical hashes are now scoped by model identity plus a canonical layer-cache-types layout signature, while public source hashes keep resolving through the manager with exact -> current-layout -> unique-legacy lookup order (#2093/#2094).
+- `SharedHotCacheBudget.shrink_to` now skips entries replaced between its scan and commit phases instead of evicting the replacement.
+- STT auto-repairs missing whisper processor files before model load (#2099).
+- DMG packaging unblocked (transformers 5.24.1 pin + macos-26 runner for the macOS 26 SDK/Glass build) — the macOS app DMG publishes on release again (#2092).
 
 ## [0.10.98] - 2026-12-24 — cache correctness sweep, launcher key hardening, boot-crashloop fix
 
