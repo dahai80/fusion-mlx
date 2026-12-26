@@ -112,6 +112,13 @@ jobs:
             exit 1
           fi
           echo "version $FILE_VERSION verified"
+      - name: Install venvstacks CLI
+        # package_dmg.sh -> build.py --venvstacks-only shells out to the
+        # `venvstacks` CLI, which is not preinstalled on macos-26 runners
+        # (failed the v0.10.99 publish run with FileNotFoundError).
+        run: |
+          uv tool install venvstacks
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build and package DMG
         run: apps/fusion-mac/Scripts/package_dmg.sh --build
       - name: Attach DMG and checksum to release
