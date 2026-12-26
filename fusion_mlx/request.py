@@ -105,6 +105,12 @@ class Request:
     sampling_params: SamplingParams
     arrival_time: float = field(default_factory=time.monotonic)
     priority: int = 0
+    # #2101 Gap 2: steer-in-place epoch cancellation. A new request with the
+    # same session_id and a higher epoch_id aborts the older in-flight one
+    # before admission (connection stays open — the client re-prompts on the
+    # same stream without a reconnect).
+    session_id: str | None = None
+    epoch_id: int | None = None
 
     # Set after tokenization
     prompt_token_ids: list[int] | None = None

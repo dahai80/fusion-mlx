@@ -16,6 +16,9 @@ source_of_truth:
 
 ## [Unreleased]
 
+### Added
+- Steer-in-place epoch cancellation on `/v1/chat/completions` (#2101 Gap 2): requests may carry `session_id` + `epoch_id`; a new request aborts any in-flight request of the same session holding a strictly lower epoch before admission. The connection stays open (the client re-prompts on the same stream) and the aborted request is torn down immediately, so it can never emit a late payload. Gaps 1 (explicit vision prefill handles) and 3 (priority lanes) were already covered by existing surfaces (`prefix`-hash cache reuse, `priority` field end-to-end).
+
 ### Fixed
 - STT no longer 500s on whisper checkpoints with degenerate tokenizers (`timestamp_begin == 0`): the engine installs a guarded monkeypatch that bypasses mlx-audio's `ApplyTimestampRules.apply` when the tokenizer has no timestamp token range and delegates untouched otherwise (#2100, upstream: Neywa-Labs/mlx-audio#1386).
 

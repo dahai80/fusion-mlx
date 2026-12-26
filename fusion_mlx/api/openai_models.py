@@ -346,6 +346,13 @@ class ChatCompletionRequest(BaseModel):
     # higher-priority request is present. Multi-role agent serving use:
     # interactive review roles get low ints, long batch roles high ints.
     priority: int = Field(default=0, ge=0, le=9)
+    # #2101 Gap 2: steer-in-place epoch cancellation. A request carrying
+    # session_id + epoch_id aborts any in-flight request of the same
+    # session_id holding a strictly lower epoch_id before admission. The
+    # connection stays open: the client re-prompts on the same stream
+    # without reconnecting. Absent fields keep plain request semantics.
+    session_id: str | None = Field(None, max_length=256)
+    epoch_id: int | None = Field(None, ge=0)
     # vLLM-parity: minimum number of generated tokens before EOS is
     # honored (#1683). None/0 = disabled.
     min_tokens: int | None = Field(None, ge=0)
