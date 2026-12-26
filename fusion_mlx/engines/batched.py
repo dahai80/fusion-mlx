@@ -1714,6 +1714,9 @@ class BatchedEngine(BaseEngine):
             adapter_cache_identity=self._adapter_cache_identity,
             prefix_id=kwargs.pop("prefix_id", None),
             prefix_tokens=kwargs.pop("prefix_tokens", None),
+            # #2101 Gap 2: steer-in-place epoch cancellation keys.
+            session_id=kwargs.pop("session_id", None),
+            epoch_id=kwargs.pop("epoch_id", None),
         )
         from ..api.utils import clean_special_tokens
 
@@ -1819,6 +1822,14 @@ class BatchedEngine(BaseEngine):
         if kwargs.get("priority") is not None:
             priority_kwargs["priority"] = int(kwargs.pop("priority"))
 
+        # #2101 Gap 2: steer-in-place epoch cancellation keys. Forwarded so
+        # admission aborts the prior epoch of the same session.
+        epoch_kwargs = {}
+        if kwargs.get("session_id") is not None:
+            epoch_kwargs["session_id"] = kwargs.pop("session_id")
+        if kwargs.get("epoch_id") is not None:
+            epoch_kwargs["epoch_id"] = int(kwargs.pop("epoch_id"))
+
         # Disconnect KV resume: optional externally-loaded KV checkpoint
         # (from kv_resume.load_resumable_kv) seeds the request so the
         # cached tail skips prefill. Popped here and forwarded to
@@ -1846,6 +1857,7 @@ class BatchedEngine(BaseEngine):
             **lsa_repair_kwargs,
             **priority_kwargs,
             **resume_kwargs,
+            **epoch_kwargs,
             prefix_id=kwargs.pop("prefix_id", None),
             cache_namespace=request_namespace,
             adapter_cache_identity=self._adapter_cache_identity,
