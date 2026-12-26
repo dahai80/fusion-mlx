@@ -198,6 +198,12 @@ def __init__(
     # soft_threshold. Schedulers stop admitting new prefills while this is
     # set; in-flight requests proceed.
     self._admission_paused: bool = False
+    # #2096: KV demand-aware admission gate. Projects open sessions'
+    # worst-case KV demand against the paged pool and defers new
+    # admissions at a high watermark (hysteresis latch at a lower one).
+    # Fail-open: without a paged pool the gate defers nothing. Created
+    # after the pool is wired below; see _wire_kv_demand_gate.
+    self._kv_demand_gate = None
     # Adaptive prefill throttle params, propagated from enforcer.
     # Until set, _adaptive_chunk_size is a no-op (returns requested as-is).
     self._prefill_safe_zone_ratio: float = 0.80
@@ -388,6 +394,12 @@ def __init__(
             model_name=model_cache_name,
             initial_blocks=self.config.initial_cache_blocks,
         )
+        # #2096: wire the KV demand admission gate to the live pool. The
+        # gate reads env knobs at construction; without a pool it fails
+        # open (defers nothing).
+        from .kv_demand_gate import KVDemandGate
+
+        self._kv_demand_gate = KVDemandGate(pool=self.paged_cache_manager)
         # CS-4 (#811 audit 0906): compute the weight content signature once
         # for the boundary/prefix chain hashes (paged_cache_manager folds its
         # own copy at init). Falls back to "" when no path is set.

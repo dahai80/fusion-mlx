@@ -378,6 +378,37 @@ def _schedule_waiting(
                 self._memory_admission_blocked_request_id = None
                 self._memory_admission_blocked_since = 0.0
 
+        # KV demand-aware admission (#2096): defer NEW admissions while the
+        # projected worst-case KV demand of open sessions sits at the high
+        # watermark of the paged pool. This trips earlier than the
+        # phys-memory pause (a lagging signal) and prevents the
+        # eviction-recompute feedback loop: pool exhausts -> prefix blocks
+        # evicted -> forced re-prefills add transient KV and residency.
+        # Idle seed: when nothing is in flight, one request is admitted so
+        # the system can always make progress (same recovery semantics as
+        # the memory-pressure pause above). In-flight requests keep
+        # generating; the gate only delays admissions.
+        if getattr(self, "_kv_demand_gate", None) is not None and (
+            self.running or self.prefilling or scheduled
+        ):
+            head_prompt_tokens = (
+                max(getattr(req, "num_prompt_tokens", 0) or 0 for req in self.waiting)
+                if self.waiting
+                else 0
+            )
+            if self._kv_demand_gate.should_defer(
+                list(self.running.values()) + list(self.prefilling),
+                head_prompt_tokens,
+            ):
+                logger.debug(
+                    "Admission deferred: kv demand gate latched, "
+                    "%d running, %d prefilling, %d waiting",
+                    len(self.running),
+                    len(self.prefilling),
+                    len(self.waiting),
+                )
+                break
+
         # RT-10 (#0909 audit): anti-starvation aging for PRIORITY policy.
         # If the head request has been waiting longer than the aging threshold,
         # scan for the oldest waiting request and promote it to the head so
