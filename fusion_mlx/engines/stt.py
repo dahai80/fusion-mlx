@@ -5,10 +5,18 @@ import asyncio
 import gc
 import logging
 import os
+import re
 import time
+from pathlib import Path
 from typing import Any
 
 import mlx.core as mx
+from huggingface_hub import hf_hub_download
+
+try:
+    from mlx_audio.stt.utils import get_model_path
+except ImportError:  # mlx_audio may be stubbed in tests; repair resolves lazily
+    get_model_path = None
 
 from ..engine_core import get_executor
 from .base import BaseNonStreamingEngine
@@ -91,6 +99,29 @@ class STTEngine(BaseNonStreamingEngine):
             ) from exc
 
         model_name = self._model_name
+
+        def _repair_sync():
+            resolver = get_model_path
+            if resolver is None:
+                try:
+                    from mlx_audio.stt.utils import (
+                        get_model_path as resolver,
+                    )
+                except ImportError:
+                    logger.warning(
+                        "whisper processor auto-repair skipped: mlx_audio.stt.utils unavailable"
+                    )
+                    return
+            ensure_whisper_processor_files(model_name, resolver(model_name))
+
+        loop_r = asyncio.get_running_loop()
+        try:
+            await asyncio.wait_for(
+                loop_r.run_in_executor(get_executor("audio"), _repair_sync),
+                timeout=120.0,
+            )
+        except Exception as exc:
+            logger.warning("whisper processor auto-repair skipped: %r", exc)
 
         def _load_sync():
             return _load_model(model_name)
@@ -220,3 +251,78 @@ class STTEngine(BaseNonStreamingEngine):
     def __repr__(self) -> str:
         status = "running" if self._model is not None else "stopped"
         return f"<STTEngine model={self._model_name} status={status}>"
+
+
+# mlx-community whisper checkpoints ship no processor files; mlx-audio
+# 0.6.x hard-requires them (get_tokenizer raises without). Fetch the
+# missing files from the mapped openai/whisper-* upstream (issue #668
+# follow-up; upstream report: Neywa-Labs/mlx-audio#1385).
+_UPSTREAM_PROCESSOR_FILES = (
+    "preprocessor_config.json",
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "vocab.json",
+    "merges.txt",
+    "generation_config.json",
+)
+
+_WHISPER_LEAF_RE = re.compile(
+    r"^whisper-(tiny|base|small|medium|large-v3-turbo|large-v3|large)(\.en)?$"
+)
+
+
+def _upstream_whisper_repo(model_name: str) -> str | None:
+    """Map a whisper checkpoint id to its openai/whisper-* upstream.
+
+    Returns None for anything not confidently a known whisper size shape —
+    never guess a repo id.
+    """
+    leaf = model_name.split("/")[-1].lower()
+    while True:
+        stripped = re.sub(r"-(mlx|q[0-9]+|[0-9]+bit)$", "", leaf)
+        if stripped == leaf:
+            break
+        leaf = stripped
+    m = _WHISPER_LEAF_RE.match(leaf)
+    if not m:
+        return None
+    return "openai/whisper-{}{}".format(m.group(1), m.group(2) or "")
+
+
+def ensure_whisper_processor_files(model_name: str, model_path: Any) -> None:
+    """Ensure processor files exist in the local whisper checkpoint dir.
+
+    No-op when preprocessor_config.json is already present or the model
+    name is not a mappable whisper checkpoint. Hub failures are logged
+    and swallowed — the existing fail-loud validator still surfaces the
+    real problem when repair is impossible.
+    """
+    if _upstream_whisper_repo(model_name) is None:
+        return
+    upstream = _upstream_whisper_repo(model_name)
+    fetched = []
+    for filename in _UPSTREAM_PROCESSOR_FILES:
+        target = Path(model_path) / filename
+        if target.exists():
+            continue
+        try:
+            hf_hub_download(
+                repo_id=upstream,
+                filename=filename,
+                repo_type="model",
+                local_dir=model_path,
+            )
+            fetched.append(filename)
+        except Exception as exc:
+            logger.warning(
+                "whisper processor auto-repair could not fetch %s from %s: %s",
+                filename,
+                upstream,
+                exc,
+            )
+    logger.info(
+        "whisper processor auto-repair model=%s upstream=%s fetched=%d files",
+        model_name,
+        upstream,
+        len(fetched),
+    )
