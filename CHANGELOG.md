@@ -14,10 +14,19 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
-## [0.10.99] - 2026-12-26 — KV demand admission gate, tool_choice enforcement, STT self-heal
+## [0.10.99] - 2026-12-26 — tool_choice enforcement, logprobs channel split, KV demand admission, STT self-heal
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| OpenAI `tool_choice` is now enforced prompt-level end-to-end on `/v1/chat/completions` (#445/#518/#2095): `none` strips tools, named form filters to the named tool and 400s on unknown/malformed names, `required` 422s when no parser/channel-routed lane/cloud backend can emit the guaranteed tool call, and post-parse responses that violate the forced choice are 422'd (empty responses synthesize the sole submitted tool) | on | send `tool_choice: "auto"` (previous pass-through behavior) |
+| Non-stream `logprobs=true` requests reroute through `engine.stream_chat` with per-channel text accumulation (#1756/#2095) — on harmony/gemma4 models `content` no longer leaks reasoning-channel text and `reasoning_content` is populated; the #569 silent-drop rescue surfaces reasoning as content when the turn is reasoning-only | on | none — matches the pre-#1756-refactor contract pinned by test_chat_logprobs_channel_routing |
+| KV demand-aware admission gate defers new admissions while projected worst-case KV demand of open sessions sits at a high watermark (default 0.9) of the paged pool's token capacity, releasing at a low watermark (default 0.75) via a hysteresis latch — trips earlier than the phys-memory pause and prevents the eviction-recompute feedback loop under burst arrivals (#2096) | on | `FUSION_MLX_KV_DEMAND_ADMISSION` to disable; `FUSION_MLX_KV_DEMAND_HIGH`/`_LOW` to retune |
+| SSD prefix block physical hashes are scoped by model identity plus a canonical layer-cache-types layout signature (#2093) — cache-layout variants of the same model no longer collide; legacy unscoped entries on disk stay loadable and the startup scan preserves both variants | on | none — legacy entries remain valid |
 
 ### Added
-- KV demand-aware admission gate (#2096): new admissions defer while the projected worst-case KV demand of open sessions (current tokens + remaining generation bound) sits at a high watermark (default 0.9) of the paged pool's token capacity, releasing at a lower watermark (default 0.75) via a hysteresis latch. Trips earlier than the phys-memory pause — a lagging signal — and prevents the eviction-recompute feedback loop under burst arrivals. Idle seed admits one request when nothing is in flight; knobs: `FUSION_MLX_KV_DEMAND_ADMISSION` (disable), `FUSION_MLX_KV_DEMAND_HIGH`, `FUSION_MLX_KV_DEMAND_LOW`.
+- KV demand-aware admission gate (#2096): knobs `FUSION_MLX_KV_DEMAND_ADMISSION` (disable), `FUSION_MLX_KV_DEMAND_HIGH`, `FUSION_MLX_KV_DEMAND_LOW`; idle seed admits one request when nothing is in flight.
 
 ### Fixed
 - SSD prefix blocks no longer collide across cache-layout variants of the
@@ -31,6 +40,7 @@ source_of_truth:
   scan and commit phases instead of evicting the replacement.
 - Prompt-level `tool_choice` is now enforced end-to-end on `/v1/chat/completions` (#2095): preflight validation (400 on unknown/malformed names, `required` without tools), forced-choice suffix injection, post-parse gate synthesizing/422ing (`required` with no calls, named-only ghost-tool defense #675), streaming gate before the #205 capability guard, and universal flat-dict tool-call normalization. Non-stream logprobs requests reroute through `engine.stream_chat` with per-channel accumulation (fixes #442-shaped reasoning bleed and the #569 silent-drop rescue). Both suites rescued from `tests/unit/debt_modules.txt`; the dead dflash quarantine stays by design.
 - STT engines self-heal mlx-community whisper checkpoints before load (#668 follow-up): `STTEngine.start()` maps the checkpoint to its `openai/whisper-*` upstream (never guesses an unknown shape), downloads only the missing `WhisperProcessor` files into the local model dir, and treats per-file hub failures as logged warnings with the existing fail-loud validator still surfacing real problems. Makes `/v1/audio/transcriptions` work without waiting on upstream Neywa-Labs/mlx-audio#1385.
+- DMG packaging unblocked (transformers 5.24.1 pin + macos-26 runner for the macOS 26 SDK/Glass build) — the macOS app DMG publishes on release again (#2092).
 
 ## [0.10.98] - 2026-12-24 — cache correctness sweep, launcher key hardening, boot-crashloop fix
 
