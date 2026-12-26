@@ -7,20 +7,23 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.99
-updated: 2026-12-26
+version: 0.10.100
+updated: 2026-12-27
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
-## [Unreleased]
+## [0.10.100] - 2026-12-27 — steer-in-place epoch cancellation
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Chat completions may carry `session_id` + `epoch_id`: a new request with the same `session_id` and a strictly higher `epoch_id` aborts the older in-flight request before admission (steer-in-place, #2101 Gap 2) — the connection stays open and the aborted request is torn down immediately so it can never emit a late payload. Requests without these fields behave exactly as before | opt-in per request | omit `session_id`/`epoch_id` |
 
 ### Added
 - Steer-in-place epoch cancellation on `/v1/chat/completions` (#2101 Gap 2): requests may carry `session_id` + `epoch_id`; a new request aborts any in-flight request of the same session holding a strictly lower epoch before admission. The connection stays open (the client re-prompts on the same stream) and the aborted request is torn down immediately, so it can never emit a late payload. Gaps 1 (explicit vision prefill handles) and 3 (priority lanes) were already covered by existing surfaces (`prefix`-hash cache reuse, `priority` field end-to-end).
-
-### Fixed
-- STT no longer 500s on whisper checkpoints with degenerate tokenizers (`timestamp_begin == 0`): the engine installs a guarded monkeypatch that bypasses mlx-audio's `ApplyTimestampRules.apply` when the tokenizer has no timestamp token range and delegates untouched otherwise (#2100, upstream: Neywa-Labs/mlx-audio#1386).
 
 ## [0.10.99] - 2026-12-26 — tool_choice enforcement, logprobs channel split, KV demand admission, STT self-heal
 
