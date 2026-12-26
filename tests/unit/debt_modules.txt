@@ -704,7 +704,13 @@ test_benchmark.py
 # reasoning into content on non-stream logprobs. Verifying needs real harmony
 # model (constraint: 真实加载模型). Leave quarantined; candidate for real-model
 # audit, not inline test-debt rescue.
-test_chat_logprobs_channel_routing.py
+# RESCUED 2026-12-26 (#2095): the stream_chat reroute + per-channel
+# accumulation was restored in api/openai/chat.py (non-stream logprobs
+# branch buffers stream_chat, folds content/reasoning parts, applies the
+# #569 rescue, and reuses the per-token ChoiceLogProbs entries). 15/15
+# pass with the #205 capability markers added to the mock engine.
+# test_chat_logprobs_channel_routing.py
+
 # test_chat_n_must_equal_1.py RESCUED 2026-08-09 (29 pass): restored shared
 # _reject_non_one_n helper + added n field_validator to ChatCompletionRequest
 # (F-155 regression: chat route silently accepted n!=1/bool). CompletionRequest
@@ -729,7 +735,15 @@ test_chat_logprobs_channel_routing.py
 # Feature-port PR (normalize in _run_chat L517 + _stream_chat_generator L821
 # + _stream_chat L1332 before tools consumption), not inline test-debt.
 # Needs real-model verify (harmony/hybrid channel-routed). File issue first.
-test_chat_route_tool_choice_enforcement.py
+# RESCUED 2026-12-26 (#2095): feature port landed — api/openai/chat.py +
+# api/openai/streaming.py now enforce prompt-level tool_choice via
+# routes_internal/chat.py helpers (preflight normalize/400, suffix
+# injection, post-parse 422/synthesis, streaming 422 gate below the
+# cloud-router decision, channel-routed probe via OutputRouter). 42/42
+# pass; mock engines updated with the #205 stream_chat/chat capability
+# markers. Real-model verify tracked on #2095.
+# test_chat_route_tool_choice_enforcement.py
+
 # test_chat_route_vlm_image.py RESCUED 2026-08-18 (3 pass + 2 xfail): PROD
 # FIX — route now maps "exceeds the per-batch cap" ValueError to HTTP 400
 # with the actionable engine message (was generic 500; issue #682 never

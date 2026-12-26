@@ -76,6 +76,24 @@ class _RecordingEngine:
             finish_reason="stop",
         )
 
+    async def stream_chat(self, messages, **kwargs):
+        # Engines have exposed ``stream_chat`` since the #205 capability
+        # contract; the streaming route rejects engines without it (400)
+        # before any tool_choice logic runs. Mirror the non-stream result
+        # as a single finished delta so the stream pass-through tests
+        # exercise the real enforcement lane.
+        self.last_messages = messages
+        self.last_chat_kwargs = kwargs
+        yield GenerationOutput(
+            text="ok",
+            raw_text="ok",
+            new_text="ok",
+            prompt_tokens=4,
+            completion_tokens=1,
+            finished=True,
+            finish_reason="stop",
+        )
+
 
 def _make_client(
     engine: _RecordingEngine, tool_call_parser: str | None = "hermes"

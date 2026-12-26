@@ -49,6 +49,21 @@ class _ChannelRoutedEngine:
     def build_prompt(self, messages, tools=None, enable_thinking=None):
         return "PROMPT"
 
+    async def chat(self, messages, **kwargs):
+        # Engines expose both chat and stream_chat since the #205
+        # capability contract; the route rejects engines without chat
+        # (400) before the logprobs reroute decides. The logprobs path
+        # reroutes to stream_chat below — this is only the capability
+        # marker.
+        return GenerationOutput(
+            text="",
+            new_text="",
+            prompt_tokens=10,
+            completion_tokens=1,
+            finished=True,
+            finish_reason="stop",
+        )
+
     async def stream_chat(self, messages, **kwargs):
         self.stream_calls.append({"messages": messages, "kwargs": kwargs})
         for i, (channel, text) in enumerate(self._chunks):
