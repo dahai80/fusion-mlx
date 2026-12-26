@@ -1097,6 +1097,33 @@ async def _stream_chat(
             },
         )
 
+    # #2095/#445/#518: streaming enforcement for tool_choice="required".
+    # Cloud routing is consulted FIRST (round-8: cloud backends can honor
+    # required via decoder-side constraints); the local 422 fires only
+    # when no parser and no channel-routed tool lane exists (round-9/10).
+    # Placed BEFORE the stream_chat capability guard: the enforcement
+    # decision (including cloud handoff) is about the request contract,
+    # not the local engine's streaming surface.
+    from ...routes_internal import chat as _chat_shim
+
+    _cloud_stream_gen = _chat_shim.cloud_routed_required_stream(request, engine)
+    if _cloud_stream_gen is not None:
+        return StreamingResponse(
+            _cloud_stream_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache"},
+        )
+    if _chat_shim.required_tool_choice_stream_reject(request, engine):
+        await _release_engine(model_name, adapter_path=adapter_path)
+        raise HTTPException(
+            422,
+            detail=(
+                "tool_choice='required' with stream=true requires a tool-call "
+                "parser or a channel-routed tool lane to emit the guaranteed "
+                "tool_call; neither is configured for this model."
+            ),
+        )
+
     # #205 Guard: reject engines without stream_chat capability
     if not _skip_cap_check:
         try:

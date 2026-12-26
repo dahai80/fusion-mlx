@@ -383,9 +383,24 @@ async def _run_chat(
             await _release()
             raise
 
+    # #2095/#445: enforce prompt-level tool_choice BEFORE any downstream
+    # consumption of request.tools (suffix injection, chat template,
+    # build_prompt). Raises 400 for malformed/unsatisfiable choices and
+    # normalizes request.tools ("none" strips, named filters).
+    from ...routes_internal.chat import enforce_tool_choice_preflight
+
+    try:
+        enforce_tool_choice_preflight(request)
+    except HTTPException:
+        await _release()
+        raise
+
     await _inject_web_search(request)
 
     messages = _messages_for_engine(request.messages, getattr(engine, "is_mllm", False))
+    from ...routes_internal.chat import inject_forced_tool_choice_suffix
+
+    messages = inject_forced_tool_choice_suffix(request, messages)
     from ...tool_parsers.ui_tars_tool_parser import inject_ui_tars_sysprompt_for_lane
 
     messages = inject_ui_tars_sysprompt_for_lane(
@@ -509,7 +524,71 @@ async def _run_chat(
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
             prefix_tokens=request.prefix_tokens,
         )
-        gen = await engine.chat(**_gen_kwargs)
+        gen = None
+        # #1756 logprobs contract: per-token logprobs need the streaming
+        # iterator even for a non-stream response. On channel-routed models
+        # (harmony/gpt-oss, gemma4) each chunk carries the channel the router
+        # assigned that token; accumulate text by channel so reasoning and
+        # content reach the converter already split — keeping only the LAST
+        # chunk's text leaks analysis-channel content into ``content`` on
+        # harmony (#442-shaped bleed, pinned by
+        # test_chat_logprobs_channel_routing).
+        _stream_choice_logprobs = None
+        if bool(getattr(request, "logprobs", None)) and compiled_grammar is None:
+            from dataclasses import replace as _dc_replace_logprobs
+
+            from ...service.helpers import _extract_streaming_token_logprobs
+
+            _tok_lp = getattr(engine, "_tokenizer", None) or getattr(
+                engine, "tokenizer", None
+            )
+            effective_top_k = max(1, int(getattr(request, "top_logprobs", None) or 0))
+            token_logprobs_list = []
+            routed_content_parts: list[str] = []
+            routed_reasoning_parts: list[str] = []
+            saw_channel = False
+            async for chunk in engine.stream_chat(**_gen_kwargs):
+                gen = chunk
+                if _tok_lp is not None:
+                    token_logprobs_list.extend(
+                        _extract_streaming_token_logprobs(
+                            chunk, _tok_lp, effective_top_k
+                        )
+                    )
+                ch = getattr(chunk, "channel", None)
+                if ch:
+                    saw_channel = True
+                    if ch == "reasoning":
+                        routed_reasoning_parts.append(chunk.new_text or "")
+                    elif ch == "content":
+                        routed_content_parts.append(chunk.new_text or "")
+            if gen is None:
+                logger.warning(
+                    "logprobs reroute produced no chunks: model=%s", model_name
+                )
+                from starlette.responses import Response as _StarletteResponse
+
+                return _StarletteResponse(status_code=499)
+            if saw_channel:
+                gen = _dc_replace_logprobs(
+                    gen,
+                    text="".join(routed_content_parts),
+                )
+                gen.reasoning_content = "".join(routed_reasoning_parts)
+            # #569 rescue: a reasoning-only turn must not surface as a
+            # silently empty assistant message for OpenAI-compat clients.
+            if (
+                not (gen.text or "").strip()
+                and not getattr(gen, "tool_calls", None)
+                and getattr(gen, "reasoning_content", None)
+            ):
+                gen.text = gen.reasoning_content
+            if token_logprobs_list:
+                from ..models import ChoiceLogProbs
+
+                _stream_choice_logprobs = ChoiceLogProbs(content=token_logprobs_list)
+        if gen is None:
+            gen = await engine.chat(**_gen_kwargs)
         # R12-4 (#514): strict json_schema post-generate validation +
         # single repair retry with a context-length guard. The chat
         # surface normally enforces strict mode via constrained
@@ -575,18 +654,14 @@ async def _run_chat(
         def _r12_fallback_parse(_gen: Any) -> Any:
             if request.tools and not getattr(_gen, "tool_calls", None):
                 try:
-                    from ..tool_calling import (
-                        convert_tools_for_template,
-                        parse_tool_calls,
-                    )
+                    # Route the parse through the routes_internal.chat seam
+                    # so request-scoped hooks (and the forced-tool_choice
+                    # #675 defense layer) see the parse step.
+                    from ...routes_internal import chat as _chat_shim
 
-                    _dict_tools = (
-                        convert_tools_for_template(request.tools) or request.tools
+                    _cleaned, _tc_list = _chat_shim._parse_tool_calls_with_parser(
+                        _gen.text, request
                     )
-                    _tok = getattr(engine, "_tokenizer", None) or getattr(
-                        engine, "tokenizer", None
-                    )
-                    _cleaned, _tc_list = parse_tool_calls(_gen.text, _tok, _dict_tools)
                     if _tc_list:
                         _tc_dicts = []
                         for _tc in _tc_list:
@@ -651,6 +726,27 @@ async def _run_chat(
                     len(getattr(gen, "tool_calls", None) or []),
                 )
 
+        # #2095/#468/#571: post-parse enforcement of forced tool_choice.
+        # Raises 422 on contract violations (wrong/extra call, ambiguous
+        # required with empty parser); synthesizes when the parser lane
+        # produced nothing and the target is unambiguous.
+        from ...routes_internal.chat import _normalize_tc_wire_shape
+
+        _forced_tc = getattr(request, "tool_choice", None)
+        if _forced_tc is not None and _forced_tc != "auto":
+            from ...routes_internal.chat import enforce_forced_tool_choice_postparse
+
+            _tc_out = enforce_forced_tool_choice_postparse(
+                request, gen, getattr(gen, "tool_calls", None)
+            )
+            gen.tool_calls = _tc_out if _tc_out else []
+
+        # Engine structured passthrough emits flat tool-call dicts
+        # ({"name", "arguments"}); the response model requires the
+        # OpenAI id + function wrapper for every shape.
+        if getattr(gen, "tool_calls", None):
+            gen.tool_calls = [_normalize_tc_wire_shape(c) for c in gen.tool_calls]
+
         # Honor parallel_tool_calls=false by capping to 1 call
         tool_calls = gen.tool_calls
         if (
@@ -672,15 +768,20 @@ async def _run_chat(
         # only when request.logprobs is set; spec-decode paths leave the
         # engine field None and the response keeps ``logprobs: null``.
         if getattr(request, "logprobs", None):
-            _tok = getattr(engine, "_tokenizer", None) or getattr(
-                engine, "tokenizer", None
-            )
-            if _tok is not None:
-                from ...service.helpers import _build_choice_logprobs
-
-                internal.logprobs = _build_choice_logprobs(
-                    gen, _tok, int(getattr(request, "top_logprobs", None) or 0)
+            if _stream_choice_logprobs is not None:
+                # Stream-reroute path: per-token entries already extracted
+                # chunk-by-chunk during the buffered stream.
+                internal.logprobs = _stream_choice_logprobs
+            else:
+                _tok = getattr(engine, "_tokenizer", None) or getattr(
+                    engine, "tokenizer", None
                 )
+                if _tok is not None:
+                    from ...service.helpers import _build_choice_logprobs
+
+                    internal.logprobs = _build_choice_logprobs(
+                        gen, _tok, int(getattr(request, "top_logprobs", None) or 0)
+                    )
         record_llm_metrics(
             prompt_tokens=getattr(gen, "prompt_tokens", 0) or 0,
             completion_tokens=getattr(gen, "completion_tokens", 0) or 0,

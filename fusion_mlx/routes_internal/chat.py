@@ -220,21 +220,34 @@ def _is_harmony_cut_short_stream(
     )
 
 
-def _engine_supports_channel_routed_tool_calls(engine) -> bool:
-    """Return True if the engine can produce tool calls via the channel
-    routing path (i.e. ``supports_tool_calls`` is True and it has a
-    usable tokenizer).
+_CHANNEL_ROUTED_TOOL_FORMAT_TAGS = {"harmony", "gemma4"}
 
-    DiffusionEngine returns False when its chat template lacks tool-call
-    markers, causing the route-level guard to reject forced tool_choice
-    requests with 422 before generation starts.
+
+def _engine_supports_channel_routed_tool_calls(engine) -> bool:
+    """Return True if the engine can produce structured tool calls via
+    the channel-routing path (harmony / gemma4 OutputRouter lanes).
+
+    The probe builds the streaming router from the engine tokenizer and
+    checks whether its format tag carries a structured tool channel.
+    Returns False (never raises) when the engine has no tokenizer or the
+    router factory fails — the gate then falls back to the parser-only
+    path. Text-marker formats (e.g. think_tag) do NOT emit structured
+    tool calls and must not trip the bypass.
     """
-    if not getattr(engine, "supports_tool_calls", False):
-        return False
     tok = getattr(engine, "tokenizer", None)
     if tok is None:
         return False
-    return True
+    try:
+        from ..output_router import OutputRouter
+
+        router = OutputRouter.from_tokenizer_for_streaming(tok)
+    except Exception:
+        logger.debug("channel-routed probe: router factory failed", exc_info=True)
+        return False
+    if router is None:
+        return False
+    tag = getattr(getattr(router, "map", None), "format_tag", None)
+    return tag in _CHANNEL_ROUTED_TOOL_FORMAT_TAGS
 
 
 async def stream_chat_completion(*args, **kwargs):
@@ -261,3 +274,310 @@ async def _create_chat_completion_impl(*args, **kwargs):
         "_create_chat_completion_impl was removed; "
         "use fusion_mlx.api.openai directly"
     )
+
+
+# ── #2095/#445: prompt-level tool_choice enforcement ────────────────
+# The live chat surface (api/openai/chat.py) accepted tool_choice but
+# never enforced it locally. These helpers implement the enforcement
+# contract and are invoked from the route; they live here so tests can
+# monkeypatch the module-level seams (_parse_tool_calls_with_parser,
+# _engine_supports_channel_routed_tool_calls, _synthesize_forced_tool_call).
+
+_TOOL_CHOICE_AUTO_SUFFIX = (
+    "You have access to the tools provided in this conversation. "
+    "When the user's request can be answered without a tool, respond "
+    "in natural language."
+)
+
+_TOOL_CHOICE_REQUIRED_SUFFIX = (
+    "The user requires a tool call this turn. You MUST call one of the "
+    "provided tools to answer the user's question. Do not respond with "
+    "plain text."
+)
+
+
+def _tool_choice_named_suffix(function_name: str) -> str:
+    return (
+        f"The user requires a tool call this turn. You MUST call the tool "
+        f"named '{function_name}' to answer the user's question. Do not "
+        f"respond with plain text."
+    )
+
+
+def _tool_choice_shape(tool_choice) -> str:
+    if tool_choice is None or tool_choice == "auto":
+        return "auto"
+    if tool_choice == "none":
+        return "none"
+    if tool_choice == "required":
+        return "required"
+    if isinstance(tool_choice, dict):
+        return "named"
+    return "auto"
+
+
+def enforce_tool_choice_preflight(request) -> None:
+    """Validate + normalize tool_choice before any downstream use.
+
+    Mutates request.tools ("none" strips, named filters) and raises
+    HTTPException(400) for malformed/unsatisfiable choices. "auto",
+    unset, and "required" (validated separately below) pass through.
+    """
+    from fastapi import HTTPException
+
+    tc = getattr(request, "tool_choice", None)
+    shape = _tool_choice_shape(tc)
+    if shape == "auto":
+        return
+    if shape == "none":
+        # "none" = the model must never see tools. Strip unconditionally;
+        # a request without tools is a clean no-op (#445 acceptance).
+        request.tools = None
+        return
+    if shape == "required":
+        if not getattr(request, "tools", None):
+            raise HTTPException(
+                400,
+                detail=(
+                    "tool_choice='required' requires a non-empty 'tools' array: "
+                    "a guaranteed tool call is unsatisfiable without tools."
+                ),
+            )
+        return
+    # shape == "named"
+    fn = tc.get("function") if isinstance(tc, dict) else None
+    name = (fn or {}).get("name") if isinstance(fn, dict) else None
+    if not name:
+        raise HTTPException(
+            400,
+            detail=(
+                "tool_choice with type='function' requires a "
+                "'function.name' field (OpenAI spec)."
+            ),
+        )
+    tools = getattr(request, "tools", None)
+    if not tools:
+        raise HTTPException(
+            400,
+            detail=(
+                f"tool_choice function '{name}' is not present in the "
+                "'tools' array: the request carries no tools."
+            ),
+        )
+    names = []
+    for t in tools:
+        n = _tool_call_name(t)
+        names.append(n if isinstance(n, str) else None)
+    if name in names:
+        kept = [t for t, n in zip(tools, names) if n == name]
+        # Normalize to plain dicts (OpenAI wire shape) so downstream
+        # consumers see the same shape whether the client sent dicts or
+        # the request model coerced entries to pydantic.
+        request.tools = [
+            t if isinstance(t, dict) else t.model_dump(exclude_none=True) for t in kept
+        ]
+        return
+    detail = f"tool_choice function '{name}' is not present in the 'tools' array."
+    lowered = name.lower()
+    case_match = next(
+        (n for n in names if isinstance(n, str) and n.lower() == lowered), None
+    )
+    if case_match is not None:
+        detail += f" (did you mean '{case_match}'? tool_choice is case-sensitive)"
+    raise HTTPException(400, detail=detail)
+
+
+def inject_forced_tool_choice_suffix(request, messages):
+    """Append the tool-choice system suffix for tool-bearing requests.
+
+    Gated on a configured tool_call_parser (the suffix is a prompt-level
+    lever only meaningful when the parser lane can lift the call back
+    out). "required" and named get the strict variant; auto/unset get
+    the loose variant (#468).
+    """
+    from ..config import get_config
+
+    tools = getattr(request, "tools", None)
+    if not tools or getattr(request, "code_mode", False):
+        return messages
+    cfg = get_config()
+    if not getattr(cfg, "tool_call_parser", None):
+        return messages
+    tc = getattr(request, "tool_choice", None)
+    shape = _tool_choice_shape(tc)
+    if shape == "none":
+        return messages
+    if shape == "required":
+        suffix = _TOOL_CHOICE_REQUIRED_SUFFIX
+    elif shape == "named":
+        suffix = _tool_choice_named_suffix(tc["function"]["name"])
+    else:
+        suffix = _TOOL_CHOICE_AUTO_SUFFIX
+    injected = {"role": "system", "content": suffix}
+    out = list(messages)
+    insert_at = 0
+    for m in out:
+        role = m.get("role") if isinstance(m, dict) else getattr(m, "role", None)
+        if role == "system":
+            insert_at += 1
+        else:
+            break
+    out.insert(insert_at, injected)
+    logger.info(
+        "tool_choice enforcement: injected %s suffix (%d system messages)",
+        shape,
+        insert_at + 1,
+    )
+    return out
+
+
+def enforce_forced_tool_choice_postparse(request, gen, tool_calls):
+    """Post-parse gate for forced tool_choice (#468/#571).
+
+    Returns the tool_calls list to forward (synthesizing when the
+    parser lane produced nothing and the target is unambiguous), or
+    raises HTTPException(422) on contract violations.
+    """
+    from fastapi import HTTPException
+
+    tc = getattr(request, "tool_choice", None)
+    shape = _tool_choice_shape(tc)
+    if shape in ("auto", "none"):
+        return tool_calls
+    calls = list(tool_calls) if tool_calls else []
+    names = []
+    for c in calls:
+        n = _tool_call_name(c)
+        names.append(n if isinstance(n, str) else None)
+    if shape == "required":
+        if calls:
+            return calls
+        tools = getattr(request, "tools", None) or []
+        if len(tools) == 1:
+            only = _tool_call_name(tools[0])
+            if only:
+                logger.info(
+                    "tool_choice='required': synthesizing call to sole tool %r",
+                    only,
+                )
+                return [_synthesize_forced_tool_call(only)]
+        raise HTTPException(
+            422,
+            detail=(
+                "tool_choice='required' requires the model to produce a "
+                "tool call, but the response contained none."
+            ),
+        )
+    # shape == "named"
+    target = tc["function"]["name"]
+    if calls:
+        offending = [n for n in names if n != target]
+        if offending:
+            raise HTTPException(
+                422,
+                detail=(
+                    f"tool_choice function '{target}' does not permit the "
+                    f"model's call(s) to {offending[0]!r}."
+                ),
+            )
+        return calls
+    # Parser lane produced nothing — synthesize ONLY a submitted tool
+    # (#675 defense-in-depth: never fabricate a ghost target).
+    tools = getattr(request, "tools", None) or []
+    submitted = [_tool_call_name(t) for t in tools]
+    if target in submitted:
+        logger.info("tool_choice named %r: parser empty, synthesizing call", target)
+        return [_synthesize_forced_tool_call(target)]
+    raise HTTPException(
+        422,
+        detail=(
+            f"tool_choice function '{target}' is not present in the " "'tools' array."
+        ),
+    )
+
+
+def required_tool_choice_stream_reject(request, engine) -> bool:
+    """True when a streaming ``required`` request must be rejected 422.
+
+    The stream can honor ``required`` only through the parser lane, the
+    channel-routed (harmony/gemma4) lane, or a cloud backend. Placement
+    is BELOW the cloud routing decision (#518 round-8): callers must
+    consult the cloud router first.
+    """
+    from ..config import get_config
+
+    if _tool_choice_shape(getattr(request, "tool_choice", None)) != "required":
+        return False
+    cfg = get_config()
+    if getattr(cfg, "tool_call_parser", None):
+        return False
+    if _engine_supports_channel_routed_tool_calls(engine):
+        return False
+    logger.warning(
+        "tool_choice='required' with stream=true: no tool-call parser and "
+        "no channel-routed tool lane — rejecting (OpenAI guarantees a "
+        "tool_call for 'required')."
+    )
+    return True
+
+
+def cloud_routed_required_stream(request, engine):
+    """Return a cloud SSE generator when the router claims the request.
+
+    Consults cfg.cloud_router BEFORE the local streaming-required gate
+    (#518 round-8): cloud backends can honor 'required' with streaming
+    via decoder-side constraints. Returns None when no cloud route.
+    """
+    from ..config import get_config
+
+    if _tool_choice_shape(getattr(request, "tool_choice", None)) != "required":
+        return None
+    cloud = getattr(get_config(), "cloud_router", None)
+    if cloud is None:
+        return None
+    estimate = 0
+    try:
+        est = engine.estimate_new_tokens(getattr(request, "messages", None))
+        estimate = est[0] if isinstance(est, tuple) else est
+    except Exception:
+        logger.debug("cloud route estimate failed", exc_info=True)
+        estimate = 0
+    try:
+        if not cloud.should_route_to_cloud(estimate):
+            return None
+    except Exception:
+        logger.exception("cloud_router.should_route_to_cloud failed")
+        return None
+    logger.info(
+        "tool_choice='required' stream: routing to cloud backend (est=%s)",
+        estimate,
+    )
+
+    async def _cloud_stream():
+        async for chunk in cloud.stream_completion(request.model_dump(), estimate):
+            yield chunk
+
+    return _cloud_stream
+
+
+def _normalize_tc_wire_shape(tc):
+    """Normalize a tool call to the OpenAI wire shape.
+
+    Engine structured passthrough emits flat dicts ({"name", "arguments"});
+    the response AssistantMessage model requires id + function wrapper.
+    """
+    if not isinstance(tc, dict):
+        if hasattr(tc, "model_dump"):
+            tc = tc.model_dump()
+        else:
+            return tc
+    if "function" in tc:
+        return tc
+    name = tc.get("name")
+    if name is None:
+        return tc
+    return {
+        "id": tc.get("id") or f"call_{uuid.uuid4().hex[:8]}",
+        "type": "function",
+        "function": {"name": name, "arguments": tc.get("arguments", "{}")},
+    }
