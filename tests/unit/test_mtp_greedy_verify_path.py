@@ -59,8 +59,12 @@ def _cycle_batch(monkeypatch, greedy, accepted):
         chain_k=2,
         next_main=mx.array([0], dtype=mx.uint32),
         draft_tok=mx.array([accepted], dtype=mx.uint32),
-        draft_lp=mx.array([0.0]),
-        draft_accept_lp=mx.array([0.0]),
+        draft_lp=mx.zeros(3),
+        # Production keeps draft_accept_lp vocab-shaped (2d.squeeze(0)); the
+        # acceptance compare indexes it by draft token id. A (1,)-shaped stub
+        # makes that index out-of-bounds, which MLX reads silently as garbage
+        # and turned this test into a CI-only flake (assert 1 == 3).
+        draft_accept_lp=mx.zeros(3),
         draft_id=accepted,
         draft_head_hidden=mx.zeros((1, 1, 4)),
         queue=[],
