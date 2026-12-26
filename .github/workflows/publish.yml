@@ -85,7 +85,11 @@ jobs:
     # the compile-time type reference, so the macos-15 image (Xcode 16,
     # no macOS 26 SDK) fails with "cannot find 'Glass' in scope" (the
     # v0.10.97/v0.10.98 release runs). macos-26 images ship Xcode 26+.
-    runs-on: macos-26
+    # No GitHub-hosted macos-26 image is available to this repo (both
+    # v0.10.100 publish attempts queued ~35 min and cancelled with zero
+    # steps), so run on the self-hosted Tahoe fleet, which has the
+    # macOS 26 SDK and Xcode 26 locally.
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v7
         with:
