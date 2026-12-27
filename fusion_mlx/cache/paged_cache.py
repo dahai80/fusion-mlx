@@ -1808,6 +1808,9 @@ class PagedCacheManager(CacheManager):
                             from ..server_metrics import get_server_metrics
 
                             get_server_metrics().record_kv_block_oob("cow")
+                            # #2111: this raise kills the request — no pause
+                            # alternative exists yet.
+                            get_server_metrics().record_request_pressure_kill("cow")
                             logger.error(
                                 "COW allocation failed for block %d (request=%s): "
                                 "no free blocks (max_blocks=%d allocated=%d)",

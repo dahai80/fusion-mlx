@@ -167,6 +167,11 @@ class ServerMetrics:
     # through silent fallback paths.
     kv_block_oob_total: int = 0
     kv_block_oob_by_scope: dict[str, int] = field(default_factory=dict)
+    # #2111: requests killed by memory pressure (allocation failure with no
+    # pause alternative). Slice 1 telemetry — makes the fail-instead-of-pause
+    # surface visible before the pause path lands.
+    request_pressure_kill_total: int = 0
+    request_pressure_kill_by_scope: dict[str, int] = field(default_factory=dict)
     # #1192: FD pressure observability. Gauges (used/limit/by-type) come
     # from the fd_watchdog snapshot at render time; counters here track
     # gate actions (warns + NEW-stream rejections).
@@ -465,6 +470,16 @@ class ServerMetrics:
             self.kv_block_oob_total += 1
             self.kv_block_oob_by_scope[scope] = (
                 self.kv_block_oob_by_scope.get(scope, 0) + 1
+            )
+
+    def record_request_pressure_kill(self, scope: str) -> None:
+        # #2111: a request died because memory pressure left no alternative
+        # (COW allocation failure, prefill OOM after retry). Slice 1 counter;
+        # the pause-and-recompute path will replace these kills.
+        with self._lock:
+            self.request_pressure_kill_total += 1
+            self.request_pressure_kill_by_scope[scope] = (
+                self.request_pressure_kill_by_scope.get(scope, 0) + 1
             )
 
     def get_ttft_histograms(self) -> dict[str, Histogram]:
