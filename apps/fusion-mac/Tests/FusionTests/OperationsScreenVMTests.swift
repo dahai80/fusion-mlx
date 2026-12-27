@@ -117,10 +117,10 @@ final class OperationsScreenVMTests: XCTestCase {
         // runner (failed with 3 != 2 in the v0.10.101 DMG run). Drain first:
         // wait up to 5s for the count to go quiet, then one full second for
         // any in-flight straggler, then require the count to stay put.
-        let deadline = ContinuousClock.now + .seconds(5)
+        let drainDeadline = ContinuousClock.now + .seconds(5)
         var lastChange = ContinuousClock.now
         var last = requestCount()
-        while ContinuousClock.now < deadline {
+        while ContinuousClock.now < drainDeadline {
             try await Task.sleep(for: .milliseconds(50))
             let now = requestCount()
             if now != last {
