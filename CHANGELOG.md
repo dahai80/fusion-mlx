@@ -7,18 +7,29 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.100
+version: 0.10.101
 updated: 2026-12-27
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
-## [Unreleased]
+## [0.10.101] - 2026-12-27 — pause-and-recompute metrics, quota acceptance (opt-in)
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Execution-plane pause-and-partial-recompute under memory pressure (#2111): when enabled, a prefill-OOM allocation pauses a running row with a rebuildable boundary snapshot instead of killing it; the row resumes with tail-only recompute once pressure clears | off (`FUSION_MLX_PAUSE_RECOMPUTE=1` to enable) | unset the env var |
+| Multi-candidate quota acceptance at the MTP chain root (#2105): when enabled, the sampled chain verify cycle checks `b` candidates at position 0 under a distribution-exact shared-quota rule | off (`FUSION_MLX_QUOTA_ACCEPT=1` to enable) | unset the env var |
 
 ### Added
 - Execution-plane pause-and-partial-recompute under memory pressure (#2111, opt-in via env `FUSION_MLX_PAUSE_RECOMPUTE=1`): when a prefill-OOM allocation would kill a request, the scheduler pauses a running row that has a rebuildable boundary snapshot instead — the row is dropped from the batch (KV freed), the client stream stalls, and resume re-admits it from the snapshot with tail-only recompute once pressure clears. `/metrics` now exposes the pause lifecycle counters (`fusion_mlx_pause_paused_total`, `fusion_mlx_pause_resumed_total`, `fusion_mlx_pause_tokens_recomputed_total`, `fusion_mlx_pause_requests_saved_total`) alongside the slice-1 pressure-kill counter, so the pause-vs-kill tradeoff is observable when the knob is enabled.
-- Multi-candidate quota acceptance at the speculative-decode chain root (#2105, opt-in): with `FUSION_MLX_QUOTA_ACCEPT=1`, the sampled MTP chain verify cycle checks `b` candidates at chain position 0 (chain root + siblings from the same draft law) under a shared-quota rule that is distribution-exact — the emitted token law is exactly the target law (TVD-verified at float64). Positions 1..K-1 keep the standard rule; greedy paths are structurally untouched, preserving the draft=1 T=0 bit-parity guarantee. Candidate count via `FUSION_MLX_QUOTA_BRANCHES` (2..8, default 3).
+- Multi-candidate quota acceptance at the speculative-decode chain root (#2105, opt-in): with `FUSION_MLX_QUOTA_ACCEPT=1`, the sampled MTP chain verify cycle checks `b` candidates at chain position 0 (chain root + siblings from the same draft law) under a shared-quota rule that is distribution-exact — the emitted token law is exactly the target law (TVD-verified at float64). Positions 1..K-1 keep the standard rule; greedy paths are structurally untouched, preserving the draft=1 T=0 bit-parity guarantee. Candidate count via `FUSION_MLX_QUOTA_BRANCHES` (2..8, default 3). Rig A/B on qwen3.5 traffic measured the root-position slice negative (acceptance_length 1.63 → 1.45); see #2105 — the knob ships for exactness experimentation, Stage-1 full-tree drafting is the follow-up.
+- Expert-footprint depth-policy pricing correction (#2117): cost models gain an expert-activation correction term; offline MTP generator wires the policy hooks; vendored qwen4 model fixes silent expert-footprint registration failure.
+
+### Fixed
+- bf16 verify/draft laws are cast through float32 before numpy conversion in the quota path (#2105) — bfloat16 has no PEP 3118 buffer format and crashed the engine loop on the first quota-enabled cycle.
 
 ## [0.10.100] - 2026-12-27 — steer-in-place epoch cancellation
 
