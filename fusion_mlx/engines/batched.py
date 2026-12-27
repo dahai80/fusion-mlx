@@ -73,6 +73,7 @@ logger = logging.getLogger(__name__)
 # only, consistently across assistant tool_calls and tool results.
 _KIMI_TOOL_CALL_START = "<|tool_calls_section_begin|>"
 _KIMI_CANONICAL_ID_RE = re.compile(r"^(?:functions\.)?.+:\d+$")
+_TQ_AUTO_MEMORY_FRACTION = 0.15
 
 
 def _canonicalize_kimi_tool_call_ids(
@@ -448,6 +449,49 @@ class BatchedEngine(BaseEngine):
                 self._qwen4_flag = False
         return self._qwen4_flag
 
+    def _turboquant_kv_fp16_bytes(self) -> int | None:
+        # Estimate the fp16 KV cache size at full context, hybrid-aware:
+        # only full-attention layers retain a KV cache (linear/hybrid
+        # layers keep a fixed-size state). Returns None when the config
+        # lacks the fields needed for the estimate.
+        config = getattr(self._model, "config", None)
+        if config is None:
+            return None
+        text_config = getattr(config, "text_config", None)
+        if text_config is not None:
+            config = text_config
+
+        def _get(obj, name):
+            val = getattr(obj, name, None)
+            if val is None and isinstance(obj, dict):
+                val = obj.get(name)
+            return val if isinstance(val, (int, float)) else None
+
+        ctx = _get(config, "max_position_embeddings")
+        kv_heads = _get(config, "num_key_value_heads")
+        n_layers = _get(config, "num_hidden_layers")
+        if not ctx or not kv_heads or not n_layers:
+            return None
+        head_dim = _get(config, "head_dim")
+        if not head_dim:
+            n_attn_heads = _get(config, "num_attention_heads")
+            hidden = _get(config, "hidden_size")
+            if not n_attn_heads or not hidden:
+                return None
+            head_dim = hidden // n_attn_heads
+        layer_types = getattr(config, "layer_types", None)
+        if layer_types is None and isinstance(config, dict):
+            layer_types = config.get("layer_types")
+        if isinstance(layer_types, (list, tuple)) and layer_types:
+            n_kv_layers = sum(1 for t in layer_types if str(t) == "full_attention")
+        else:
+            interval = _get(config, "full_attention_interval")
+            n_kv_layers = n_layers // interval if interval else n_layers
+        if not n_kv_layers:
+            return 0
+        # K + V, fp16 (2 bytes) per element
+        return int(n_kv_layers * kv_heads * head_dim * 2 * 2 * ctx)
+
     def _turboquant_should_enable(self) -> bool:
         # Decision for the post-load TurboQuant KV block. No explicit
         # setting auto-enables for eligible models, with two stand-downs:
@@ -497,6 +541,33 @@ class BatchedEngine(BaseEngine):
                     "TurboQuant KV cache disabled: LSA needs explicit k8v4 mode; "
                     "auto-enable would quantize keys at 4 bits"
                 )
+        if tq_enabled and tq_explicit is None:
+            # #2139: auto-enable costs a fixed per-step dequant tax that is
+            # batch-independent. On latency-bound small-batch decode with a
+            # small KV footprint that tax is pure loss — quantization only
+            # pays when KV memory actually matters. Stand down unless the
+            # fp16 KV cache at full context is a meaningful fraction of
+            # available memory. Explicit operator requests bypass the gate.
+            est = self._turboquant_kv_fp16_bytes()
+            if est is not None:
+                try:
+                    import psutil
+
+                    available = psutil.virtual_memory().available
+                except Exception:
+                    available = None
+                if available and est <= _TQ_AUTO_MEMORY_FRACTION * available:
+                    tq_enabled = False
+                    logger.info(
+                        "TurboQuant KV cache auto-enable stood down: fp16 KV at "
+                        "full context ~%.1f GB is within %.0f%% of available "
+                        "memory %.1f GB, so memory pressure is not the binding "
+                        "constraint and the fixed per-step dequant tax dominates "
+                        "latency-bound small-batch decode (#2139)",
+                        est / 1e9,
+                        _TQ_AUTO_MEMORY_FRACTION * 100,
+                        available / 1e9,
+                    )
         return tq_enabled
 
     def _overlay_scheduler_lsa(self):

@@ -115,6 +115,9 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # Read by server.py during first-run authentication bootstrap only.
         "FUSION_MLX_BOOTSTRAP_AUTH_FILE",
         "FUSION_MLX_PROFILE_VERBOSE",  # debug verbosity for profile logs
+        # GDN in-proj fusion rollback knob (kernel-path toggle only; never
+        # affects model or request routing).
+        "FUSION_MLX_GDN_PROJ_FUSION",
         # #1983: named-prefix retention budgets. These cap retained pin
         # counts/blocks/tokens; they never affect model or request routing.
         "FUSION_MLX_NAMED_PREFIX_MAX_PINS",

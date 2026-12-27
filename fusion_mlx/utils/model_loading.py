@@ -257,6 +257,16 @@ def apply_post_load_transforms(model: Any, model_settings: Any | None = None) ->
     # fallback works even when no settings overlay is provided.
     if _moe_compile_requested(model_settings):
         model = _apply_moe_compile(model)
+    # GDN in-proj fusion (#2132 batched-decode axis): stack the four
+    # GatedDeltaNet input projections into one quantized matmul per layer,
+    # bitwise-identical outputs (per-layer probe at install). Default on
+    # for models with GDN layers; FUSION_MLX_GDN_PROJ_FUSION=0 disables.
+    try:
+        from ..patches.qwen35_gdn_proj_fusion import install_gdn_proj_fusion
+
+        install_gdn_proj_fusion(model)
+    except Exception as e:
+        logger.warning("GDN in-proj fusion dispatch failed: %s", e)
     if model_settings is None:
         return model
     # Fusion takeover: settings-driven lower-layer takeover (quant tagging,
