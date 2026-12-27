@@ -39,10 +39,10 @@ jobs:
 
   publish:
     needs: build
-    # Release-event-gated: a workflow_dispatch rerun (e.g. DMG-only rebuild)
-    # or a draft-release republish of an already-uploaded version must not
-    # re-upload to PyPI — the version already exists there and the upload
-    # fails the run.
+    # Skipped on workflow_dispatch reruns (e.g. DMG-only rebuild). A
+    # draft-release republish of an already-uploaded version is handled by
+    # the "Detect version already on PyPI" step below — release events
+    # always look like a fresh publish, so the event shape cannot decide.
     if: github.event_name == 'release' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     environment: pypi
@@ -63,8 +63,25 @@ jobs:
           path: .
       - name: Verify SHA256 checksums
         run: cd dist && sha256sum -c ../SHA256SUMS.txt
+      - name: Detect version already on PyPI
+        id: pypi_version_check
+        # A draft-release republish or workflow_dispatch rerun of an
+        # already-published version must not re-upload: PyPI rejects
+        # duplicate filenames and fails the run. Decide with code, not
+        # event shape — both paths carry a release-shaped ref.
+        run: |
+          version=$(ls dist/fusion_mlx-*.tar.gz | head -1 \
+            | sed -E 's/.*fusion_mlx-([0-9]+\.[0-9]+\.[0-9]+)\.tar\.gz/\1/')
+          if curl -fsSL "https://pypi.org/pypi/fusion-mlx/json" \
+            | python3 -c "import json,sys; sys.exit(0 if '${version}' in json.load(sys.stdin)['releases'] else 1)"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "fusion-mlx ${version} already on PyPI - upload will be skipped"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "fusion-mlx ${version} not on PyPI yet - upload will proceed"
+          fi
       - name: Publish to PyPI (API token - first release to create project)
-        if: env.HAS_API_TOKEN == 'true'
+        if: env.HAS_API_TOKEN == 'true' && steps.pypi_version_check.outputs.present != 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
@@ -76,7 +93,7 @@ jobs:
           # README "Supply-chain verification"). No secrets needed — keyless.
           attestations: true
       - name: Publish to PyPI (trusted publisher - OIDC)
-        if: env.HAS_API_TOKEN != 'true'
+        if: env.HAS_API_TOKEN != 'true' && steps.pypi_version_check.outputs.present != 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           # #804: same keyless PEP 740 attestation on the trusted-publisher path.

@@ -112,9 +112,29 @@ final class OperationsScreenVMTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(requestCount(), 2)
         vm.stopPolling()
-        let count = requestCount()
-        try await Task.sleep(for: .milliseconds(60))
-        XCTAssertEqual(requestCount(), count)
+        // A request already in flight when stopPolling() lands legitimately
+        // completes afterwards, so a fixed grace window races on a loaded
+        // runner (failed with 3 != 2 in the v0.10.101 DMG run). Drain first:
+        // wait up to 5s for the count to go quiet, then one full second for
+        // any in-flight straggler, then require the count to stay put.
+        let deadline = ContinuousClock.now + .seconds(5)
+        var lastChange = ContinuousClock.now
+        var last = requestCount()
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            let now = requestCount()
+            if now != last {
+                last = now
+                lastChange = ContinuousClock.now
+            } else if ContinuousClock.now - lastChange > .milliseconds(300) {
+                break
+            }
+        }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertFalse(vm.isPolling)
+        let settled = requestCount()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(requestCount(), settled)
         XCTAssertFalse(vm.isPolling)
     }
 }
