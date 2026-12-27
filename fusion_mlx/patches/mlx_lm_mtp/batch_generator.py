@@ -821,6 +821,11 @@ def _sibling_count() -> int:
         return 0
 
 
+# One-shot diagnostics: log the first quota cycle's fitted thresholds so
+# operators can confirm the path is live (and with what pricing).
+_quota_logged = [False]
+
+
 def _is_greedy(gen_batch):
     sampler = _resolve_sampler(gen_batch)
     if sampler is not None:
@@ -2118,6 +2123,11 @@ def _post_init_mtp(gen_batch: Any) -> None:
         # #1730: GaaD compose covers the K=1 verify cycle only — the
         # chain-of-K path has no grammar fork handling.
         chain_k = 1
+    if _sibling_count() > 1:
+        # #2105 Stage 1a: sibling mode is a depth-1 tree — breadth instead
+        # of depth. The chain verifier has no quota handling, so force the
+        # K=1 cycle where the quota branch lives.
+        chain_k = 1
     mtp_result = gen_batch.model.mtp_forward(
         hidden_at_main,
         next_ids,
@@ -2494,11 +2504,25 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
         )
 
         cands = state.sibling_ids
-        p_np = np.asarray(verify_accept_lp[0].tolist(), dtype=np.float64)
-        q_np = np.asarray(draft_accept_lp.tolist(), dtype=np.float64)
+        # verify_accept_lp / draft_accept_lp are log-probabilities — the
+        # quota math module prices in the probability domain. exp here
+        # (feeding raw lps made r = p/q meaningless and accept ~0).
+        p_np = np.exp(np.asarray(verify_accept_lp[0].tolist(), dtype=np.float64))
+        q_np = np.exp(np.asarray(draft_accept_lp.tolist(), dtype=np.float64))
+        p_np = p_np / p_np.sum()
+        q_np = q_np / q_np.sum()
         try:
             thresholds = fit_thresholds(p_np, q_np, len(cands))
             probs = quota_accept_prob(p_np, q_np, thresholds, cands)
+            if not _quota_logged[0]:
+                _quota_logged[0] = True
+                logger.info(
+                    "[MTP-siblings] quota acceptance active: b=%d "
+                    "D=[%s] r(p/q)med=%.3f",
+                    len(cands),
+                    ",".join(f"{t:.3f}" for t in thresholds[:3]),
+                    float(np.median(p_np / np.maximum(q_np, 1e-12))),
+                )
         except ValueError as fit_exc:
             logger.warning(
                 "[MTP-siblings] quota threshold fit failed (%s) — "
@@ -3046,8 +3070,11 @@ def _step_mtp(
     # the sampler callable is bypassed here (gated experimental path).
     n_sib = _sibling_count()
     if n_sib > 1 and compose is None:
+        # sib_lp is log-probabilities — already valid logits for
+        # categorical. Do NOT log again (log-of-log destroyed the law:
+        # negative lps clip to the 1e-12 floor and siblings draw ~uniform).
         sib_lp = new_accept_lp if new_accept_lp is not None else new_lp
-        row = mx.log(mx.clip(sib_lp.squeeze(0), 1e-12, 1.0))
+        row = sib_lp.squeeze(0)
         sib_toks = mx.random.categorical(mx.broadcast_to(row, (n_sib, row.shape[-1])))
         sib_ids = [int(t) for t in sib_toks.tolist()]
         state.sibling_ids = sib_ids
