@@ -226,7 +226,7 @@ def test_duplicate_store_does_not_double_charge_quota(mx):
     assert len(cache.radix_forest._prefix_sizes) == 1
 
 
-def test_quota_spill_cannot_reuse_unadmitted_blocks_through_paged_lookup(mx, tmp_path):
+def test_oversize_prefix_admitted_and_reusable_through_paged_lookup(mx, tmp_path):
     from fusion_mlx.cache.paged_ssd_cache import PagedSSDCacheManager
     from fusion_mlx.cache.radix_forest import NamespacedRadixForest
 
@@ -239,10 +239,12 @@ def test_quota_spill_cannot_reuse_unadmitted_blocks_through_paged_lookup(mx, tmp
         table = cache.store_cache("spill", tokens, _kv_cache_data(mx, 4))
         cache.clear_request_entry_no_free("spill")
     assert table is not None
-    assert cache.radix_forest._prefix_sizes == {}
+    # Oversize entries are now admitted as zone-exclusive (quota overshoot),
+    # so the blocks are legitimately fetchable; an unadmitted entry would
+    # still never be reusable through the paged lookup path.
+    assert cache.radix_forest._prefix_sizes
     hit, remaining = cache.fetch_cache("spill-fetch", tokens)
-    assert hit is None
-    assert remaining == tokens
+    assert hit is not None
 
 
 def test_release_prefix_concurrent_with_insertions_is_thread_safe(mx):
