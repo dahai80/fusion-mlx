@@ -14,6 +14,11 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## [Unreleased]
+
+### Added
+- Execution-plane pause-and-partial-recompute under memory pressure (#2111, opt-in): when a chunked-prefill step exhausts its OOM retry, the scheduler can pause a *different* running request (cheapest-recompute-tail victim selection) instead of failing the requesting one — the victim keeps its client stream open (`status=PREEMPTED`), frees its entire monolithic KV, and is automatically re-admitted FIFO once pressure clears, with its prompt extended by the already-delivered output tokens so only the tail recomputes. Gated by `SchedulerConfig.enable_pause_resume` or env `FUSION_MLX_PAUSE_RESUME=1`; `/metrics` gains `fusion_mlx_requests_paused_total`, `fusion_mlx_requests_resumed_total`, `fusion_mlx_tokens_recomputed_on_resume_total`.
+
 ## [0.10.100] - 2026-12-27 — steer-in-place epoch cancellation
 
 ### Behavior changes this release

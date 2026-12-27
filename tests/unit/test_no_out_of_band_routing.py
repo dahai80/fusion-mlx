@@ -188,6 +188,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # accumulation on/off and never changes which model loads or which
         # parser fires.
         "FUSION_MLX_EXPERT_FOOTPRINT",
+        # #2111: pause-and-recompute under memory pressure. Admission pacing,
+        # not routing: enables pausing a running request when a chunked-prefill
+        # OOM would otherwise fail; which model loads never changes.
+        "FUSION_MLX_PAUSE_RESUME",
         # #1930: fail-fast margin below the kernel iogpu.wired_limit_mb cap
         # (memory_enforcer.py). Memory-tuning knob, not routing: it trades
         # over-limit abort margin for reachability on dedicated long-context

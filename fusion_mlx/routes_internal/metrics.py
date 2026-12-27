@@ -2253,6 +2253,46 @@ def _render_preload_failure_metrics() -> list[str]:
     return lines
 
 
+def _render_pause_resume_metrics() -> list[str]:
+    # #2111: pause-resume pressure relief counters. Sparse until the first
+    # paused request so servers running with the knob off emit nothing.
+    lines: list[str] = []
+    try:
+        sm = get_server_metrics()
+        paused = int(sm.requests_paused_total)
+        resumed = int(sm.requests_resumed_total)
+        recomputed = int(sm.tokens_recomputed_on_resume_total)
+        if paused <= 0 and resumed <= 0 and recomputed <= 0:
+            return lines
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_requests_paused_total",
+                "counter",
+                "Running requests paused to relieve memory pressure (#2111).",
+                paused,
+            )
+        )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_requests_resumed_total",
+                "counter",
+                "Paused requests re-admitted after a pressure pause (#2111).",
+                resumed,
+            )
+        )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_tokens_recomputed_on_resume_total",
+                "counter",
+                "Generated tokens replayed through prefill on resume (#2111).",
+                recomputed,
+            )
+        )
+    except Exception:
+        logger.debug("pause resume metrics render error", exc_info=True)
+    return lines
+
+
 def _render_watchdog_metrics() -> list[str]:
     # #1189: executor-watchdog observability. Heartbeat-age gauges only for
     # watchdogs with an inflight or recent job (skip never-used); poison
@@ -2729,6 +2769,7 @@ def render_prometheus_metrics() -> str:
     lines.extend(_render_tier_budget_metrics())
     lines.extend(_render_image_quality_tier_metrics())
     lines.extend(_render_preload_failure_metrics())
+    lines.extend(_render_pause_resume_metrics())
     lines.extend(_render_watchdog_metrics())
     lines.extend(_render_degradation_metrics())
     lines.extend(_render_queue_metrics())

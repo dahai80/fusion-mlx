@@ -174,12 +174,16 @@ def _process_pending_kv_drops(self) -> None:
                 )
 
 
-def _do_abort_request(self, request_id: str) -> bool:
+def _do_abort_request(self, request_id: str, pause: bool = False) -> bool:
     """
     Actually abort a request. Must be called from the step() context.
 
     Args:
         request_id: The request ID to abort
+        pause: #2111 pause-resume teardown. Shares the batch/block/spec
+            cleanup but keeps the request registered and unfinished
+            (status PREEMPTED) so _resume_paused_requests can re-admit
+            it; the client stream stalls instead of erroring.
 
     Returns:
         True if request was found and aborted, False otherwise
@@ -296,10 +300,11 @@ def _do_abort_request(self, request_id: str) -> bool:
         self.block_aware_cache.clear_request_entry_no_free(request_id)
 
     # Clean up streaming detokenizer to prevent state contamination
-    self._cleanup_detokenizer(request_id)
+    if not pause:
+        self._cleanup_detokenizer(request_id)
 
-    # Clean up protocol-specific output parser session
-    self._cleanup_output_parser_session(request_id)
+        # Clean up protocol-specific output parser session
+        self._cleanup_output_parser_session(request_id)
 
     # Clean up VLM adapter state to prevent contamination
     if hasattr(self.model, "clear_vlm_position_state"):
@@ -378,7 +383,17 @@ def _do_abort_request(self, request_id: str) -> bool:
     # Remove from prefill progress tracker.
     get_prefill_tracker().remove(request_id)
 
-    # Mark as aborted
+    # Mark as aborted — unless this is a #2111 pause teardown: keep the
+    # request registered, unfinished (PREEMPTED) and streamable, so
+    # _resume_paused_requests can re-admit it with the prompt extended
+    # by its already-delivered output tokens.
+    if pause:
+        request.status = RequestStatus.PREEMPTED
+        logger.info(
+            "pause teardown complete for %s (kept registered for resume)",
+            request_id,
+        )
+        return True
     request.set_finished(RequestStatus.FINISHED_ABORTED)
     self.finished_req_ids.add(request_id)
 

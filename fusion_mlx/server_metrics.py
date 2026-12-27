@@ -186,6 +186,12 @@ class ServerMetrics:
     # #1202: image quality-tier counters (quality=fast|high on image gen)
     image_quality_tier_total: int = 0
     image_quality_tier_by_tier: dict[str, int] = field(default_factory=dict)
+    # #2111: pause-and-partial-recompute observability. pause-vs-fail
+    # tradeoff: requests paused on allocation failure, auto-resumes, and
+    # tokens recomputed on resume (the price paid for not failing).
+    requests_paused_total: int = 0
+    requests_resumed_total: int = 0
+    tokens_recomputed_on_resume_total: int = 0
     # pool.loaded_model_count by _render_pool_metrics
     # (fusion_mlx_models_loaded), so no separate gauge field is kept here.
 
@@ -450,6 +456,21 @@ class ServerMetrics:
             self.preload_failures_by_model[model_id] = (
                 self.preload_failures_by_model.get(model_id, 0) + 1
             )
+
+    def record_request_paused(self) -> None:
+        # #2111: pause-resume counter. Called by the scheduler when an
+        # allocation-failure pause tears down a running victim instead of
+        # letting the failing request die.
+        with self._lock:
+            self.requests_paused_total += 1
+
+    def record_request_resumed(self, count: int, tokens_recomputed: int) -> None:
+        # #2111: pause-resume counter. Called when paused victims are
+        # re-admitted; tokens_recomputed is the tail length the resumed
+        # prefill must recompute beyond the surviving prefix.
+        with self._lock:
+            self.requests_resumed_total += max(0, int(count))
+            self.tokens_recomputed_on_resume_total += max(0, int(tokens_recomputed))
 
     def record_watchdog_poison(self, name: str) -> None:
         # #1189: executor-watchdog poison counter. Called by

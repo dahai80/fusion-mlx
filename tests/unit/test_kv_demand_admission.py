@@ -7,7 +7,7 @@ loop asserting a deferred admission keeps the request queued. The seed
 rule (idle -> one admit) is also exercised here against the loop.
 """
 
-from collections import deque
+from collections import OrderedDict, deque
 from unittest.mock import MagicMock
 
 from fusion_mlx.scheduler import Scheduler
@@ -99,6 +99,7 @@ def _bare_scheduler_with_gate(gate, max_batched_tokens=65536, max_num_seqs=8):
     s._prefill_states = {}
     s.running = {}
     s._admission_paused = False
+    s._paused_requests = OrderedDict()  # #2111: resume hook reads this pre-loop
     s._store_cache_gate = None
     s._pending_async_removes = []
     s._prefill_memory_guard = False

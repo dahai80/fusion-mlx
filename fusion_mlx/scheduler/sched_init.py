@@ -34,7 +34,7 @@ except ImportError:
 
 import os
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from contextlib import contextmanager
 from typing import Any
 
@@ -198,6 +198,9 @@ def __init__(
     # soft_threshold. Schedulers stop admitting new prefills while this is
     # set; in-flight requests proceed.
     self._admission_paused: bool = False
+    # #2111: pause-resume registry. request_id -> True for requests torn
+    # down by an allocation-failure pause and awaiting auto-resume.
+    self._paused_requests: OrderedDict[str, bool] = OrderedDict()
     # #2096: KV demand-aware admission gate. Projects open sessions'
     # worst-case KV demand against the paged pool and defers new
     # admissions at a high watermark (hysteresis latch at a lower one).

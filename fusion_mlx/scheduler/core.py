@@ -64,6 +64,12 @@ from .sched_misc import (
     _evict_blocks_to_cold,
     _restore_block_from_cold,
 )
+from .sched_pause import (
+    _do_pause_request,
+    _pause_resume_enabled,
+    _pause_victim_for_pressure,
+    _resume_paused_requests,
+)
 from .sched_query import *  # noqa: F403
 from .sched_query import (
     _current_usage_bytes,
@@ -262,6 +268,18 @@ class Scheduler:
 
     def _do_abort_request(self, *args, **kwargs):
         return _do_abort_request(self, *args, **kwargs)
+
+    def _pause_resume_enabled(self, *args, **kwargs):
+        return _pause_resume_enabled(self, *args, **kwargs)
+
+    def _pause_victim_for_pressure(self, *args, **kwargs):
+        return _pause_victim_for_pressure(self, *args, **kwargs)
+
+    def _do_pause_request(self, *args, **kwargs):
+        return _do_pause_request(self, *args, **kwargs)
+
+    def _resume_paused_requests(self, *args, **kwargs):
+        return _resume_paused_requests(self, *args, **kwargs)
 
     def _deferred_clear_delay(self, *args, **kwargs):
         return _deferred_clear_delay(self, *args, **kwargs)

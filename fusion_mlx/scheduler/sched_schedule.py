@@ -197,6 +197,14 @@ def _schedule_waiting(
             )
             break
 
+        # #2111: before consuming admission slots on fresh arrivals, try to
+        # re-admit a paused victim — it is already further along than
+        # anything in the waiting queue (its prefix blocks are the ones the
+        # pause freed), and resuming keeps the pause-vs-fail tradeoff
+        # bounded (a paused request holds its client stream open).
+        if self._paused_requests:
+            self._resume_paused_requests()
+
         # Store-cache backpressure: when the post-completion pipeline is
         # at its in-flight cap, defer admitting new prefills instead of
         # blocking the generation step on the store-cache write (#1496).

@@ -201,6 +201,15 @@ class SchedulerConfig:
     # in-flight); this caps the backlog. Default: 4x max_num_seqs, min 32.
     max_waiting: int = 0
 
+    # #2111: execution-plane pause-and-partial-recompute. When an
+    # allocation failure (prefill OOM beyond its retry, decode extension,
+    # COW) would kill a request, pause a running victim instead (KV
+    # checkpoint persist + batch teardown), then auto-resume it by
+    # re-admission with the prompt extended by its already-delivered
+    # output tokens. Env override: FUSION_MLX_PAUSE_RESUME=1. Default off
+    # until pause-vs-fail telemetry justifies enabling.
+    enable_pause_resume: bool = False
+
     # #1606: prefix-cache hit-ratio metastability guard. When the EMA of the
     # prefix-cache hit rate drops below admission_guard_hit_rate_floor while
     # the waiting queue is deeper than admission_guard_queue_depth, new
