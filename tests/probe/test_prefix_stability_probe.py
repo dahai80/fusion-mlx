@@ -240,9 +240,9 @@ class TestPrefixStability:
 
         diffs = _layer_max_diff(control, rc)
         ld = float(mx.max(mx.abs(ctl[0, -1, :] - reuse[0, -1, :])))
-        assert diffs == 0.0 and ld == 0.0, (
-            f"CoW fork cell diverged: kv={diffs} logit={ld}"
-        )
+        assert (
+            diffs == 0.0 and ld == 0.0
+        ), f"CoW fork cell diverged: kv={diffs} logit={ld}"
 
 
 def _layer_rel_diff(caches_a, caches_b, start=0):
@@ -344,6 +344,6 @@ class TestProbeFaultInjection:
         except AssertionError as exc:
             logger.info("probe failed loudly under fault injection: %s", exc)
             return
-        assert not report["ok"], (
-            "probe passed under block-hash aliasing fault; probe cannot be trusted"
-        )
+        assert not report[
+            "ok"
+        ], "probe passed under block-hash aliasing fault; probe cannot be trusted"
