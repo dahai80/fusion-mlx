@@ -1,0 +1,8 @@
+fusion_mlx_sched_decode_steps_total{engine="Qwen--Qwen3-8B"} 7
+fusion_mlx_sched_decode_wall_seconds{engine="Qwen--Qwen3-8B"} 0.7707609159988351
+fusion_mlx_sched_decode_wall_ms_avg{engine="Qwen--Qwen3-8B"} 110.10870228554788
+fusion_mlx_sched_prefill_chunks_total{engine="Qwen--Qwen3-8B"} 245
+fusion_mlx_sched_prefill_tokens_total{engine="Qwen--Qwen3-8B"} 7837
+fusion_mlx_sched_prefill_wall_seconds{engine="Qwen--Qwen3-8B"} 38.84556225093547
+fusion_mlx_sched_mixed_steps_total{engine="Qwen--Qwen3-8B"} 1
+fusion_mlx_sched_decode_delayed_wall_seconds{engine="Qwen--Qwen3-8B"} 0.21329183300258592

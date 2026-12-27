@@ -1,0 +1,69 @@
+{
+  "issue": 2037,
+  "purpose": "merge-path live probe (gate-passing workload)",
+  "started_at_unix": 1798370518.808411,
+  "model": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192",
+  "args": {
+    "model": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192",
+    "port": 12449,
+    "decode_rows": 4,
+    "prefill_requests": 2,
+    "decode_tokens": 400,
+    "prefill_step_size": 32,
+    "arrival_gap_s": 1.5,
+    "startup_timeout": 600.0,
+    "output_dir": "benchmarks/reports/issue-2037-20261227-mergepath"
+  },
+  "served_model_id": "Qwen--Qwen3-8B",
+  "metrics_before": {
+    "fusion_mlx_sched_mixed_steps_total": 0.0,
+    "fusion_mlx_sched_mixed_merges_total": 0.0
+  },
+  "metrics_after": {
+    "fusion_mlx_sched_mixed_steps_total": 1.0,
+    "fusion_mlx_sched_mixed_merges_total": 0.0
+  },
+  "metrics_delta": {
+    "fusion_mlx_sched_mixed_steps_total": 1.0,
+    "fusion_mlx_sched_mixed_merges_total": 0.0
+  },
+  "decode_streams": {
+    "rows": 4,
+    "ttft_mean_s": 6.782805832990562,
+    "ttft_p99_s": 6.783397082996089,
+    "itl": [
+      {
+        "mean_s": 0.9072681404554565,
+        "p99_s": 4.140961166995112,
+        "samples": 213
+      },
+      {
+        "mean_s": 0.9072672263333823,
+        "p99_s": 4.14026041701436,
+        "samples": 213
+      },
+      {
+        "mean_s": 0.9072696310610121,
+        "p99_s": 4.140652417030651,
+        "samples": 213
+      },
+      {
+        "mean_s": 0.9072675420610264,
+        "p99_s": 4.140474499959964,
+        "samples": 213
+      }
+    ],
+    "empty_streams": 0
+  },
+  "prefill_probes": {
+    "count": 2,
+    "ttft_mean_s": 127.18349533347646,
+    "ttft_p99_s": 196.71854983398225,
+    "empty_responses": 0
+  },
+  "merged_forwards_log_count": 212,
+  "decline_counts": {},
+  "metrics_counter_note": "fusion_mlx_sched_mixed_merges_total / mixed_steps_total can undercount relative to executed merged forwards; the log count is authoritative for this probe",
+  "verdict": "MERGE_PATH_EXERCISED",
+  "finished_at_unix": 1798370801.073237
+}
