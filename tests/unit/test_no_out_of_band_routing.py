@@ -188,6 +188,10 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # accumulation on/off and never changes which model loads or which
         # parser fires.
         "FUSION_MLX_EXPERT_FOOTPRINT",
+        # #2117: expert-footprint depth-policy correction toggle (opt-in).
+        # Pricing-shape knob, not routing: it bends depth-cost fallback
+        # curves toward the measured expert-activation saturation shape.
+        "FUSION_MLX_EXPERT_FOOTPRINT_POLICY",
         # #2111: pause-and-recompute toggle (scheduler/pause_gate.py).
         # Pressure-response knob, not routing: it enables pausing a running
         # sequence (snapshot + tail recompute) when an allocation would

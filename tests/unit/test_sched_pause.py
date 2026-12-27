@@ -178,3 +178,24 @@ def test_resume_skips_when_snapshot_unloadable(monkeypatch):
 class _WaitingList(list):
     def append(self, item):
         super().append(item.request_id)
+
+
+def test_metrics_render_pause_recompute_sparse_and_nonzero(monkeypatch):
+    from fusion_mlx.routes_internal import metrics as metrics_mod
+    from fusion_mlx.server_metrics import ServerMetrics
+
+    sm = ServerMetrics()
+    monkeypatch.setattr(metrics_mod, "get_server_metrics", lambda: sm)
+    # Zeroed: sparse render emits nothing.
+    assert metrics_mod._render_pause_recompute_metrics() == []
+    sm.pause_paused_total = 2
+    sm.pause_resumed_total = 2
+    sm.pause_tokens_recomputed_total = 37
+    sm.pause_requests_saved_total = 1
+    rendered = "\n".join(metrics_mod._render_pause_recompute_metrics())
+    assert "fusion_mlx_pause_paused_total" in rendered
+    assert " 2" in rendered
+    assert "fusion_mlx_pause_resumed_total" in rendered
+    assert "fusion_mlx_pause_tokens_recomputed_total" in rendered
+    assert " 37" in rendered
+    assert "fusion_mlx_pause_requests_saved_total" in rendered
