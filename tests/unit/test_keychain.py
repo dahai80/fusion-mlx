@@ -100,7 +100,9 @@ def test_load_migrates_plaintext_to_keychain(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(keychain, "set_key", fake_set_key)
-    monkeypatch.setattr(keychain, "get_key", lambda: None)
+    # #2124: load now verifies the migrated key is retrievable before
+    # clearing plaintext, so get_key must model the read-back.
+    monkeypatch.setattr(keychain, "get_key", lambda: stored.get("key"))
 
     settings_path = tmp_path / "settings.json"
     settings_path.write_text(json.dumps({"api_key": "plain-secret"}))
