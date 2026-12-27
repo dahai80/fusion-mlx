@@ -2518,10 +2518,13 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
         z_q = q_gpu.sum()
         # r = p/q = exp(lp_p - lp_q) * (z_q / z_p); sorting by the log
         # ratio sorts by r, and phi only needs (r, q) in that order.
-        # Tokens with q = 0 (sampler-filtered to -inf) get lp_diff = +inf
-        # and exp overflow — clamp so they stay finite; they sort last
-        # and their q = 0 makes their phi contribution exactly zero.
-        lp_diff = mx.minimum(v_lp - d_lp, 80.0)
+        # Tokens filtered out of either law are degenerate: q = 0 gives
+        # +inf (clamped) and q = p = 0 gives NaN (-inf minus -inf) — both
+        # contribute exactly zero through their q = 0, so clamp/replace
+        # them with finite values to keep exp and the cumulative sums
+        # free of inf/NaN.
+        lp_diff = v_lp - d_lp
+        lp_diff = mx.where(mx.isnan(lp_diff), 0.0, mx.minimum(lp_diff, 80.0))
         order = mx.argsort(lp_diff)
         scale = z_q / z_p
         n_v = int(v_lp.shape[0])
