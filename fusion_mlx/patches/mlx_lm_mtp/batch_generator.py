@@ -2618,6 +2618,11 @@ def _quota_rng():
     return np.random.default_rng()
 
 
+# One-shot diagnostics: log the first quota cycle's fitted thresholds so
+# an env-gated engagement is visible in the serve log exactly once.
+_quota_logged = [False]
+
+
 def _quota_draw_siblings(law_1d: Any, n: int) -> list[Any]:
     # Sibling candidates at chain position 0, drawn from the same draft law
     # as d0 (position-0 leaves only — the chain below stays single-root).
@@ -2756,26 +2761,57 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
     if quota_on:
         import numpy as np
 
-        from fusion_mlx.speculative.quota_accept import quota_accept_decide
+        from fusion_mlx.speculative.quota_accept import quota_accept_decide_sorted
 
+        # One fused device->host sync per cycle: exp / argsort / gather all
+        # stay on the GPU; the host pull carries only the sorted r/q arrays
+        # the threshold bisection needs plus r at the candidate ids.
         # bfloat16 has no PEP 3118 buffer format — cast through float32
         # before crossing into numpy (same trap as #1759 logprobs).
-        p0 = np.asarray(
-            mx.exp(verify_accept_lps[0].reshape(-1)).astype(mx.float32),
-            dtype=np.float64,
-        )
-        q0 = np.asarray(
-            mx.exp(draft_accept_lps[0].reshape(-1)).astype(mx.float32),
-            dtype=np.float64,
-        )
-        p0 = p0 / p0.sum()
-        q0 = q0 / q0.sum()
+        v_lp = verify_accept_lps[0].reshape(-1)
+        d_lp = draft_accept_lps[0].reshape(-1)
+        p_gpu = mx.exp(v_lp)
+        q_gpu = mx.exp(d_lp)
+        z_p = p_gpu.sum()
+        z_q = q_gpu.sum()
+        # r = p/q = exp(lp_v - lp_q) * (z_q / z_p); sorting by the log
+        # ratio sorts by r. Tokens filtered out of either law are
+        # degenerate: q = 0 gives +inf (clamped) and q = p = 0 gives NaN
+        # (-inf minus -inf) — both contribute exactly zero through their
+        # q = 0, so clamp/replace them with finite values to keep exp and
+        # the cumulative sums free of inf/NaN.
+        lp_diff = v_lp - d_lp
+        lp_diff = mx.where(mx.isnan(lp_diff), 0.0, mx.minimum(lp_diff, 80.0))
+        order = mx.argsort(lp_diff)
+        scale = z_q / z_p
+        n_v = v_lp.shape[0]
         siblings = [
             int(t.item())
             for t in _quota_draw_siblings(draft_accept_lps[0], _quota_branches() - 1)
         ]
         candidates = [state.draft_id] + siblings
-        winner_idx, _D, _x = quota_accept_decide(p0, q0, candidates, _quota_rng())
+        packed = mx.concatenate(
+            [
+                mx.exp(lp_diff[order]) * scale,
+                (q_gpu / z_q)[order],
+                mx.exp(mx.take(lp_diff, mx.array(candidates, dtype=mx.int32))) * scale,
+            ]
+        )
+        host = np.asarray(packed.astype(mx.float32), dtype=np.float64)
+        r_sorted = host[:n_v]
+        q_sorted = host[n_v : 2 * n_v]
+        r_cands = host[2 * n_v :]
+        winner_idx, _D, _x = quota_accept_decide_sorted(
+            r_sorted, q_sorted, r_cands, _quota_rng()
+        )
+        if not _quota_logged[0]:
+            _quota_logged[0] = True
+            logger.info(
+                "quota accept active: b=%d D=[%s] r(p/q)med=%.3f",
+                len(candidates),
+                ",".join(f"{t:.3f}" for t in _D[:3]),
+                float(np.median(r_sorted)),
+            )
         if winner_idx is not None and candidates[winner_idx] == state.draft_id:
             accepts.append(True)
         else:
@@ -2783,14 +2819,11 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
             if winner_idx is None:
                 # All-reject: draw the fallback token on-device from
                 # (p - D_1 q)_+ (stays in-graph, mirrors _residual_sample).
-                from fusion_mlx.speculative.quota_accept import solve_thresholds
-
-                D1 = solve_thresholds(p0, q0, len(candidates))[0][0]
-                p_mx = mx.exp(verify_accept_lps[0].reshape(-1))
-                q_mx = mx.exp(draft_accept_lps[0].reshape(-1))
-                resid = mx.maximum(p_mx - D1 * q_mx, 0.0)
+                # Thresholds come from the decide call above — no re-solve.
+                D1 = float(_D[0])
+                resid = mx.maximum(p_gpu - D1 * q_gpu, 0.0)
                 z = resid.sum(keepdims=True)
-                dist = mx.where(z > 0, resid, p_mx)
+                dist = mx.where(z > 0, resid, p_gpu)
                 f_tok = mx.random.categorical(mx.log(dist).reshape(1, -1))
                 mx.eval(f_tok)
                 quota_emit_id = int(f_tok.item())
