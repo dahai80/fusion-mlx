@@ -79,10 +79,11 @@ def _reset_mtp_module_state():
     import sys
 
     import mlx.core as mx
-    from fusion_mlx.spec_decode.mtp.accept_counter import (
+
+    from fusion_mlx.speculative.mtp.accept_counter import (
         reset_global_counter_for_tests,
     )
-    from fusion_mlx.spec_decode.mtp.cache_patch import _unpatch_for_tests
+    from fusion_mlx.speculative.mtp.cache_patch import _unpatch_for_tests
 
     _unpatch_for_tests()
     reset_global_counter_for_tests()
@@ -113,7 +114,7 @@ def _reset_mtp_module_state():
 
 def test_detect_eligibility_qwen3_5_chain():
     """Qwen3.5 dense with mtp_num_hidden_layers=1 → CHAIN."""
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -124,7 +125,7 @@ def test_detect_eligibility_qwen3_5_chain():
 
 def test_detect_eligibility_qwen3_5_moe_chain():
     """Qwen3.5 MoE with mtp_num_hidden_layers=1 → CHAIN (same path)."""
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -135,7 +136,7 @@ def test_detect_eligibility_qwen3_5_moe_chain():
 
 def test_detect_eligibility_qwen3_5_tree_reserved():
     """mtp_num_hidden_layers >= 2 → TREE (reserved, not implemented)."""
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -146,7 +147,7 @@ def test_detect_eligibility_qwen3_5_tree_reserved():
 
 def test_detect_eligibility_non_qwen35_models_rejected():
     """Llama / Mistral / Qwen3 / Qwen3-Next must NOT match the MTP path."""
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -171,7 +172,7 @@ def test_detect_eligibility_qwen3_5_stripped_checkpoint():
     """Qwen3.5 model with mtp_num_hidden_layers=0 (MTP weights stripped)
     must reject — operator gets a clear ``re-convert from HF`` hint.
     """
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -184,7 +185,7 @@ def test_detect_eligibility_handles_string_and_float_config():
     """Hand-edited / HF re-uploaded configs may carry strings / floats —
     detection coerces rather than crashing.
     """
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -207,7 +208,7 @@ def test_detect_eligibility_handles_string_and_float_config():
 
 
 def test_detect_eligibility_none_or_non_dict_returns_none():
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -227,7 +228,7 @@ def test_detect_eligibility_aliases_json_schema_untouched():
     This test pins the contract by passing an aliases.json-shaped
     dict that lacks those keys and asserting detection still works.
     """
-    from fusion_mlx.spec_decode.mtp import (
+    from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
@@ -248,7 +249,7 @@ def test_detect_eligibility_aliases_json_schema_untouched():
 
 
 def test_accept_counter_starts_zero_and_snapshot_is_consistent():
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
 
     counter = MTPAcceptCounter()
     snap = counter.snapshot()
@@ -260,7 +261,7 @@ def test_accept_counter_starts_zero_and_snapshot_is_consistent():
 
 def test_accept_counter_record_attempt_and_accept():
     """5 attempts, 3 accepts → ratio 0.6, tokens_saved = 3."""
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
 
     counter = MTPAcceptCounter()
     for _ in range(5):
@@ -278,7 +279,7 @@ def test_accept_counter_reject_is_noop_for_counter_state():
     """``record_reject`` is symmetry-only — rejections are derived from
     ``attempts - accepts``. Calling reject must NOT bump any counter.
     """
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
 
     counter = MTPAcceptCounter()
     counter.record_attempt()
@@ -291,7 +292,7 @@ def test_accept_counter_reject_is_noop_for_counter_state():
 
 def test_accept_counter_rejects_negative_tokens_saved():
     """``record_accept(tokens_saved=-1)`` is a programmer error — fail loud."""
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
 
     counter = MTPAcceptCounter()
     with pytest.raises(ValueError, match="non-negative"):
@@ -299,7 +300,7 @@ def test_accept_counter_rejects_negative_tokens_saved():
 
 
 def test_accept_counter_reset_for_tests_resets_all_three():
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
 
     counter = MTPAcceptCounter()
     counter.record_attempt()
@@ -311,7 +312,7 @@ def test_accept_counter_reset_for_tests_resets_all_three():
 
 def test_global_counter_singleton_identity():
     """``get_global_counter`` returns the same instance across calls."""
-    from fusion_mlx.spec_decode.mtp.accept_counter import get_global_counter
+    from fusion_mlx.speculative.mtp.accept_counter import get_global_counter
 
     a = get_global_counter()
     b = get_global_counter()
@@ -324,7 +325,7 @@ def test_accept_counter_snapshot_under_concurrent_writes_is_safe():
     """
     import threading
 
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
 
     counter = MTPAcceptCounter()
     n_writers = 4
@@ -357,12 +358,13 @@ def test_cache_patch_installs_rollback_state_slot():
     """The patch lifts ``rollback_state`` from missing to a class
     attribute defaulting to ``None``.
     """
-    from fusion_mlx.spec_decode.mtp.cache_patch import (
+    from mlx_lm.models.cache import ArraysCache
+
+    from fusion_mlx.speculative.mtp.cache_patch import (
         _is_patched_for_tests,
         _unpatch_for_tests,
         patch_arrays_cache_rollback_state,
     )
-    from mlx_lm.models.cache import ArraysCache
 
     _unpatch_for_tests()
     assert "rollback_state" not in ArraysCache.__dict__
@@ -383,7 +385,7 @@ def test_cache_patch_installs_rollback_state_slot():
 
 def test_cache_patch_is_idempotent():
     """Second call returns False — already-installed is not an error."""
-    from fusion_mlx.spec_decode.mtp.cache_patch import (
+    from fusion_mlx.speculative.mtp.cache_patch import (
         patch_arrays_cache_rollback_state,
     )
 
@@ -474,11 +476,10 @@ def test_metrics_renders_spec_decode_counters_zero_at_cold_start():
     present with value 0 (engine-independence rationale — same as
     response_format and mxfp4 guardrail counters).
     """
-    from fusion_mlx.spec_decode.mtp.accept_counter import (
+    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
+    from fusion_mlx.speculative.mtp.accept_counter import (
         reset_global_counter_for_tests,
     )
-
-    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
 
     reset_global_counter_for_tests()
 
@@ -498,12 +499,11 @@ def test_metrics_renders_spec_decode_counters_zero_at_cold_start():
 
 def test_metrics_renders_post_acceptance_counters():
     """After 4 attempts / 3 accepts, the metric values must reflect it."""
-    from fusion_mlx.spec_decode.mtp.accept_counter import (
+    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
+    from fusion_mlx.speculative.mtp.accept_counter import (
         get_global_counter,
         reset_global_counter_for_tests,
     )
-
-    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
 
     reset_global_counter_for_tests()
     counter = get_global_counter()
@@ -535,11 +535,10 @@ def test_metrics_renders_post_acceptance_counters():
 
 def test_metrics_renders_zero_ratio_when_no_attempts():
     """Zero attempts → ratio gauge MUST be 0 (not NaN, not missing)."""
-    from fusion_mlx.spec_decode.mtp.accept_counter import (
+    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
+    from fusion_mlx.speculative.mtp.accept_counter import (
         reset_global_counter_for_tests,
     )
-
-    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
 
     reset_global_counter_for_tests()
 
@@ -577,7 +576,7 @@ def test_metrics_route_includes_spec_decode_series_at_cold_start():
 
 def test_build_mtp_module_rejects_zero_layers():
     """``num_layers < 1`` is a programmer error — fail loud."""
-    from fusion_mlx.spec_decode.mtp.head import build_mtp_module
+    from fusion_mlx.speculative.mtp.head import build_mtp_module
 
     class _FakeArgs:
         hidden_size = 32
@@ -637,7 +636,7 @@ def test_build_mtp_module_constructs_with_real_qwen3_5_args():
     ``TextModelArgs`` schema (not just our synthetic dict). We use a
     minimal Qwen3.5 args instance (small dims so the test stays fast).
     """
-    from fusion_mlx.spec_decode.mtp.head import build_mtp_module
+    from fusion_mlx.speculative.mtp.head import build_mtp_module
 
     args = _tiny_text_model_args()
     head = build_mtp_module(args, 1)
@@ -679,7 +678,7 @@ def test_inject_mtp_support_attaches_four_surfaces():
     """Inject must add ``mtp_forward``, ``make_mtp_cache``, and accept
     ``return_hidden`` / ``n_confirmed`` in ``__call__``.
     """
-    from fusion_mlx.spec_decode.mtp.qwen3_5_inject import (
+    from fusion_mlx.speculative.mtp.qwen3_5_inject import (
         inject_mtp_support,
         validate_mtp_support,
     )
@@ -700,7 +699,7 @@ def test_inject_mtp_support_rejects_non_qwen35_model():
     """A non-Qwen3.5 model (no ``args.mtp_num_hidden_layers``) must
     return False and not patch anything.
     """
-    from fusion_mlx.spec_decode.mtp.qwen3_5_inject import inject_mtp_support
+    from fusion_mlx.speculative.mtp.qwen3_5_inject import inject_mtp_support
 
     class _FakeArgs:
         hidden_size = 32
@@ -718,7 +717,7 @@ def test_inject_mtp_support_rejects_stripped_checkpoint():
     """Qwen3.5 with mtp_num_hidden_layers=0 (operator passed
     pre-PR-#990 checkpoint) → inject returns False.
     """
-    from fusion_mlx.spec_decode.mtp.qwen3_5_inject import inject_mtp_support
+    from fusion_mlx.speculative.mtp.qwen3_5_inject import inject_mtp_support
 
     class _FakeArgs:
         hidden_size = 32
@@ -744,7 +743,7 @@ def test_inject_mtp_support_refuses_no_sidecar_by_default():
     With this fix, ``inject_mtp_support(model)`` (no sidecar, no
     opt-in) must return False and leave the model unmodified.
     """
-    from fusion_mlx.spec_decode.mtp.qwen3_5_inject import (
+    from fusion_mlx.speculative.mtp.qwen3_5_inject import (
         inject_mtp_support,
         validate_mtp_support,
     )
@@ -795,12 +794,13 @@ def test_inject_mtp_support_loads_synthetic_sidecar():
     from pathlib import Path
 
     import mlx.core as _mx
-    from fusion_mlx.spec_decode.mtp.head import build_mtp_module
-    from fusion_mlx.spec_decode.mtp.qwen3_5_inject import (
+    from mlx.utils import tree_flatten
+
+    from fusion_mlx.speculative.mtp.head import build_mtp_module
+    from fusion_mlx.speculative.mtp.qwen3_5_inject import (
         inject_mtp_support,
         validate_mtp_support,
     )
-    from mlx.utils import tree_flatten
 
     try:
         model_a = _build_tiny_qwen3_5_text_model()
@@ -862,9 +862,10 @@ def test_inject_mtp_support_refuses_synthetic_sidecar_missing_tensor():
     from pathlib import Path
 
     import mlx.core as _mx
-    from fusion_mlx.spec_decode.mtp.head import build_mtp_module
-    from fusion_mlx.spec_decode.mtp.qwen3_5_inject import inject_mtp_support
     from mlx.utils import tree_flatten
+
+    from fusion_mlx.speculative.mtp.head import build_mtp_module
+    from fusion_mlx.speculative.mtp.qwen3_5_inject import inject_mtp_support
 
     try:
         model = _build_tiny_qwen3_5_text_model()
@@ -1028,8 +1029,8 @@ def test_generator_emits_first_token_from_backbone_then_draft():
     complicates the script. With prompt length 1, ``prefill_step``
     skips and the decode loop sees the single prompt token directly.
     """
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
-    from fusion_mlx.spec_decode.mtp.generator import mtp_generate_step
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.generator import mtp_generate_step
 
     backbone = [7, 11, 13]
     mtp = [11]
@@ -1070,8 +1071,8 @@ def test_generator_rejection_path_does_not_count_as_accept():
 
     Yields: (7, False), (12, False).
     """
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
-    from fusion_mlx.spec_decode.mtp.generator import mtp_generate_step
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.generator import mtp_generate_step
 
     backbone = [7, 12, 99]  # 99 is for the bonus slot — unused on reject
     mtp = [11, 22]  # 22 is for the next draft after reject (cold-start MTP)
@@ -1111,8 +1112,8 @@ def test_generator_runs_with_int4_quantized_kv_cache_kwargs():
     purpose is: ``mtp_generate_step(prompt, model, kv_bits=4, ...)``
     must complete a generation without raising.
     """
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
-    from fusion_mlx.spec_decode.mtp.generator import mtp_generate_step
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.generator import mtp_generate_step
 
     backbone = [7, 11, 13]
     mtp = [11]
@@ -1136,8 +1137,8 @@ def test_generator_runs_with_int4_quantized_kv_cache_kwargs():
 
 def test_generator_runs_with_bf16_default_kv_cache():
     """Smoke: ``kv_bits=None`` (bf16 / unquantized) path also works."""
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
-    from fusion_mlx.spec_decode.mtp.generator import mtp_generate_step
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.generator import mtp_generate_step
 
     backbone = [7, 11, 13]
     mtp = [11]
@@ -1169,8 +1170,8 @@ def test_generator_records_counter_on_accept_and_reject():
       MTP cache_commit (consumes 2: discard, draft=21)
       verify backbone → 23 (reject), bonus=99 (unused)
     """
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
-    from fusion_mlx.spec_decode.mtp.generator import mtp_generate_step
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.generator import mtp_generate_step
 
     backbone = [
         7,  # cold-start primary
