@@ -248,6 +248,9 @@ def _step_impl(self) -> SchedulerOutput:
     self._process_pending_aborts()
     self._process_pending_kv_drops()
     self._drain_pending_async_removes()
+    # #2111: re-admit paused rows each step; admission (KV demand gate)
+    # defers again if pressure is still high, so probing is safe.
+    self._resume_paused_requests()
 
     if (
         self.memory_monitor is not None

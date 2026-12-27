@@ -172,6 +172,11 @@ class ServerMetrics:
     # surface visible before the pause path lands.
     request_pressure_kill_total: int = 0
     request_pressure_kill_by_scope: dict[str, int] = field(default_factory=dict)
+    # #2111 slice 2: pause-and-recompute lifecycle counters.
+    pause_paused_total: int = 0
+    pause_resumed_total: int = 0
+    pause_tokens_recomputed_total: int = 0
+    pause_requests_saved_total: int = 0
     # #1192: FD pressure observability. Gauges (used/limit/by-type) come
     # from the fd_watchdog snapshot at render time; counters here track
     # gate actions (warns + NEW-stream rejections).
@@ -481,6 +486,21 @@ class ServerMetrics:
             self.request_pressure_kill_by_scope[scope] = (
                 self.request_pressure_kill_by_scope.get(scope, 0) + 1
             )
+
+    def record_pause_event(
+        self,
+        paused: int = 0,
+        resumed: int = 0,
+        tokens_recomputed: int = 0,
+        saved_request: int = 0,
+    ) -> None:
+        # #2111 slice 2: pause lifecycle accounting. Callers pass only the
+        # fields relevant to the event.
+        with self._lock:
+            self.pause_paused_total += int(paused)
+            self.pause_resumed_total += int(resumed)
+            self.pause_tokens_recomputed_total += int(tokens_recomputed)
+            self.pause_requests_saved_total += int(saved_request)
 
     def get_ttft_histograms(self) -> dict[str, Histogram]:
         with self._lock:
