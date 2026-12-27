@@ -22,6 +22,9 @@ source_of_truth:
 
 Drop-in replacement for Ollama / vLLM - runs natively on Metal via MLX
 
+Local LLM inference engine for macOS: OpenAI-compatible API, vision and multimodal serving, fine-tuning, speculative decoding and Radix Cache - fully local, no cloud, no telemetry.
+
+
 [![Version](https://img.shields.io/pypi/v/fusion-mlx?label=version&color=blue)](https://pypi.org/project/fusion-mlx/)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
