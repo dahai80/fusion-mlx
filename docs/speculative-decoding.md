@@ -588,6 +588,37 @@ Memory: target + draft in-place load (~15 GB target + ~3.7 GB draft); M5 Max
 
 ---
 
+## Multi-candidate quota acceptance (#2105, MTP chain root)
+
+Opt-in extension of the sampled MTP chain verify cycle: at chain position 0 the
+verify step checks `b` candidates instead of one — the chain root `d0` plus
+`b-1` sibling candidates drawn i.i.d. from the same draft law — under a
+shared-quota acceptance rule that is distribution-exact (emitted token law is
+exactly the target law, not approximately).
+
+- Rule (from the QuotaAccept algorithm sketch, arXiv 2612.31275; implemented
+  from the sketch, no reference code consulted): thresholds `D_1 > ... > D_b`
+  solve `phi(D_j) = x + D_{j+1}` with `phi(D) = sum_y (D q(y) - p(y))_+`,
+  `D_{b+1} = 0`, `D_1 - D_2 = 1`; check `j` accepts candidate `y` with
+  probability `min{1, (r(y) - D_{j+1})_+ / (D_j - D_{j+1})}` (`r = p/q`); on
+  all-reject the emitted token is drawn from `(p - D_1 q)_+` (total mass equals
+  the all-reject probability `x`). `b=1` degenerates to standard rejection.
+- Chain semantics: positions `1..K-1` keep the standard sequential rule. A
+  sibling/fallback win at position 0 ends the cycle there (the drafted chain
+  below `d0` is stale; rollback trims the whole chain block). Only a `d0` win
+  continues the chain.
+- Greedy paths never touch the rule (the `draft=1, T=0` bit-parity guarantee
+  is structurally preserved). `b=1` off-gate behavior is byte-identical to the
+  pre-existing cycle.
+- Knobs: `FUSION_MLX_QUOTA_ACCEPT=1` (off by default), `FUSION_MLX_QUOTA_BRANCHES`
+  (2..8, default 3).
+- Module: `fusion_mlx/speculative/quota_accept.py` (host-side float64 decision
+  math); exactness pinned by `tests/unit/test_quota_accept_2105.py` (TVD vs
+  the target law on uniform and peaked random laws); integration tests in
+  `tests/unit/test_mtp_greedy_verify_path.py`.
+
+---
+
 ## Reference
 
 - `fusion_mlx/speculative/registry.py` — method registry, canonical names and aliases

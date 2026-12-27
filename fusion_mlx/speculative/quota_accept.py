@@ -107,6 +107,30 @@ def fallback_law(p: np.ndarray, q: np.ndarray, D1: float) -> np.ndarray:
     return fb / total
 
 
+def quota_accept_decide(
+    p: np.ndarray,
+    q: np.ndarray,
+    candidates: list[int],
+    rng,
+) -> tuple[int | None, list[float], float]:
+    # Run the quota checks in order over a pre-supplied candidate list
+    # (candidate j is checked by check j). Returns (winner_index_or_None,
+    # thresholds, x). The caller owns the fallback draw — the production
+    # verify path draws it on-device from (p - D_1 q)_+ to stay in-graph.
+    p = np.asarray(p, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
+    p = p / p.sum()
+    q = q / q.sum()
+    D, x = solve_thresholds(p, q, len(candidates))
+    r = np.divide(p, q, out=np.full_like(p, math.inf), where=q > 0)
+    for j, y in enumerate(candidates):
+        a = accept_prob(r, D[j], D[j + 1] if j + 1 < len(D) else 0.0)
+        u = rng.random() if hasattr(rng, "random") else rng.rand()
+        if u < a[y]:
+            return j, D, x
+    return None, D, x
+
+
 def quota_accept_sample(
     p: np.ndarray,
     q: np.ndarray,
@@ -120,16 +144,10 @@ def quota_accept_sample(
     q = np.asarray(q, dtype=np.float64)
     p = p / p.sum()
     q = q / q.sum()
-    D, x = solve_thresholds(p, q, b)
-    r = np.divide(p, q, out=np.full_like(p, math.inf), where=q > 0)
-
     candidates = _draw(q, b, rng)
-    for j in range(b):
-        a = accept_prob(r, D[j], D[j + 1] if j + 1 < len(D) else 0.0)
-        u = rng.random() if hasattr(rng, "random") else rng.rand()
-        y = candidates[j]
-        if u < a[y]:
-            return int(y), "quota"
+    winner, D, _x = quota_accept_decide(p, q, candidates, rng)
+    if winner is not None:
+        return int(candidates[winner]), "quota"
     fb = fallback_law(p, q, D[0])
     if fb.sum() <= 0.0:
         # x == 0 but all checks rejected (float edge): emit from p.
