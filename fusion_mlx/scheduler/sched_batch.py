@@ -1369,6 +1369,11 @@ def _step_prefill_chunk(
                     n,
                     _oom_exc,
                 )
+                # #2111: this raise kills the request — no pause alternative
+                # exists yet.
+                from ..server_metrics import get_server_metrics
+
+                get_server_metrics().record_request_pressure_kill("prefill_oom")
                 raise
             state.request.prefill_oom_retries += 1
             logger.warning(

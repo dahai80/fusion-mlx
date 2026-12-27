@@ -2316,6 +2316,27 @@ def _render_watchdog_metrics() -> list[str]:
                 int(sm.kv_block_oob_total),
             )
         )
+        # #2111: requests killed by memory pressure (no pause alternative).
+        for _scope, _count in sorted(sm.request_pressure_kill_by_scope.items()):
+            lines.extend(
+                _fmt_metric(
+                    "fusion_mlx_request_pressure_kill_total",
+                    "counter",
+                    "Requests that died on allocation failure with no pause "
+                    "alternative (#2111 slice 1).",
+                    int(_count),
+                    {"scope": str(_scope)},
+                )
+            )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_request_pressure_kill_total",
+                "counter",
+                "Requests that died on allocation failure with no pause "
+                "alternative (#2111 slice 1).",
+                int(sm.request_pressure_kill_total),
+            )
+        )
     except Exception:
         logger.debug("watchdog metrics render error", exc_info=True)
     return lines
