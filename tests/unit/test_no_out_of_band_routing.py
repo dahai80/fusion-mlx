@@ -740,6 +740,12 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # spec-decode behavior toggle on the already-selected --enable-mtp
         # path; never selects/routes an engine.
         "FUSION_MLX_MTP_GRAMMAR",
+        # QuotaAccept sibling candidates (#2105, patches/mlx_lm_mtp/
+        # batch_generator.py). Integer b>1 draws b sibling draft tokens at
+        # the single MTP draft position and accepts them with the exact
+        # quota rule. Pure spec-decode accept knob on the already-selected
+        # --enable-mtp path; never selects/routes an engine.
+        "FUSION_MLX_MTP_SIBLINGS",
         # llama.cpp backend bridge: llama-server binary override
         # (engines/llama_cpp_backend.py:32). Points the bridge at a
         # specific llama-server executable. Pure integration-endpoint

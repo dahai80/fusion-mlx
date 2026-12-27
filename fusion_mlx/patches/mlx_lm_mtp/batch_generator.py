@@ -763,6 +763,11 @@ class _MtpState:
     # GPU→CPU sync (`int(draft_tok.tolist()[0])` would force a stall).
     draft_id: int = -1
 
+    # Issue #2105 Stage 1a: sibling candidates at the draft position,
+    # host ints, ``sibling_ids[0] == draft_id``. None when the sibling
+    # gate is off (single-candidate cycle).
+    sibling_ids: list[int] | None = None
+
     # AWSD Phase A: head-hidden that produced draft_tok. Stashed so a K>=2
     # chain cycle can draft token 1..K-1 off it without re-running the head
     # for draft 0. None on the K=1 path (no chain consumer).
@@ -802,6 +807,18 @@ def _resolve_sampler(gen_batch: Any):
     if gen_batch.samplers and gen_batch.samplers[0] is not None:
         return gen_batch.samplers[0]
     return gen_batch.fallback_sampler
+
+
+def _sibling_count() -> int:
+    """Issue #2105 Stage 1a gate: b i.i.d. sibling candidates at the draft
+    position, verified with the quota acceptance rule. 0 (default) keeps
+    the single-candidate cycle byte-identical. Stochastic (T>0) traffic
+    only; greedy and grammar cycles always run single-candidate.
+    """
+    try:
+        return max(0, int(os.environ.get("FUSION_MLX_MTP_SIBLINGS", "0")))
+    except ValueError:
+        return 0
 
 
 def _is_greedy(gen_batch):
@@ -2455,19 +2472,161 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
         else _accept_lp_for(sampler, state.draft_lp)
     )
 
-    if is_greedy:
-        accept = verify_id == draft_id
-    else:
-        log_accept = (
-            verify_accept_lp[0, draft_id].item() - draft_accept_lp[draft_id].item()
+    # Issue #2105 Stage 1a: quota acceptance over b sibling candidates.
+    # Active only on stochastic, grammar-free cycles; greedy and grammar
+    # keep the single-candidate path byte-identical.
+    quota_active = (
+        _sibling_count() > 1
+        and not is_greedy
+        and compose is None
+        and bool(state.sibling_ids)
+        and draft_accept_lp is not None
+    )
+    accept = False
+    quota_done = False
+    if quota_active:
+        import numpy as np
+
+        from fusion_mlx.speculative.mtp.quota_accept import (
+            fallback_law,
+            fit_thresholds,
+            quota_accept_prob,
         )
-        # Draw the acceptance roll from mx.random so it follows the same
-        # mx.random.seed the rest of the sampler uses (line ~962 residual
-        # sampling). stdlib ``random`` was never seeded by FusionMLX, which made
-        # stochastic acceptance irreproducible even with a fixed seed (#1330).
-        accept = log_accept >= 0 or float(
-            mx.random.uniform(shape=()).item()
-        ) < math.exp(log_accept)
+
+        cands = state.sibling_ids
+        p_np = np.asarray(verify_accept_lp[0].tolist(), dtype=np.float64)
+        q_np = np.asarray(draft_accept_lp.tolist(), dtype=np.float64)
+        try:
+            thresholds = fit_thresholds(p_np, q_np, len(cands))
+            probs = quota_accept_prob(p_np, q_np, thresholds, cands)
+        except ValueError as fit_exc:
+            logger.warning(
+                "[MTP-siblings] quota threshold fit failed (%s) — "
+                "falling back to the single-candidate rule this cycle",
+                fit_exc,
+            )
+            probs = None
+        if probs is not None:
+            # Acceptance rolls follow mx.random seeding (#1330 discipline).
+            rolls = mx.random.uniform(shape=(len(cands),)).tolist()
+            j_acc = next((j for j in range(len(cands)) if rolls[j] < probs[j]), None)
+            hidden_at_confirmed = hidden[:, 0:1, :]
+            if j_acc is None:
+                # All checks rejected: emit from the quota fallback law
+                # (p - D_1 q)_+, same cache rollback as the standard reject.
+                state.stats.cycles += 1
+                state.stats.sample_ms += (time.perf_counter() - t0) * 1000
+                state.stats.rejects += 1
+                _record_mtp_cycle(1, 0)
+                if not _rollback_after_reject(
+                    gen_batch.model,
+                    gen_batch.prompt_cache,
+                    gdn_states,
+                    accepted=0,
+                    block_size=2,
+                ):
+                    if procs is not None:
+                        _trim_token_buffer(gen_batch, 1)
+                    raise _MtpStepFallback("cache layer rejects rollback")
+                if procs is not None:
+                    _trim_token_buffer(gen_batch, 1)
+                g = fallback_law(p_np, q_np, thresholds)
+                g_logits = mx.log(
+                    mx.clip(mx.array(g).astype(mx.float32), 1e-12, 1.0)
+                ).reshape(1, -1)
+                emit_arr = mx.random.categorical(g_logits)
+                emit_id = int(emit_arr.item())
+                emit_tok = _ensure_uint32(emit_arr.reshape(1))
+                new_draft, new_draft_lp, new_head_hidden = _step_mtp(
+                    gen_batch,
+                    hidden_at_confirmed,
+                    emit_tok,
+                    prev_buf=prev_main if procs is not None else None,
+                    stats=state.stats,
+                    want_hidden=state.chain_k >= 2,
+                    compose=compose,
+                )
+                state.queue.append((emit_id, verify_lp_2d.squeeze(0), "verify"))
+                state.next_main = emit_tok
+                state.draft_tok = new_draft
+                state.draft_lp = new_draft_lp
+                state.draft_head_hidden = new_head_hidden
+                return
+            if j_acc > 0:
+                # A later sibling won: the forward's bonus logits are
+                # conditioned on c_1, so roll back the verify position and
+                # re-forward 1 confirmed token with the accepted candidate.
+                state.stats.cycles += 1
+                state.stats.sample_ms += (time.perf_counter() - t0) * 1000
+                state.stats.accepts += 1
+                _record_mtp_cycle(1, 1)
+                if not _rollback_after_reject(
+                    gen_batch.model,
+                    gen_batch.prompt_cache,
+                    gdn_states,
+                    accepted=0,
+                    block_size=2,
+                ):
+                    if procs is not None:
+                        _trim_token_buffer(gen_batch, 1)
+                    raise _MtpStepFallback("cache layer rejects rollback")
+                if procs is not None:
+                    _trim_token_buffer(gen_batch, 1)
+                acc_id = cands[j_acc]
+                acc_tok = _ensure_uint32(mx.array([acc_id], dtype=mx.int32))
+                t_bk = time.perf_counter()
+                logits_k, hidden_k, _ = _call_backbone(
+                    gen_batch.model,
+                    acc_tok[None, :],
+                    gen_batch.prompt_cache,
+                    n_confirmed=1,
+                )
+                bonus_logits_k = logits_k[:, 0, :]
+                prev_k = None
+                if procs is not None:
+                    prev_k = gen_batch._token_context[0].update_and_fetch(acc_tok)
+                    bonus_logits_k = _apply_processors(procs, prev_k, bonus_logits_k)
+                mx.eval(logits_k)
+                state.stats.backbone_ms += (time.perf_counter() - t_bk) * 1000
+                bonus_lp_2d_k = _logprobs(bonus_logits_k)
+                bonus_tok_k = sampler(bonus_lp_2d_k)
+                mx.eval(bonus_tok_k)
+                bonus_id_k = int(bonus_tok_k.tolist()[0])
+                state.queue.append((acc_id, state.draft_lp, "draft"))
+                state.queue.append((bonus_id_k, bonus_lp_2d_k.squeeze(0), "bonus"))
+                state.next_main = _ensure_uint32(bonus_tok_k)
+                new_draft, new_draft_lp, new_head_hidden = _step_mtp(
+                    gen_batch,
+                    hidden_k[:, 0:1, :],
+                    state.next_main,
+                    prev_buf=prev_k if procs is not None else None,
+                    stats=state.stats,
+                    want_hidden=state.chain_k >= 2,
+                    compose=compose,
+                )
+                state.draft_tok = new_draft
+                state.draft_lp = new_draft_lp
+                state.draft_head_hidden = new_head_hidden
+                return
+            # j_acc == 0: c_1 won and the bonus logits are already
+            # conditioned on it — drop into the standard accept path.
+            accept = True
+            quota_done = True
+
+    if not quota_done:
+        if is_greedy:
+            accept = verify_id == draft_id
+        else:
+            log_accept = (
+                verify_accept_lp[0, draft_id].item() - draft_accept_lp[draft_id].item()
+            )
+            # Draw the acceptance roll from mx.random so it follows the same
+            # mx.random.seed the rest of the sampler uses (line ~962 residual
+            # sampling). stdlib ``random`` was never seeded by FusionMLX, which made
+            # stochastic acceptance irreproducible even with a fixed seed (#1330).
+            accept = log_accept >= 0 or float(
+                mx.random.uniform(shape=()).item()
+            ) < math.exp(log_accept)
     state.stats.sample_ms += (time.perf_counter() - t0) * 1000
 
     hidden_at_confirmed = hidden[:, 0:1, :]
@@ -2880,6 +3039,21 @@ def _step_mtp(
     new_lp = _logprobs(mtp_logits_2d)
     new_tok = sampler(new_lp)
     new_accept_lp = _accept_lp_for(sampler, new_lp)
+
+    # Issue #2105 Stage 1a: sample b i.i.d. sibling candidates from the
+    # filtered draft law. The quota acceptance rule in the verify cycle
+    # needs candidates drawn from exactly the law it prices against, so
+    # the sampler callable is bypassed here (gated experimental path).
+    n_sib = _sibling_count()
+    if n_sib > 1 and compose is None:
+        sib_lp = new_accept_lp if new_accept_lp is not None else new_lp
+        row = mx.log(mx.clip(sib_lp.squeeze(0), 1e-12, 1.0))
+        sib_toks = mx.random.categorical(mx.broadcast_to(row, (n_sib, row.shape[-1])))
+        sib_ids = [int(t) for t in sib_toks.tolist()]
+        state.sibling_ids = sib_ids
+        new_tok = _ensure_uint32(mx.array(sib_ids[:1], dtype=mx.int32))
+    else:
+        state.sibling_ids = None
     # ``.tolist()`` forces evaluation; replaces the explicit ``mx.eval`` and
     # piggybacks the host-side int caching on the same sync. When chaining,
     # also eval the hidden so the next head forward sees a materialised
