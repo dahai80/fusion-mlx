@@ -2342,6 +2342,56 @@ def _render_watchdog_metrics() -> list[str]:
     return lines
 
 
+def _render_pause_recompute_metrics() -> list[str]:
+    # #2111 slice 2: pause-and-recompute lifecycle counters. Sparse until the
+    # first paused request so servers running with the knob off emit nothing.
+    lines: list[str] = []
+    try:
+        sm = get_server_metrics()
+        paused = int(sm.pause_paused_total)
+        resumed = int(sm.pause_resumed_total)
+        recomputed = int(sm.pause_tokens_recomputed_total)
+        saved = int(sm.pause_requests_saved_total)
+        if paused <= 0 and resumed <= 0 and recomputed <= 0 and saved <= 0:
+            return lines
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_pause_paused_total",
+                "counter",
+                "Running requests paused to relieve memory pressure (#2111).",
+                paused,
+            )
+        )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_pause_resumed_total",
+                "counter",
+                "Paused requests re-admitted from boundary snapshots (#2111).",
+                resumed,
+            )
+        )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_pause_tokens_recomputed_total",
+                "counter",
+                "Tokens replayed through prefill on pause resume (#2111).",
+                recomputed,
+            )
+        )
+        lines.extend(
+            _fmt_metric(
+                "fusion_mlx_pause_requests_saved_total",
+                "counter",
+                "Requests that would have died on allocation failure but "
+                "survived via pause-and-recompute (#2111).",
+                saved,
+            )
+        )
+    except Exception:
+        logger.debug("pause recompute metrics render error", exc_info=True)
+    return lines
+
+
 def _render_degradation_metrics() -> list[str]:
     # OP-2 (#0907 audit): expose degradation events (SSRF rejection, enforcer
     # lock timeout, cloud fallback, rate-limit 429) as Prometheus counters so
@@ -2729,6 +2779,7 @@ def render_prometheus_metrics() -> str:
     lines.extend(_render_tier_budget_metrics())
     lines.extend(_render_image_quality_tier_metrics())
     lines.extend(_render_preload_failure_metrics())
+    lines.extend(_render_pause_recompute_metrics())
     lines.extend(_render_watchdog_metrics())
     lines.extend(_render_degradation_metrics())
     lines.extend(_render_queue_metrics())
