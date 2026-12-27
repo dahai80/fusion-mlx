@@ -181,3 +181,131 @@ class TestPlaintextScrub:
         path.write_text(json.dumps({"api_key": "sk-a"}))
         _clear_plaintext_api_key(path)
         assert (path.stat().st_mode & 0o777) == 0o600
+
+
+# ---------------------------------------------------------------------------
+# #2124: api_key must never transition to null without a verified Keychain
+# write, legacy key locations must map into Settings, and unmapped blocks
+# must survive a save round-trip.
+# ---------------------------------------------------------------------------
+
+
+def _patch_keychain(
+    monkeypatch, *, enabled=True, available=True, set_ok=True, stored=None
+):
+    from fusion_mlx.admin import keychain
+
+    monkeypatch.setattr(keychain, "is_enabled", lambda: enabled)
+    monkeypatch.setattr(keychain, "is_available", lambda: available)
+    monkeypatch.setattr(keychain, "set_key", lambda key: set_ok)
+    monkeypatch.setattr(keychain, "get_key", lambda: stored)
+    return keychain
+
+
+class TestSaveKeepsPlaintextOnKeychainFailure:
+    def test_set_key_failure_keeps_plaintext(self, tmp_path: Path, monkeypatch):
+        _patch_keychain(monkeypatch, set_ok=False)
+        path = tmp_path / "settings.json"
+        Settings(api_key="sk-test").save(path)
+        data = json.loads(path.read_text())
+        assert data["auth"]["api_key"] == "sk-test"
+
+    def test_set_key_success_nulls_plaintext(self, tmp_path: Path, monkeypatch):
+        _patch_keychain(monkeypatch, set_ok=True, stored="sk-test")
+        path = tmp_path / "settings.json"
+        Settings(api_key="sk-test").save(path)
+        data = json.loads(path.read_text())
+        assert data["auth"]["api_key"] is None
+
+    def test_keychain_disabled_keeps_plaintext(self, tmp_path: Path, monkeypatch):
+        _patch_keychain(monkeypatch, enabled=False)
+        path = tmp_path / "settings.json"
+        Settings(api_key="sk-test").save(path)
+        data = json.loads(path.read_text())
+        assert data["auth"]["api_key"] == "sk-test"
+
+
+class TestLoadMigrationVerification:
+    def test_unverified_migration_keeps_plaintext(self, tmp_path: Path, monkeypatch):
+        # Keychain write reports success but the key is not retrievable:
+        # the plaintext copy must stay on disk.
+        _patch_keychain(monkeypatch, set_ok=True, stored=None)
+        path = tmp_path / "settings.json"
+        path.write_text(json.dumps({"auth": {"api_key": "sk-test"}}))
+        loaded = Settings.load(path)
+        assert loaded.api_key == "sk-test"
+        assert json.loads(path.read_text())["auth"]["api_key"] == "sk-test"
+
+    def test_verified_migration_clears_plaintext(self, tmp_path: Path, monkeypatch):
+        _patch_keychain(monkeypatch, set_ok=True, stored="sk-test")
+        path = tmp_path / "settings.json"
+        path.write_text(json.dumps({"auth": {"api_key": "sk-test"}}))
+        loaded = Settings.load(path)
+        assert loaded.api_key == "sk-test"
+        assert json.loads(path.read_text())["auth"]["api_key"] is None
+
+
+class TestLegacyKeyLocations:
+    def test_global_settings_auth_key_maps_into_settings(self, tmp_path: Path):
+        path = tmp_path / "settings.json"
+        path.write_text(
+            json.dumps({"global_settings": {"auth": {"api_key": "sk-legacy"}}})
+        )
+        loaded = Settings.load(path)
+        assert loaded.api_key == "sk-legacy"
+
+    def test_save_persists_legacy_key_into_auth(self, tmp_path: Path):
+        path = tmp_path / "settings.json"
+        path.write_text(
+            json.dumps({"global_settings": {"auth": {"api_key": "sk-legacy"}}})
+        )
+        Settings.load(path).save(path)
+        data = json.loads(path.read_text())
+        assert data["auth"]["api_key"] == "sk-legacy"
+
+    def test_scrub_clears_global_settings_auth_key(self, tmp_path: Path):
+        path = tmp_path / "settings.json"
+        path.write_text(
+            json.dumps({"global_settings": {"auth": {"api_key": "sk-legacy"}}})
+        )
+        _clear_plaintext_api_key(path)
+        gs = json.loads(path.read_text())["global_settings"]
+        assert gs["auth"]["api_key"] is None
+
+
+class TestUnmappedBlocksPreserved:
+    def test_save_round_trips_unmapped_block(self, tmp_path: Path):
+        path = tmp_path / "settings.json"
+        path.write_text(
+            json.dumps({"auth": {"api_key": "sk-a"}, "legacy_block": {"x": 1}})
+        )
+        loaded = Settings.load(path)
+        assert loaded.extra_blocks == {"legacy_block": {"x": 1}}
+        loaded.save(path)
+        data = json.loads(path.read_text())
+        assert data["legacy_block"] == {"x": 1}
+        assert data["auth"]["api_key"] == "sk-a"
+
+    def test_mapped_sections_win_over_preserved_copies(self, tmp_path: Path):
+        path = tmp_path / "settings.json"
+        path.write_text(
+            json.dumps({"model_settings": {"m": {"a": 1}}, "model_settings2": {}})
+        )
+        loaded = Settings.load(path)
+        loaded.model_settings["m"]["a"] = 2
+        loaded.save(path)
+        data = json.loads(path.read_text())
+        assert data["model_settings"]["m"]["a"] == 2
+
+    def test_fresh_settings_save_has_no_extra_blocks(self, tmp_path: Path):
+        path = tmp_path / "settings.json"
+        Settings(api_key="sk-test").save(path)
+        data = json.loads(path.read_text())
+        assert set(data) == {
+            "auth",
+            "sub_keys",
+            "model_settings",
+            "global_settings",
+            "integrations",
+            "mcp",
+        }

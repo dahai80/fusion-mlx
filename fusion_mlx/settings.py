@@ -93,6 +93,16 @@ def _clear_plaintext_api_key(path: Path) -> None:
         auth_data["api_key"] = None
         data["auth"] = auth_data
         changed = True
+    # #2124: legacy files may also carry the key under
+    # global_settings.auth.api_key; the migration must scrub that too or
+    # the plaintext survives the Keychain move.
+    gs_data = data.get("global_settings")
+    gs_auth = gs_data.get("auth") if isinstance(gs_data, dict) else None
+    if isinstance(gs_auth, dict) and gs_auth.get("api_key"):
+        gs_auth["api_key"] = None
+        gs_data["auth"] = gs_auth
+        data["global_settings"] = gs_data
+        changed = True
     if not changed:
         return
     raw = json.dumps(data, indent=2).encode("utf-8")
@@ -143,6 +153,12 @@ class Settings:
     global_settings: dict[str, Any] = field(default_factory=dict)
     integrations: IntegrationSettings = field(default_factory=IntegrationSettings)
     mcp: MCPSettings = field(default_factory=MCPSettings)
+    # #2124: unknown top-level blocks from legacy settings.json files,
+    # captured on load and re-emitted on save so a settings round-trip can
+    # no longer silently flatten them away.
+    extra_blocks: dict[str, Any] = field(
+        default_factory=dict, repr=False, compare=False
+    )
 
     @property
     def auth(self) -> _SettingsAuthView:
@@ -160,8 +176,18 @@ class Settings:
 
             if is_enabled() and is_available():
                 if self.api_key:
-                    set_key(self.api_key)
-                save_api_key = None
+                    # #2124: only null the plaintext after the Keychain
+                    # write verifiably succeeded; a silent set_key failure
+                    # must keep the key on disk, not drop it.
+                    if set_key(self.api_key):
+                        save_api_key = None
+                    else:
+                        logger.warning(
+                            "keychain: set_key failed; keeping plaintext api_key "
+                            "in settings.json"
+                        )
+                else:
+                    save_api_key = None
         except Exception:
             logger.warning("keychain: save-path check failed, keeping plaintext")
         data = {
@@ -182,6 +208,10 @@ class Settings:
             "integrations": self.integrations.to_dict(),
             "mcp": self.mcp.to_dict(),
         }
+        # #2124: re-emit unmapped legacy blocks captured at load; mapped
+        # sections always win over the preserved copies.
+        for block_key, block_value in self.extra_blocks.items():
+            data.setdefault(block_key, block_value)
         # 审计0830 P0-6: settings.json 含明文 api_key, 原 write_text 无权限约束,
         # 默认 umask 022 -> 0644 任意本地进程可读。os.open 0o600 原子建新文件
         # (无 write_text+chmod TOCTOU 窗口); 已存在文件 mode 不变, 补 chmod 0o600 收敛。
@@ -192,6 +222,14 @@ class Settings:
         finally:
             os.close(fd)
         os.chmod(path, 0o600)
+        # #2124: a transition from a set key to null on disk is only legal
+        # via the guarded Keychain branch above; log it so any future
+        # regression is visible in the serve log.
+        if save_api_key is None and self.api_key:
+            logger.info(
+                "settings: plaintext api_key removed from settings.json "
+                "(stored in Keychain)"
+            )
 
     def save(self, path: Path) -> None:
         """Serialize settings to JSON (sync, for CLI/init context)."""
@@ -237,6 +275,14 @@ class Settings:
                 api_key = (
                     auth_data.get("api_key") if isinstance(auth_data, dict) else None
                 )
+            # #2124: legacy files kept the key under global_settings.auth;
+            # map it so a later Settings.save() persists the real key into
+            # auth.api_key instead of nulling it and locking clients out.
+            if not api_key:
+                gs_data = data.get("global_settings")
+                gs_auth = gs_data.get("auth") if isinstance(gs_data, dict) else None
+                if isinstance(gs_auth, dict):
+                    api_key = gs_auth.get("api_key")
 
             if kc_enabled:
                 if kc_key is not None:
@@ -251,7 +297,10 @@ class Settings:
                         )
                         _clear_plaintext_api_key(path)
                 elif api_key:
-                    if set_key(api_key):
+                    # #2124: verify the key is retrievable before scrubbing
+                    # the plaintext copy; a Keychain write that cannot be
+                    # read back must not lose the only copy of the key.
+                    if set_key(api_key) and get_key() == api_key:
                         logger.info(
                             "keychain: migrated plaintext api_key from settings.json "
                             "into Keychain; clearing plaintext"
@@ -259,10 +308,30 @@ class Settings:
                         _clear_plaintext_api_key(path)
                     else:
                         logger.warning(
-                            "keychain: migration failed, keeping plaintext api_key"
+                            "keychain: migration failed or unverified, keeping "
+                            "plaintext api_key"
                         )
 
             sub_keys = [SubKeyEntry(**sk) for sk in data.get("sub_keys", [])]
+            # #2124: capture unmapped top-level blocks so the next save
+            # re-emits them instead of flattening the file.
+            mapped = {
+                "api_key",
+                "auth",
+                "sub_keys",
+                "model_settings",
+                "global_settings",
+                "integrations",
+                "mcp",
+            }
+            extra_blocks = {k: v for k, v in data.items() if k not in mapped}
+            if extra_blocks:
+                logger.info(
+                    "settings: preserving %d unmapped top-level block(s) from "
+                    "settings.json: %s",
+                    len(extra_blocks),
+                    ", ".join(sorted(extra_blocks)),
+                )
             integrations_data = data.get("integrations", {})
             integrations = (
                 IntegrationSettings.from_dict(integrations_data)
@@ -282,6 +351,7 @@ class Settings:
                 global_settings=data.get("global_settings", {}),
                 integrations=integrations,
                 mcp=mcp,
+                extra_blocks=extra_blocks,
             )
         except (json.JSONDecodeError, KeyError):
             return cls()
