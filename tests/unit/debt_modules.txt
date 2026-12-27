@@ -1519,12 +1519,31 @@ test_mtp_inject_and_install.py
 # 38×ModuleNotFoundError `fusion_mlx.spec_decode` — module RENAMED to
 # `fusion_mlx.speculative` (same root as dflash_spec_decode). Dead import
 # path. REMOVED-CONTRACT (module rename). Rule 7.
+# Re-eval 2026-12-27: import paths fixed to `fusion_mlx.speculative.mtp`
+# (42 replacements) → 22p/16f. Remaining 16 are stale-contract
+# adjudications, not import rot:
+#   - detect eligibility: >=2 layers now CHAIN (TREE only via external
+#     sidecar); non-int num_layers ("1", 1.0) now NONE (strict int check)
+#   - accept_counter.record_accept no longer raises on negative
+#     tokens_saved; cache_patch idempotency now returns True both calls
+#     (mlx_lm ArraysCache carries rollback_state natively, patch is a
+#     no-op guard)
+#   - CLI tests subprocess `vllm_mlx.cli` → package is `fusion_mlx.cli`
+#   - 4 metrics tests import `_render_spec_decode_mtp_counters` /
+#     `_render_prometheus` — MTP counter series deliberately dropped from
+#     `_render_spec_decode_metrics` (dflash2/dspark only)
+#   - build_mtp_module now returns a tuple; zero-layer ValueError gone;
+#     head attr `pre_fc_norm_hidden` absent; inject tests call
+#     `.parameters()` on the tuple
+# Rescue = rewrite/delete against current prod behavior, then remove line.
 test_mtp_spec_decode.py
-# KEEP_QUARANTINED test_mtp_stream_contract.py (eval 2026-08-30): 7c,
-# 10×ModuleNotFoundError `fusion_mlx.spec_decode` (same rename root) +
-# cross-test `tests.test_mtp_spec_decode` attribute (collection-order
-# coupling to quarantined sibling). REMOVED-CONTRACT. Rule 7.
-test_mtp_stream_contract.py
+# RESCUED 2026-12-27 — commented out = un-quarantined = collected; 7/7 pass.
+# Root cause = stale module paths from the `fusion_mlx.spec_decode` →
+# `fusion_mlx.speculative` rename plus the tests/ flat → tests/unit layout
+# move: `tests.test_mtp_spec_decode` → `tests.unit.test_mtp_spec_decode`,
+# `fusion_mlx.spec_decode.mtp.*` → `fusion_mlx.speculative.mtp.*`. No
+# prod change; all assertions held.
+# test_mtp_stream_contract.py
 # test_mxfp4_moe_guardrail.py  (RESCUED 2026-08-19 — commented out = un-quarantined = collected; 42 pass. Brand-rename drift: 2 Prometheus render tests asserted stale rapid_mlx_* prefix but prod render_prometheus_lines() emits fusion_mlx_* (fusion_mlx/mxfp4_moe_guardrail.py:205-210); docstring ref vllm_mlx/_mxfp4_moe_guardrail.py → fusion_mlx/mxfp4_moe_guardrail.py. REAL data fix: aliases.json gpt-oss-20b-mxfp4-q8 is_moe false→true (20B/3.6B-active OpenAI MoE, was false → mlx#3402 guardrail returned before warning → alerts inert). Issue #544.)
 # RESCUED 2026-08-19 b24 — commented out = un-quarantined = collected; 6/6 pass.
 # PROD FIX in fusion_mlx/cache/paged_ssd_cache.py: top-level __nstate__ marker

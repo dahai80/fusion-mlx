@@ -113,7 +113,7 @@ def _fixture_source(test_module_name: str) -> str:
 
 @pytest.mark.parametrize(
     "test_module_name",
-    ["tests.test_mtp_spec_decode", "tests.test_mtp_lossless"],
+    ["tests.unit.test_mtp_spec_decode", "tests.unit.test_mtp_lossless"],
 )
 def test_mtp_fixture_does_not_call_thread_bound_stream_factories(
     test_module_name: str,
@@ -229,7 +229,7 @@ def _assert_main_thread_can_eval_under_current_generation_stream() -> None:
 
 @pytest.mark.parametrize(
     "test_module_name",
-    ["tests.test_mtp_spec_decode", "tests.test_mtp_lossless"],
+    ["tests.unit.test_mtp_spec_decode", "tests.unit.test_mtp_lossless"],
 )
 def test_mtp_fixture_setup_restores_generation_stream_after_worker_pollution(
     test_module_name: str,
@@ -283,7 +283,7 @@ def test_mtp_fixture_setup_restores_generation_stream_after_worker_pollution(
 
 @pytest.mark.parametrize(
     "test_module_name",
-    ["tests.test_mtp_spec_decode", "tests.test_mtp_lossless"],
+    ["tests.unit.test_mtp_spec_decode", "tests.unit.test_mtp_lossless"],
 )
 def test_mtp_generate_step_survives_worker_pollution_via_fixture(
     test_module_name: str,
@@ -318,10 +318,9 @@ def test_mtp_generate_step_survives_worker_pollution_via_fixture(
     # ``test_mtp_generator_reads_generation_stream_at_call_time``).
     _pollute_generation_stream_from_worker()
 
-    from fusion_mlx.spec_decode.mtp.accept_counter import MTPAcceptCounter
-    from fusion_mlx.spec_decode.mtp.generator import mtp_generate_step
-
-    from tests.test_mtp_spec_decode import _MockedQwen35Model
+    from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
+    from fusion_mlx.speculative.mtp.generator import mtp_generate_step
+    from tests.unit.test_mtp_spec_decode import _MockedQwen35Model
 
     mod = __import__(test_module_name, fromlist=["_reset_mtp_module_state"])
     fixture_func = _unwrap_fixture_func(mod._reset_mtp_module_state)
@@ -389,7 +388,7 @@ def test_mtp_generator_reads_generation_stream_at_call_time():
     Both checks are AST/source-text based — no runtime import order
     games.
     """
-    import fusion_mlx.spec_decode.mtp.generator as generator_mod
+    import fusion_mlx.speculative.mtp.generator as generator_mod
 
     # 1. Module-scope check.
     assert not hasattr(generator_mod, "generation_stream"), (
