@@ -1369,12 +1369,41 @@ def _step_prefill_chunk(
                     n,
                     _oom_exc,
                 )
-                # #2111: this raise kills the request — no pause alternative
-                # exists yet.
-                from ..server_metrics import get_server_metrics
+                # #2111: before letting the request die, try pausing a
+                # running row to free its KV, then retry this chunk once.
+                paused_rid = None
+                try:
+                    paused_rid = self._pause_victim_for_pressure()
+                except Exception:
+                    logger.debug("pause-victim attempt failed", exc_info=True)
+                if paused_rid is not None:
+                    from ..server_metrics import get_server_metrics
 
-                get_server_metrics().record_request_pressure_kill("prefill_oom")
-                raise
+                    get_server_metrics().record_pause_event(saved_request=1)
+                    logger.info(
+                        "prefill OOM: paused %s to free KV, retrying chunk for %s",
+                        paused_rid,
+                        state.request.request_id,
+                    )
+                    try:
+                        mx.clear_cache()
+                    except Exception:
+                        logger.debug(
+                            "mx.clear_cache failed in pause-retry path",
+                            exc_info=True,
+                        )
+                    out = self.model(chunk, cache=state.cache, **chunk_kwargs)
+                    eval_targets = [c.state for c in state.cache]
+                    if capture_slice is not None and getattr(
+                        out, "hidden_states", None
+                    ):
+                        eval_targets.extend(out.hidden_states)
+                    mx.eval(eval_targets)
+                else:
+                    from ..server_metrics import get_server_metrics
+
+                    get_server_metrics().record_request_pressure_kill("prefill_oom")
+                    raise
             state.request.prefill_oom_retries += 1
             logger.warning(
                 "prefill OOM for %s (chunk=%d) — clearing MLX cache and retrying once: %s",

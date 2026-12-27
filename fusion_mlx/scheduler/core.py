@@ -33,6 +33,9 @@ except ImportError:
     detect_output_parser = None
     HAS_OUTPUT_PARSER = False
 
+from . import (
+    sched_pause as _sched_pause,  # noqa: F401 — registers in sys.modules for the auto-bind loop
+)
 from .sched_admission import *  # noqa: F403
 from .sched_admission import (
     _drop_terminal_partial_for_stateful,
@@ -288,6 +291,7 @@ _sched_mod_names = (
     "sched_cache",
     "sched_init",
     "sched_misc",
+    "sched_pause",
     "sched_query",
     "sched_response",
     "sched_schedule",
