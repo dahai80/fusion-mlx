@@ -2579,7 +2579,7 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
                 # Fallback law (p - D_1 q)_+ normalized, computed on the
                 # GPU from the already-materialized laws — no host round
                 # trip for the full vocabulary.
-                g = mx.maximum(p_gpu / z_p - thresholds[0] * (q_gpu / z_q), 0.0)
+                g = mx.maximum(p_gpu / z_p - float(thresholds[0]) * (q_gpu / z_q), 0.0)
                 g_total = g.sum()
                 g = mx.where(g_total > 0.0, g / g_total, p_gpu / z_p)
                 g_logits = mx.log(mx.maximum(g, 1e-12)).reshape(1, -1)
