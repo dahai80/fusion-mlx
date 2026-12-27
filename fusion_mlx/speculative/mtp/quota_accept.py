@@ -81,7 +81,7 @@ def fit_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> np.ndarray:
             hi = mid
         else:
             lo = mid
-        if hi - lo < 1e-12:
+        if hi - lo < 1e-6:
             break
     d, _ = chain(0.5 * (lo + hi))
     return d

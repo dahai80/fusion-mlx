@@ -2507,8 +2507,14 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
         # verify_accept_lp / draft_accept_lp are log-probabilities — the
         # quota math module prices in the probability domain. exp here
         # (feeding raw lps made r = p/q meaningless and accept ~0).
-        p_np = np.exp(np.asarray(verify_accept_lp[0].tolist(), dtype=np.float64))
-        q_np = np.exp(np.asarray(draft_accept_lp.tolist(), dtype=np.float64))
+        # One fused device sync for both laws (two full-vocab tolist calls
+        # cost more per cycle than the extra accepted token recovers).
+        v = verify_accept_lp[0]
+        d = draft_accept_lp
+        both_np = np.asarray(mx.concatenate([v, d]).tolist(), dtype=np.float64)
+        n_v = v.shape[0]
+        p_np = np.exp(both_np[:n_v])
+        q_np = np.exp(both_np[n_v:])
         p_np = p_np / p_np.sum()
         q_np = q_np / q_np.sum()
         try:

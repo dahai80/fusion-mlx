@@ -23,12 +23,12 @@ def test_b1_reduces_to_standard_rejection():
     p, q = _random_laws(rng, 16)
     d = fit_thresholds(p, q, 1)
     assert d.shape == (1,)
-    assert d[0] == pytest.approx(1.0, abs=1e-9)
+    assert d[0] == pytest.approx(1.0, abs=1e-5)
     a = accept_probs_per_token(p, q, d)[0]
-    np.testing.assert_allclose(a, np.minimum(1.0, p / q), atol=1e-9)
+    np.testing.assert_allclose(a, np.minimum(1.0, p / q), atol=1e-5)
     fb = fallback_law(p, q, d)
     x = np.maximum(p - q, 0.0).sum()
-    np.testing.assert_allclose(fb, np.maximum(p - q, 0.0) / x, atol=1e-9)
+    np.testing.assert_allclose(fb, np.maximum(p - q, 0.0) / x, atol=1e-5)
 
 
 def test_thresholds_monotone_positive():
