@@ -2755,8 +2755,16 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
 
         from fusion_mlx.speculative.quota_accept import quota_accept_decide
 
-        p0 = np.asarray(mx.exp(verify_accept_lps[0].reshape(-1)), dtype=np.float64)
-        q0 = np.asarray(mx.exp(draft_accept_lps[0].reshape(-1)), dtype=np.float64)
+        # bfloat16 has no PEP 3118 buffer format — cast through float32
+        # before crossing into numpy (same trap as #1759 logprobs).
+        p0 = np.asarray(
+            mx.exp(verify_accept_lps[0].reshape(-1)).astype(mx.float32),
+            dtype=np.float64,
+        )
+        q0 = np.asarray(
+            mx.exp(draft_accept_lps[0].reshape(-1)).astype(mx.float32),
+            dtype=np.float64,
+        )
         p0 = p0 / p0.sum()
         q0 = q0 / q0.sum()
         siblings = [
