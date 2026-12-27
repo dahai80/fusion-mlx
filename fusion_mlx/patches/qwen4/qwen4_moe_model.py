@@ -597,10 +597,13 @@ class SparseMoeBlock(nn.Module):
         self.shared_expert = MLP(args.hidden_size, args.shared_expert_intermediate_size)
         self.shared_expert_gate = nn.Linear(args.hidden_size, 1, bias=False)
         # #2106: footprint telemetry handle; layer_idx attached by
-        # DecoderLayer. -1 until then (accumulate is skipped).
+        # DecoderLayer. -1 until then (accumulate is skipped). Absolute
+        # import: this vendored file is loaded via spec_from_file_location
+        # with __package__="mlx_lm.models", so a relative import escapes
+        # fusion_mlx and silently disables telemetry on every real load.
         self.layer_idx = -1
         try:
-            from ...expert_footprint import get_expert_footprint
+            from fusion_mlx.expert_footprint import get_expert_footprint
 
             self._footprint = get_expert_footprint()
             self._footprint.register_layer(args.num_experts)

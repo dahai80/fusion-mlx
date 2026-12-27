@@ -10,6 +10,7 @@ drains it lazily from a metrics read path.
 """
 
 import logging
+import math
 import os
 import threading
 
@@ -18,10 +19,34 @@ import mlx.core as mx
 logger = logging.getLogger(__name__)
 
 _ENV_FLAG = "FUSION_MLX_EXPERT_FOOTPRINT"
+_POLICY_ENV_FLAG = "FUSION_MLX_EXPERT_FOOTPRINT_POLICY"
 
 
 def _enabled() -> bool:
     return os.environ.get(_ENV_FLAG, "1") != "0"
+
+
+def policy_enabled() -> bool:
+    # Issue #2117: depth-policy footprint correction is opt-in (default off);
+    # when off, all cost models keep byte-identical behavior.
+    return os.environ.get(_POLICY_ENV_FLAG, "") == "1"
+
+
+def expert_relative_cost(hint: dict | None, depth: int, ref_depth: int) -> float | None:
+    # Issue #2117: relative verify cost of `depth` vs `ref_depth` under an
+    # expert-activation saturation model E(d) = N * (1 - exp(-alpha * d)).
+    # Returns None when no usable hint is available (callers keep their
+    # token-count pricing in that case).
+    if not hint:
+        return None
+    alpha = hint.get("alpha", 0.0)
+    if alpha <= 0.0 or depth <= 0 or ref_depth <= 0:
+        return None
+    e_d = 1.0 - math.exp(-alpha * depth)
+    e_ref = 1.0 - math.exp(-alpha * ref_depth)
+    if e_ref <= 0.0:
+        return None
+    return e_d / e_ref
 
 
 class ExpertFootprint:
@@ -34,6 +59,9 @@ class ExpertFootprint:
         self._hists: list[mx.array] = []
         self._samples = 0
         self._verify_active = False
+        self._win_cycles = 0
+        self._win_depth_sum = 0
+        self._policy_hint: dict | None = None
 
     def configure(self, num_layers: int, num_experts: int) -> None:
         with self._lock:
@@ -64,6 +92,15 @@ class ExpertFootprint:
 
     def set_verify_active(self, active: bool) -> None:
         self._verify_active = bool(active)
+
+    def note_verify_window(self, depth: int) -> None:
+        # Host-side per-cycle depth note (issue #2117): the depth is already
+        # a Python int at the call site, so this never touches the GPU.
+        if depth <= 0:
+            return
+        with self._lock:
+            self._win_cycles += 1
+            self._win_depth_sum += int(depth)
 
     def accumulate(self, layer_idx: int, idx: mx.array) -> None:
         if not _enabled() or not self._verify_active:
@@ -119,7 +156,45 @@ class ExpertFootprint:
                 )
             except Exception:
                 logger.debug("expert footprint metric record failed", exc_info=True)
+        self._update_policy_hint(snap)
         return snap
+
+    def _update_policy_hint(self, snap: dict) -> None:
+        # Issue #2117: fit the saturation curve alpha from the drained window
+        # (mean distinct experts per layer-forward + mean verify depth).
+        # Host ints/floats only; the callers of policy_hint() must never
+        # trigger a GPU sync.
+        with self._lock:
+            win_cycles, win_depth_sum = self._win_cycles, self._win_depth_sum
+            self._win_cycles, self._win_depth_sum = 0, 0
+            if not self._num_layers or self._num_experts <= 0:
+                self._policy_hint = None
+                return
+            if snap["samples"] <= 0:
+                self._policy_hint = None
+                return
+            # distinct per layer-forward: each accumulate() call is one
+            # (layer, verify-forward) router output.
+            distinct_pf = snap["distinct_total"] / snap["samples"]
+            if win_cycles <= 0 or distinct_pf <= 0.0:
+                self._policy_hint = None
+                return
+            avg_depth = win_depth_sum / win_cycles
+            frac = distinct_pf / self._num_experts
+            if frac >= 1.0 or avg_depth <= 0.0:
+                self._policy_hint = None
+                return
+            alpha = -math.log(1.0 - frac) / avg_depth
+            self._policy_hint = {
+                "alpha": alpha,
+                "distinct_per_forward": distinct_pf,
+                "avg_depth": avg_depth,
+                "num_experts": self._num_experts,
+            }
+
+    def policy_hint(self) -> dict | None:
+        with self._lock:
+            return dict(self._policy_hint) if self._policy_hint else None
 
 
 _instance: ExpertFootprint | None = None

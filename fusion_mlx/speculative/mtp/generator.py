@@ -596,10 +596,25 @@ def mtp_generate_step(
 
     next_k = _controller.pick_k() if _controller is not None else 1
 
+    # Issue #2117: expert-footprint accumulation is gated to verify forwards
+    # (same discipline as the serve path). Resolved lazily once per call; a
+    # failure here is non-fatal — generation continues un-instrumented.
+    try:
+        from ...expert_footprint import get_expert_footprint
+
+        _fp = get_expert_footprint()
+    except Exception:
+        _fp = None
+
     def _record_round(k_used: int, round_wall_ms: float, accepts: list[bool]) -> None:
         if _controller is None:
             return
         _controller.record(k_used, round_wall_ms, accepts)
+        # Per-window depth note (host int, no GPU sync) so the policy hint
+        # can fit the saturation curve against actual depths. k_used == 0 is
+        # a plain backbone round — the serve path does not note those.
+        if _fp is not None and k_used > 0:
+            _fp.note_verify_window(int(k_used))
 
     while ntoks < max_tokens:
         round_start_perf = time.perf_counter()
@@ -694,13 +709,19 @@ def mtp_generate_step(
             mx.eval(drafts_arr, y_with_drafts)
             drafts_list = [int(t) for t in drafts_arr.tolist()]
 
-            (
-                accepted,
-                accept_flags,
-                next_info,
-                eos_cut,
-                hidden,
-            ) = _grammar_verify(y_with_drafts, drafts_list, k_len)
+            if _fp is not None:
+                _fp.set_verify_active(True)
+            try:
+                (
+                    accepted,
+                    accept_flags,
+                    next_info,
+                    eos_cut,
+                    hidden,
+                ) = _grammar_verify(y_with_drafts, drafts_list, k_len)
+            finally:
+                if _fp is not None:
+                    _fp.set_verify_active(False)
             accepted_count = len(accepted)
             accepts_for_record = accept_flags[:accepted_count]
             round_wall_ms = (time.perf_counter() - round_start_perf) * 1000.0
@@ -775,13 +796,19 @@ def mtp_generate_step(
             )
             y_with_drafts = mx.concatenate([y, drafts_arr])
 
-            toks, lps, accept_lps, hidden, prev_tokens = _step_backbone(
-                y_with_drafts,
-                prev_tokens,
-                n_predict=k_len + 1,
-                n_confirmed=k_len,
-                xtc_draw=first_xtc_draw,
-            )
+            if _fp is not None:
+                _fp.set_verify_active(True)
+            try:
+                toks, lps, accept_lps, hidden, prev_tokens = _step_backbone(
+                    y_with_drafts,
+                    prev_tokens,
+                    n_predict=k_len + 1,
+                    n_confirmed=k_len,
+                    xtc_draw=first_xtc_draw,
+                )
+            finally:
+                if _fp is not None:
+                    _fp.set_verify_active(False)
 
             u = mx.random.uniform()
             drafts_i32 = drafts_arr.astype(mx.int32)

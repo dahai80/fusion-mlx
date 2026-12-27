@@ -4,6 +4,8 @@ import logging
 import threading
 from collections import deque
 
+from fusion_mlx import expert_footprint
+
 logger = logging.getLogger(__name__)
 
 COST_EWMA_ALPHA = 0.3
@@ -56,16 +58,41 @@ class CostModel:
         if not ds:
             return 0.0
         if drafts <= ds[0]:
-            return self._ewma[ds[0]]
-        if drafts >= ds[-1]:
-            return self._ewma[ds[-1]]
-        for i in range(1, len(ds)):
-            hi = ds[i]
-            if drafts <= hi:
-                lo = ds[i - 1]
-                t = (drafts - lo) / (hi - lo)
-                return self._ewma[lo] + t * (self._ewma[hi] - self._ewma[lo])
-        return self._ewma[ds[-1]]
+            base = self._ewma[ds[0]]
+        elif drafts >= ds[-1]:
+            base = self._ewma[ds[-1]]
+        else:
+            base = 0.0
+            for i in range(1, len(ds)):
+                hi = ds[i]
+                if drafts <= hi:
+                    lo = ds[i - 1]
+                    t = (drafts - lo) / (hi - lo)
+                    base = self._ewma[lo] + t * (self._ewma[hi] - self._ewma[lo])
+                    break
+            if base == 0.0:
+                base = self._ewma[ds[-1]]
+        return self._apply_footprint_correction(drafts, base)
+
+    def _apply_footprint_correction(self, drafts: int, base: float) -> float:
+        # Issue #2117: when the policy gate is on and a footprint hint is
+        # available, replace the flat endpoint extrapolation (drafts beyond
+        # the sampled range) with expert-activation saturation growth.
+        # Interpolated depths keep their measured wall_ms.
+        if base <= 0.0 or not self._depths or not expert_footprint.policy_enabled():
+            return base
+        if self._depths[0] <= drafts <= self._depths[-1]:
+            return base
+        ref = self._depths[0] if drafts < self._depths[0] else self._depths[-1]
+        if ref == drafts:
+            return base
+        hint = expert_footprint.get_expert_footprint().policy_hint()
+        if not hint:
+            return base
+        ratio = expert_footprint.expert_relative_cost(hint, drafts, ref)
+        if ratio is None:
+            return base
+        return base * ratio
 
     def sample_string(self) -> str:
         return " ".join(f"{d}:{self._ewma[d]:.0f}ms" for d in self._depths)
