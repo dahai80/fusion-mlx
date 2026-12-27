@@ -2518,7 +2518,10 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
         z_q = q_gpu.sum()
         # r = p/q = exp(lp_p - lp_q) * (z_q / z_p); sorting by the log
         # ratio sorts by r, and phi only needs (r, q) in that order.
-        lp_diff = v_lp - d_lp
+        # Tokens with q = 0 (sampler-filtered to -inf) get lp_diff = +inf
+        # and exp overflow — clamp so they stay finite; they sort last
+        # and their q = 0 makes their phi contribution exactly zero.
+        lp_diff = mx.minimum(v_lp - d_lp, 80.0)
         order = mx.argsort(lp_diff)
         scale = z_q / z_p
         n_v = int(v_lp.shape[0])
@@ -2529,7 +2532,9 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
                 mx.exp(mx.take(lp_diff, mx.array(cands, dtype=mx.int32))) * scale,
             ]
         )
-        host = np.asarray(packed.tolist(), dtype=np.float64)
+        # Direct numpy view of a float32 MLX array — the tolist() detour
+        # costs ~10ms per cycle on a 3-vocab packed array.
+        host = np.asarray(mx.cast(packed, mx.float32), dtype=np.float64)
         r_sorted = host[:n_v]
         q_sorted = host[n_v : 2 * n_v]
         r_cands = host[2 * n_v :]
