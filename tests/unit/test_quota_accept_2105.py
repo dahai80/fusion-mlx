@@ -9,9 +9,14 @@ import numpy as np
 import pytest
 
 from fusion_mlx.speculative.quota_accept import (
+    accept_prob,
+    accept_probs_from_r,
     fallback_law,
+    quota_accept_decide,
+    quota_accept_decide_sorted,
     quota_accept_sample,
     solve_thresholds,
+    solve_thresholds_sorted,
 )
 
 
@@ -108,3 +113,57 @@ def test_more_candidates_shrink_fallback_mass():
         _D, x = solve_thresholds(p, q, b)
         xs.append(x)
     assert xs[0] >= xs[1] >= xs[2]
+
+
+def test_solve_thresholds_sorted_matches_full():
+    # The wiring's hot path feeds pre-sorted (r, q) arrays off the device
+    # argsort; the sorted entry point must reproduce the full-law chain.
+    rng = np.random.default_rng(7)
+    for _ in range(8):
+        p, q = _random_laws(rng)
+        b = int(rng.integers(2, 6))
+        D_full, x_full = solve_thresholds(p, q, b)
+        r = np.divide(p, q, out=np.full_like(p, np.inf), where=q > 0)
+        order = np.argsort(r)
+        D_sorted, x_sorted = solve_thresholds_sorted(r[order], q[order], b, p[order])
+        np.testing.assert_allclose(D_sorted, D_full, atol=2e-6)
+        assert x_sorted == pytest.approx(x_full, abs=2e-6)
+        # p implied by q * r must give the same chain too (wiring path).
+        D_impl, _x = solve_thresholds_sorted(r[order], q[order], b)
+        np.testing.assert_allclose(D_impl, D_full, atol=2e-6)
+
+
+def test_accept_probs_from_r_matches_full_vector():
+    rng = np.random.default_rng(8)
+    for _ in range(8):
+        p, q = _random_laws(rng)
+        b = int(rng.integers(2, 6))
+        D, _x = solve_thresholds(p, q, b)
+        cands = rng.choice(len(p), size=b, p=q / q.sum())
+        r = np.divide(p, q, out=np.full_like(p, np.inf), where=q > 0)
+        fast = accept_probs_from_r(r[cands], D)
+        for j, y in enumerate(cands):
+            d_next = D[j + 1] if j + 1 < len(D) else 0.0
+            full = accept_prob(r, D[j], d_next)[y]
+            assert fast[j] == pytest.approx(float(full), abs=1e-12)
+
+
+def test_decide_sorted_matches_decide_distribution():
+    # The sorted fast path must reproduce the full-law decide's threshold
+    # chain and per-candidate acceptance probabilities. Decisions
+    # themselves are u < a[j] rolls — with chains agreeing only to the
+    # bisection tolerance, a u within 1e-6 of a prob legitimately flips,
+    # so probabilities (not decisions) are the asserted invariant.
+    rng = np.random.default_rng(9)
+    for _ in range(20):
+        p, q = _random_laws(rng)
+        cands = list(rng.choice(len(p), size=3, p=q / q.sum()))
+        _w, D_full, _x = quota_accept_decide(p, q, cands, rng)
+        pn, qn = p / p.sum(), q / q.sum()
+        r = np.divide(pn, qn, out=np.full_like(p, np.inf), where=qn > 0)
+        order = np.argsort(r)
+        _w, D_sorted, _x = quota_accept_decide_sorted(r[order], q[order], r[cands], rng)
+        np.testing.assert_allclose(D_sorted, D_full, atol=2e-6)
+        a_full = accept_probs_from_r(r[cands], D_full)
+        a_sorted = accept_probs_from_r(r[cands], D_sorted)
+        np.testing.assert_allclose(a_sorted, a_full, atol=1e-5)

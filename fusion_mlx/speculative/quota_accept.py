@@ -22,23 +22,17 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
-def _phi(D: float, q: np.ndarray, p: np.ndarray) -> float:
-    return float(np.sum(np.maximum(D * q - p, 0.0)))
-
-
-def solve_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> tuple[list[float], float]:
-    # Solve for (D_1..D_b, x). Parametrize by D_1 = t: D_2 = t - 1 (from
-    # D_1 - D_2 = 1), x = phi(D_1) - D_2, then recurse D_{j+1} = phi(D_j) - x
-    # for j >= 2 and root-find t so that D_{b+1} = 0.
-    p = np.asarray(p, dtype=np.float64)
-    q = np.asarray(q, dtype=np.float64)
-
+def _solve_with_phi(phi, b: int, x_at_one: float) -> tuple[list[float], float]:
+    # Shared root-find for (D_1..D_b, x). Parametrized by D_1 = t:
+    # D_2 = t - 1 (from D_1 - D_2 = 1), x = phi(D_1) - D_2, then recurse
+    # D_{j+1} = phi(D_j) - x for j >= 2 and root-find t so that
+    # D_{b+1} = 0.
     def chain(t: float) -> tuple[list[float], float]:
         d2 = t - 1.0
-        x = _phi(t, q, p) - d2
+        x = phi(t) - d2
         ds = [t, d2]
         for _ in range(b - 1):
-            ds.append(_phi(ds[-1], q, p) - x)
+            ds.append(phi(ds[-1]) - x)
         return ds, x
 
     def gap(t: float) -> float:
@@ -64,7 +58,7 @@ def solve_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> tuple[list[float],
             "quota thresholds: no bracket found (gap unbounded negative), "
             "falling back to b=1 semantics"
         )
-        return [1.0], _phi(1.0, q, p)
+        return [1.0], x_at_one
 
     # Bisect on gap(lo) <= 0 <= gap(hi).
     flo, fhi = gap(lo), gap(hi)
@@ -75,7 +69,7 @@ def solve_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> tuple[list[float],
             lo, flo = mid, fm
         else:
             hi, fhi = mid, fm
-        if hi - lo < 1e-12:
+        if hi - lo < 1e-6:
             break
     t = 0.5 * (lo + hi)
     ds, x = chain(t)
@@ -87,6 +81,44 @@ def solve_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> tuple[list[float],
     return ds[:b], max(0.0, x)
 
 
+def solve_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> tuple[list[float], float]:
+    # phi(D) = sum_y (D q(y) - p(y))_+ = sum over the r = p/q < D prefix of
+    # (D q - p). Sorting once by r turns each phi eval into two prefix
+    # cumsum lookups + one searchsorted — O(log n) per bisection step
+    # instead of O(n) (hot path: called every verify cycle).
+    p = np.asarray(p, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
+    r = np.divide(p, q, out=np.full_like(p, math.inf), where=q > 0)
+    order = np.argsort(r)
+    return solve_thresholds_sorted(r[order], q[order], b, p[order])
+
+
+def solve_thresholds_sorted(
+    r_sorted: np.ndarray,
+    q_sorted: np.ndarray,
+    b: int,
+    p_sorted: np.ndarray | None = None,
+) -> tuple[list[float], float]:
+    # solve_thresholds over arrays pre-sorted by ascending r — the wiring's
+    # hot path receives them straight off the device argsort. p_sorted
+    # defaults to q_sorted * r_sorted (identical math; the caller passes
+    # r already scaled so the product is finite).
+    r_sorted = np.asarray(r_sorted, dtype=np.float64)
+    q_sorted = np.asarray(q_sorted, dtype=np.float64)
+    if p_sorted is None:
+        p_sorted = q_sorted * r_sorted
+    cum_q = np.cumsum(q_sorted)
+    cum_p = np.cumsum(np.asarray(p_sorted, dtype=np.float64))
+
+    def phi(D: float) -> float:
+        k = int(np.searchsorted(r_sorted, D, side="left"))
+        if k == 0:
+            return 0.0
+        return float(D * cum_q[k - 1] - cum_p[k - 1])
+
+    return _solve_with_phi(phi, b, phi(1.0))
+
+
 def accept_prob(r: np.ndarray, D_j: float, D_next: float) -> np.ndarray:
     if D_j - D_next <= 0.0:
         # Degenerate level (zero-width quota): check accepts everything in
@@ -94,6 +126,25 @@ def accept_prob(r: np.ndarray, D_j: float, D_next: float) -> np.ndarray:
         return np.ones_like(r)
     num = np.maximum(r - D_next, 0.0)
     return np.minimum(1.0, num / (D_j - D_next))
+
+
+def accept_probs_from_r(r_vals: np.ndarray, thresholds: list[float]) -> np.ndarray:
+    # Per-candidate acceptance probabilities from pre-computed r = p/q —
+    # the hot path pulls r only at the b candidate ids instead of
+    # materializing the full-vocabulary ratio. Candidate j uses
+    # (D_j, D_{j+1}) with D_{b+1} = 0; degenerate zero-width levels keep
+    # the ones semantics of accept_prob.
+    r = np.asarray(r_vals, dtype=np.float64)
+    b = len(thresholds)
+    out = np.empty(b, dtype=np.float64)
+    for j in range(b):
+        d_next = thresholds[j + 1] if j + 1 < b else 0.0
+        delta = thresholds[j] - d_next
+        if delta <= 0.0:
+            out[j] = 1.0
+        else:
+            out[j] = min(1.0, max(float(r[j]) - d_next, 0.0) / delta)
+    return out
 
 
 def fallback_law(p: np.ndarray, q: np.ndarray, D1: float) -> np.ndarray:
@@ -123,10 +174,28 @@ def quota_accept_decide(
     q = q / q.sum()
     D, x = solve_thresholds(p, q, len(candidates))
     r = np.divide(p, q, out=np.full_like(p, math.inf), where=q > 0)
-    for j, y in enumerate(candidates):
-        a = accept_prob(r, D[j], D[j + 1] if j + 1 < len(D) else 0.0)
+    a = accept_probs_from_r(r[np.asarray(candidates, dtype=np.int64)], D)
+    for j in range(len(candidates)):
         u = rng.random() if hasattr(rng, "random") else rng.rand()
-        if u < a[y]:
+        if u < a[j]:
+            return j, D, x
+    return None, D, x
+
+
+def quota_accept_decide_sorted(
+    r_sorted: np.ndarray,
+    q_sorted: np.ndarray,
+    r_cands: np.ndarray,
+    rng,
+) -> tuple[int | None, list[float], float]:
+    # quota_accept_decide over pre-sorted (r, q) arrays plus r already
+    # pulled at the candidate ids — the wiring's single-sync hot path.
+    # Candidate j is checked by check j, in order, first accept wins.
+    D, x = solve_thresholds_sorted(r_sorted, q_sorted, len(r_cands))
+    a = accept_probs_from_r(np.asarray(r_cands, dtype=np.float64), D)
+    for j in range(len(a)):
+        u = rng.random() if hasattr(rng, "random") else rng.rand()
+        if u < a[j]:
             return j, D, x
     return None, D, x
 
