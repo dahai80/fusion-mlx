@@ -18,6 +18,7 @@ source_of_truth:
 
 ### Added
 - Execution-plane pause-and-partial-recompute under memory pressure (#2111, opt-in via env `FUSION_MLX_PAUSE_RECOMPUTE=1`): when a prefill-OOM allocation would kill a request, the scheduler pauses a running row that has a rebuildable boundary snapshot instead — the row is dropped from the batch (KV freed), the client stream stalls, and resume re-admits it from the snapshot with tail-only recompute once pressure clears. `/metrics` now exposes the pause lifecycle counters (`fusion_mlx_pause_paused_total`, `fusion_mlx_pause_resumed_total`, `fusion_mlx_pause_tokens_recomputed_total`, `fusion_mlx_pause_requests_saved_total`) alongside the slice-1 pressure-kill counter, so the pause-vs-kill tradeoff is observable when the knob is enabled.
+- Multi-candidate quota acceptance at the speculative-decode chain root (#2105, opt-in): with `FUSION_MLX_QUOTA_ACCEPT=1`, the sampled MTP chain verify cycle checks `b` candidates at chain position 0 (chain root + siblings from the same draft law) under a shared-quota rule that is distribution-exact — the emitted token law is exactly the target law (TVD-verified at float64). Positions 1..K-1 keep the standard rule; greedy paths are structurally untouched, preserving the draft=1 T=0 bit-parity guarantee. Candidate count via `FUSION_MLX_QUOTA_BRANCHES` (2..8, default 3).
 
 ## [0.10.100] - 2026-12-27 — steer-in-place epoch cancellation
 

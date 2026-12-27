@@ -198,6 +198,13 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # otherwise fail; which model loads or which parser fires never
         # changes.
         "FUSION_MLX_PAUSE_RECOMPUTE",
+        # #2105: multi-candidate quota acceptance at the spec-decode chain
+        # root (enable + candidate count). Sampling-rule knob, not routing:
+        # it changes how draft candidates are accepted/checked at one
+        # verify position; which model loads or which parser fires never
+        # changes.
+        "FUSION_MLX_QUOTA_ACCEPT",
+        "FUSION_MLX_QUOTA_BRANCHES",
         # #1930: fail-fast margin below the kernel iogpu.wired_limit_mb cap
         # (memory_enforcer.py). Memory-tuning knob, not routing: it trades
         # over-limit abort margin for reachability on dedicated long-context

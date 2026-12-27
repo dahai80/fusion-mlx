@@ -2595,6 +2595,39 @@ def _run_verify_cycle(gen_batch: Any, state: _MtpState) -> None:
             fp.set_verify_active(False)
 
 
+def _quota_accept_enabled() -> bool:
+    # #2105: shared-quota acceptance at chain position 0 (opt-in).
+    import os
+
+    return os.environ.get("FUSION_MLX_QUOTA_ACCEPT", "") == "1"
+
+
+def _quota_branches() -> int:
+    import os
+
+    try:
+        v = int(os.environ.get("FUSION_MLX_QUOTA_BRANCHES", "3"))
+    except ValueError:
+        return 3
+    return max(2, min(8, v))
+
+
+def _quota_rng():
+    import numpy as np
+
+    return np.random.default_rng()
+
+
+def _quota_draw_siblings(law_1d: Any, n: int) -> list[Any]:
+    # Sibling candidates at chain position 0, drawn from the same draft law
+    # as d0 (position-0 leaves only — the chain below stays single-root).
+    import mlx.core as mx
+
+    if n <= 0:
+        return []
+    return [mx.random.categorical(law_1d.reshape(1, -1)) for _ in range(n)]
+
+
 def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
     """K>=2 autoregressive chain verify cycle (AWSD Phase A).
 
@@ -2711,8 +2744,72 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
     )
 
     # Accept-prefix: find first reject index r (0..K). r==K = all accepted.
+    # #2105: when the quota gate is on (sampled paths only), position 0 is
+    # governed by the shared-quota rule over b candidates ([d0] + siblings
+    # drawn from the same draft law); positions 1..K-1 stay standard
+    # sequential (single candidate each). The chain below d0 is only valid
+    # when d0 itself is confirmed — a sibling/fallback win ends the cycle
+    # at position 0 (rollback trims the whole chain block).
+    quota_on = (not is_greedy) and _quota_accept_enabled() and K >= 2
+    quota_emit_id: int | None = None
     accepts = []
-    for i in range(K):
+    if quota_on:
+        import numpy as np
+
+        from fusion_mlx.speculative.quota_accept import quota_accept_decide
+
+        # bfloat16 has no PEP 3118 buffer format — cast through float32
+        # before crossing into numpy (same trap as #1759 logprobs).
+        p0 = np.asarray(
+            mx.exp(verify_accept_lps[0].reshape(-1)).astype(mx.float32),
+            dtype=np.float64,
+        )
+        q0 = np.asarray(
+            mx.exp(draft_accept_lps[0].reshape(-1)).astype(mx.float32),
+            dtype=np.float64,
+        )
+        p0 = p0 / p0.sum()
+        q0 = q0 / q0.sum()
+        siblings = [
+            int(t.item())
+            for t in _quota_draw_siblings(draft_accept_lps[0], _quota_branches() - 1)
+        ]
+        candidates = [state.draft_id] + siblings
+        winner_idx, _D, _x = quota_accept_decide(p0, q0, candidates, _quota_rng())
+        if winner_idx is not None and candidates[winner_idx] == state.draft_id:
+            accepts.append(True)
+        else:
+            accepts.append(False)
+            if winner_idx is None:
+                # All-reject: draw the fallback token on-device from
+                # (p - D_1 q)_+ (stays in-graph, mirrors _residual_sample).
+                from fusion_mlx.speculative.quota_accept import solve_thresholds
+
+                D1 = solve_thresholds(p0, q0, len(candidates))[0][0]
+                p_mx = mx.exp(verify_accept_lps[0].reshape(-1))
+                q_mx = mx.exp(draft_accept_lps[0].reshape(-1))
+                resid = mx.maximum(p_mx - D1 * q_mx, 0.0)
+                z = resid.sum(keepdims=True)
+                dist = mx.where(z > 0, resid, p_mx)
+                f_tok = mx.random.categorical(mx.log(dist).reshape(1, -1))
+                mx.eval(f_tok)
+                quota_emit_id = int(f_tok.item())
+                logger.info(
+                    "quota accept: all %d candidates rejected at position 0, "
+                    "fallback token %d (x=%.4f)",
+                    len(candidates),
+                    quota_emit_id,
+                    _x,
+                )
+            else:
+                quota_emit_id = candidates[winner_idx]
+                logger.info(
+                    "quota accept: sibling candidate %d won check %d at "
+                    "position 0 (chain discarded)",
+                    quota_emit_id,
+                    winner_idx + 1,
+                )
+    for i in range(1 if quota_on else 0, K):
         if is_greedy:
             accepts.append(verify_ids[i] == draft_ids[i])
         else:
@@ -2791,7 +2888,11 @@ def _run_verify_cycle_chain(gen_batch: Any, state: _MtpState) -> None:
         state.queue.append((draft_ids[i], draft_lps[i], "draft"))
 
     # Residual / verify token at the reject point.
-    if is_greedy:
+    if quota_emit_id is not None:
+        # #2105: quota rule decided position 0 — sibling win or fallback.
+        emit_id = quota_emit_id
+        emit_lp = verify_lp[0].squeeze(0)
+    elif is_greedy:
         emit_id = verify_ids[r]
         emit_lp = None
     else:
