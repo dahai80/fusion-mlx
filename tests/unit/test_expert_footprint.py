@@ -131,3 +131,30 @@ def test_relative_cost_curve_shape():
     assert r > 1.0
     assert expert_footprint.expert_relative_cost(None, 4, 2) is None
     assert expert_footprint.expert_relative_cost({"alpha": 0.0}, 4, 2) is None
+
+
+def test_qwen4_moe_vendored_module_registers_layers():
+    # Issue #2117: the vendored qwen4_moe model file is loaded via
+    # spec_from_file_location with __package__="mlx_lm.models", so a
+    # relative "from ...expert_footprint import" escapes fusion_mlx and
+    # every MoE block silently got _footprint=None (telemetry and the
+    # depth-policy hint were both dead on real qwen4_moe loads). The
+    # module must import the footprint singleton absolutely.
+    from fusion_mlx.patches.qwen4 import apply_qwen4_patch
+
+    apply_qwen4_patch()
+    qwen4 = pytest.importorskip("mlx_lm.models.qwen4_moe")
+    fp = expert_footprint.get_expert_footprint()
+    before = len(fp._hists)
+
+    class _Args:
+        hidden_size = 32
+        num_experts = 8
+        num_experts_per_tok = 2
+        moe_intermediate_size = 16
+        shared_expert_intermediate_size = 16
+
+    block = qwen4.SparseMoeBlock(_Args())
+    assert block._footprint is fp
+    assert len(fp._hists) == before + 1
+    assert fp._num_experts == 8
