@@ -51,3 +51,4 @@ fusion_mlx/shim/*.dylib
 fusion_mlx/shim/*.metallib
 build/shim/
 fusion_mlx/patches/inkling2_bak/
+packaging/venvstacks.toml
