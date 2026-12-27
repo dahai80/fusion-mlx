@@ -72,8 +72,16 @@ class NamespacedRadixForest:
         size_bytes = max(0, int(size_bytes))
         zid = zone_for_prefix(prefix, self.n_zones)
         with self._lock:
-            if not self.zones[zid].admit(size_bytes):
-                return False
+            zone = self.zones[zid]
+            # A single prefix larger than the zone quota is admitted as a
+            # zone-exclusive entry (quota overshoot) once the zone has been
+            # emptied by evict_for; refusing it would make any prompt whose
+            # KV footprint exceeds quota/4 permanently uncacheable.
+            if not zone.admit(size_bytes):
+                if zone.used_bytes == 0 and size_bytes > zone.quota_bytes:
+                    zone.used_bytes = size_bytes
+                else:
+                    return False
             self._prefix_zone[prefix] = zid
             self._prefix_sizes[prefix] = self._prefix_sizes.get(prefix, 0) + size_bytes
             return True
@@ -83,11 +91,9 @@ class NamespacedRadixForest:
         zone = self.zones[zid]
         size_bytes = max(0, int(size_bytes))
         with self._lock:
-            if (
-                size_bytes > zone.quota_bytes
-                or zone.used_bytes + size_bytes <= zone.quota_bytes
-            ):
+            if zone.used_bytes + size_bytes <= zone.quota_bytes:
                 return []
+            evict_all = size_bytes > zone.quota_bytes
             evicted = []
             for candidate, candidate_zone in list(self._prefix_zone.items()):
                 if candidate_zone != zid:
@@ -97,7 +103,7 @@ class NamespacedRadixForest:
                 self._prefix_sizes.pop(candidate, None)
                 zone.release(size)
                 evicted.append(candidate)
-                if zone.used_bytes + size_bytes <= zone.quota_bytes:
+                if not evict_all and zone.used_bytes + size_bytes <= zone.quota_bytes:
                     break
             if evicted:
                 logger.info("radix zone %d evicted %d prefixes", zid, len(evicted))

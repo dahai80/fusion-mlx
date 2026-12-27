@@ -568,7 +568,7 @@ def test_real_radix_named_release_uses_delegate_pin_registry(mx, tmp_path):
     assert cache.fetch_cache("released", tokens) == (None, tokens)
 
 
-def test_real_radix_store_forwards_zone_quota_and_skips_spill(mx, tmp_path):
+def test_real_radix_store_forwards_zone_quota_and_admits_oversize(mx, tmp_path):
     from fusion_mlx.cache.paged_cache import PagedCacheManager
     from fusion_mlx.cache.paged_ssd_cache import PagedSSDCacheManager
 
@@ -601,8 +601,10 @@ def test_real_radix_store_forwards_zone_quota_and_skips_spill(mx, tmp_path):
         ],
     )
     assert table is not None
-    assert cache._node_index == {}
-    assert cache.fetch_cache("miss", tokens) == (None, tokens)
+    # Oversize entries are admitted as zone-exclusive (quota overshoot)
+    # instead of being spilled and dropped.
+    assert cache._node_index
+    assert cache.fetch_cache("miss", tokens)[0] is not None
 
 
 class TestSharedPrefixAcrossRequests:

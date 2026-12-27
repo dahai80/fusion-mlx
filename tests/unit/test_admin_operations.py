@@ -51,12 +51,14 @@ def test_zone_for_does_not_reserve_or_assign_ownership():
     assert forest._prefix_sizes == {}
 
 
-def test_quota_spills_oversized_prefix_without_evicting_incumbent():
+def test_quota_admits_oversized_prefix_after_evicting_zone():
+    # Oversize entries are admitted as zone-exclusive (quota overshoot)
+    # instead of being refused forever while the incumbent pins the zone.
     forest = NamespacedRadixForest(total_quota_bytes=64, n_zones=1)
     assert forest.admit(b"old", 32)
-    assert forest.evict_for(b"oversized", 128) == []
-    assert forest.admit(b"oversized", 128) is False
-    assert forest._prefix_zone == {b"old": 0}
+    assert forest.evict_for(b"oversized", 128) == [b"old"]
+    assert forest.admit(b"oversized", 128) is True
+    assert forest._prefix_zone == {b"oversized": 0}
 
 
 def test_operations_exposes_live_zone_accounting_without_reservation_keys(
