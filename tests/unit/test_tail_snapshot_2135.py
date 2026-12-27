@@ -13,7 +13,9 @@ hitting the N-1 terminal partial via the store override.
 from unittest.mock import patch
 
 from fusion_mlx.scheduler.sched_boundary import (
+    _TAIL_WALK_KEEP_BLOCKS,
     _TAIL_WALK_MAX_CTX,
+    _tail_chain_emit,
     _tail_walk_active,
 )
 
@@ -27,6 +29,22 @@ class TestTailWalkGate:
         assert _tail_walk_active(_TAIL_WALK_MAX_CTX + 1) is False
         assert _tail_walk_active(0) is False
         assert _tail_walk_active(-1) is False
+
+
+class TestTailChainKeepWindow:
+    def test_keeps_only_last_blocks(self):
+        block = 64
+        keep = _TAIL_WALK_KEEP_BLOCKS * block
+        assert _tail_chain_emit(2877, 2816, block) is True
+        assert _tail_chain_emit(2877, 2877 - keep, block) is True
+        assert _tail_chain_emit(2877, 2877 - keep - block, block) is False
+        assert _tail_chain_emit(2877, 2048, block) is False
+
+    def test_inactive_when_walk_off(self):
+        assert _tail_chain_emit(_TAIL_WALK_MAX_CTX + 1, 8128, 64) is False
+
+    def test_zero_block_size_disabled(self):
+        assert _tail_chain_emit(2877, 2816, 0) is False
 
 
 class TestTailWalkChunking:
@@ -45,24 +63,36 @@ class TestTailWalkChunking:
                 and min(step_size, remaining) >= remaining
                 and _tail_walk_active(total_length)
             ):
-                n = min(n, block_size)
+                keep_span = (_TAIL_WALK_KEEP_BLOCKS + 1) * block_size
+                if remaining > keep_span:
+                    big = ((remaining - keep_span) // block_size) * block_size
+                    n = big if big > 0 else min(n, block_size)
+                else:
+                    n = min(n, block_size)
             steps.append(n)
             cur += n
         return steps
 
-    def test_final_chunk_walks_block_by_block(self):
+    def test_final_chunk_big_step_then_kept_walk(self):
         # prompt 2877, block 64, step 2048: first chunk 2048 (fast path),
-        # tail walked in 64-token steps, final ragged chunk 29.
+        # one big aligned step skips to the keep window, then the kept
+        # tail walks in 64-token steps so only ~keep-window boundaries
+        # are visited (write-queue flood fix).
         steps = self._walk_steps(2877, 64, 2048)
         assert steps[0] == 2048
-        assert all(s == 64 for s in steps[1:-1])
-        assert steps[-1] == 2877 - 2048 - 64 * len(steps[1:-1])
         assert sum(steps) == 2877
-        # every tail step lands on a block boundary
-        pos = steps[0]
-        for s in steps[1:-1]:
+        # only the keep window is walked at 64-token granularity
+        walked = [s for s in steps[1:] if s == 64]
+        assert len(walked) <= _TAIL_WALK_KEEP_BLOCKS + 2
+        # every step lands on a block boundary except the ragged last one
+        pos = 0
+        for s in steps[:-1]:
             pos += s
             assert pos % 64 == 0
+        pos += steps[-1]
+        assert pos == 2877
+        # last walked boundary reaches the final full block before end
+        assert 2877 - (pos - steps[-1] % 64) <= (_TAIL_WALK_KEEP_BLOCKS + 1) * 64
 
     def test_long_prompt_keeps_fast_path(self):
         # above the walk gate: chunking unchanged (2 big chunks + ragged)

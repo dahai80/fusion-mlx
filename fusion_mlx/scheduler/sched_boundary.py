@@ -64,12 +64,27 @@ _MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS = 4
 # block-by-block so every tail block stores real recurrent state; exact
 # repeats still hit the N-1 terminal partial. Gated to short prompts:
 # snapshot retention is memory-bounded (#2021) and grows with context.
+#
+# Only the LAST few block boundaries are emitted, not every block of the
+# walk: an extended request diverges at the previous prompt end, so the
+# matcher only ever claims the boundary closest below it. Emitting one
+# snapshot per block across the whole final chunk (~40 per request at
+# block_size=64) saturates the async boundary write queue under
+# concurrent prefills, dropped writes then break every subsequent hit.
 _TAIL_WALK_MAX_CTX = 8192
+_TAIL_WALK_KEEP_BLOCKS = 4
 
 
 def _tail_walk_active(total_length: int) -> bool:
     """True when the final-chunk block walk is enabled for this prompt."""
     return 0 < total_length <= _TAIL_WALK_MAX_CTX
+
+
+def _tail_chain_emit(total_length: int, tc: int, block_size: int) -> bool:
+    """True when the boundary at ``tc`` is inside the kept tail window."""
+    if not _tail_walk_active(total_length) or block_size <= 0:
+        return False
+    return total_length - tc <= _TAIL_WALK_KEEP_BLOCKS * block_size
 
 
 def _evict_in_memory_boundary_snapshots(self, request_id: str) -> None:

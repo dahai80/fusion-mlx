@@ -39,7 +39,9 @@ from .helpers import (
 )
 from .monkeypatches import _register_uid_rows
 from .sched_boundary import (
+    _TAIL_WALK_KEEP_BLOCKS,
     _discard_prefill_boundary_state,
+    _tail_chain_emit,
     _tail_walk_active,
 )
 
@@ -320,17 +322,28 @@ def _do_external_prefill(
             n_to_process = ((n_to_process + block_size - 1) // block_size) * block_size
             n_to_process = min(n_to_process, remaining)
             n_to_process = max(1, n_to_process)
-            # #2135: walk the final chunk block-by-block so every tail
-            # block boundary captures real recurrent state — interior
-            # boundaries skipped by large chunks leave blocks the store
-            # cannot fill, and extended prompts re-prefill the whole
-            # tail after the last chunk-end snapshot.
+            # #2135: walk the tail of the final chunk block-by-block so
+            # the last block boundaries capture real recurrent state —
+            # interior boundaries skipped by large chunks leave blocks
+            # the store cannot fill, and extended prompts re-prefill the
+            # whole tail after the last chunk-end snapshot. The walk is
+            # limited to the keep window: an extended request only ever
+            # claims the boundary closest below the previous prompt end,
+            # and walking the entire chunk emitted one snapshot per
+            # block (~40 per request), saturating the async boundary
+            # write queue under concurrent prefills so no writes
+            # survived and every warm hit regressed to a miss.
             if (
                 remaining > block_size
                 and step_hint >= remaining
                 and _tail_walk_active(total_length)
             ):
-                n_to_process = min(n_to_process, block_size)
+                keep_span = (_TAIL_WALK_KEEP_BLOCKS + 1) * block_size
+                if remaining > keep_span:
+                    big = ((remaining - keep_span) // block_size) * block_size
+                    n_to_process = big if big > 0 else min(n_to_process, block_size)
+                else:
+                    n_to_process = min(n_to_process, block_size)
 
         # Adaptive throttle: shrink chunk when entering the caution zone
         # so the hard cap is honored before the chunk-end check. Raises
@@ -403,8 +416,11 @@ def _do_external_prefill(
             ):
                 # #2135: snapshots inside the tail walk are eviction-
                 # protected — the stored chain must stay contiguous.
+                # Only the last few block boundaries are emitted (the
+                # extended-request divergence point) — see
+                # _TAIL_WALK_KEEP_BLOCKS for the queue-flood rationale.
                 tail_chain = (
-                    _tail_walk_active(total_length)
+                    _tail_chain_emit(total_length, total_tokens, block_size)
                     and total_length - total_tokens <= prefill_step_size
                 )
                 self._emit_prefill_boundary_snapshot(
@@ -1239,15 +1255,21 @@ def _step_prefill_chunk(
         n = ((n + state.block_size - 1) // state.block_size) * state.block_size
         n = min(n, state.tokens_remaining.shape[1])
         n = max(1, n)
-        # #2135: walk the final chunk block-by-block so every tail
-        # block boundary captures real recurrent state (same rationale
-        # as the external path).
+        # #2135: walk only the keep window at the end of the final chunk
+        # block-by-block (same rationale as the external path — walking
+        # the whole chunk floods the boundary write queue).
         if (
             state.tokens_remaining.shape[1] > state.block_size
             and n >= state.tokens_remaining.shape[1]
             and _tail_walk_active(state.total_length)
         ):
-            n = min(n, state.block_size)
+            keep_span = (_TAIL_WALK_KEEP_BLOCKS + 1) * state.block_size
+            remaining = state.tokens_remaining.shape[1]
+            if remaining > keep_span:
+                big = ((remaining - keep_span) // state.block_size) * state.block_size
+                n = big if big > 0 else min(n, state.block_size)
+            else:
+                n = min(n, state.block_size)
 
     # Adaptive throttle — see _adaptive_chunk_size docstring. Raises
     # if even prefill_min_chunk_tokens would exceed the cap; #1405
@@ -1496,8 +1518,10 @@ def _finish_prefill_chunk(self, state: _PrefillState, n: int) -> bool:
         ):
             # #2135: snapshots inside the tail walk are eviction-
             # protected — the stored chain must stay contiguous.
+            # Only the last few block boundaries are emitted — see
+            # _TAIL_WALK_KEEP_BLOCKS.
             tail_chain = (
-                _tail_walk_active(state.total_length)
+                _tail_chain_emit(state.total_length, total_tokens, state.block_size)
                 and state.total_length - total_tokens <= self.config.prefill_step_size
             )
             self._emit_prefill_boundary_snapshot(
