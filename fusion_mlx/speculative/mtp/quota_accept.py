@@ -26,15 +26,6 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
-def _phi(D: float, q_sorted: np.ndarray, r_sorted: np.ndarray) -> float:
-    # phi(D) = sum_y q(y) * max(D - r(y), 0) over the q>0 support.
-    # q_sorted / r_sorted are ascending in r; vectorized via searchsorted.
-    if r_sorted[0] >= D:
-        return 0.0
-    k = int(np.searchsorted(r_sorted, D, side="left"))
-    return float(D * q_sorted[:k].sum() - (q_sorted[:k] * r_sorted[:k]).sum())
-
-
 def fit_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> np.ndarray:
     """Solve the threshold chain D_1..D_b for the given laws.
 
@@ -50,14 +41,39 @@ def fit_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> np.ndarray:
         raise ValueError("drafter law q has no support")
     r = np.where(support, p / np.where(support, q, 1.0), np.inf)
     order = np.argsort(r[support])
-    r_sorted = r[support][order]
-    q_sorted = q[support][order]
+    return fit_thresholds_sorted(r[support][order], q[support][order], b)
+
+
+def fit_thresholds_sorted(
+    r_sorted: np.ndarray, q_sorted: np.ndarray, b: int
+) -> np.ndarray:
+    """fit_thresholds over pre-sorted laws (ascending r) — hot-loop path.
+
+    phi(D) = sum_y q(y) * max(D - r(y), 0) is evaluated through prefix
+    cumulative sums, so each bisection step is O(log n) instead of O(n).
+    """
+    r_sorted = np.asarray(r_sorted, dtype=np.float64)
+    q_sorted = np.asarray(q_sorted, dtype=np.float64)
+    if b < 1:
+        raise ValueError(f"b must be >= 1, got {b}")
+    if r_sorted.size == 0:
+        raise ValueError("drafter law q has no support")
+    cum_q = np.cumsum(q_sorted)
+    cum_rq = np.cumsum(q_sorted * r_sorted)
+
+    def phi(D: float) -> float:
+        if r_sorted[0] >= D:
+            return 0.0
+        k = int(np.searchsorted(r_sorted, D, side="left"))
+        if k == 0:
+            return 0.0
+        return float(D * cum_q[k - 1] - cum_rq[k - 1])
 
     def chain(D1: float) -> tuple[np.ndarray, float]:
-        x = _phi(D1, q_sorted, r_sorted) - (D1 - 1.0)
+        x = phi(D1) - (D1 - 1.0)
         d = [D1]
         for _ in range(b - 1):
-            nxt = _phi(d[-1], q_sorted, r_sorted) - x
+            nxt = phi(d[-1]) - x
             d.append(nxt)
         return np.array(d), x
 
@@ -65,7 +81,7 @@ def fit_thresholds(p: np.ndarray, q: np.ndarray, b: int) -> np.ndarray:
         d, x = chain(D1)
         if np.any(d[1:] <= 0.0):
             return -1.0
-        return _phi(d[-1], q_sorted, r_sorted) - x
+        return phi(d[-1]) - x
 
     lo = 1.0
     hi = 2.0
@@ -105,6 +121,22 @@ def accept_probs_per_token(
     return matrix
 
 
+def quota_accept_probs_from_r(r_vals, thresholds: np.ndarray) -> np.ndarray:
+    """Per-candidate acceptance probabilities from pre-computed r = p/q.
+
+    Candidate j uses (D_j, D_{j+1}) with D_{b+1} = 0 — the hot-loop path
+    when the wiring already materialized r only at the candidate ids.
+    """
+    r = np.asarray(r_vals, dtype=np.float64)
+    b = len(thresholds)
+    out = np.empty(b, dtype=np.float64)
+    for j in range(b):
+        d_next = thresholds[j + 1] if j + 1 < b else 0.0
+        delta = thresholds[j] - d_next
+        out[j] = min(1.0, max(r[j] - d_next, 0.0) / delta)
+    return out
+
+
 def quota_accept_prob(
     p: np.ndarray, q: np.ndarray, thresholds: np.ndarray, token_ids
 ) -> np.ndarray:
@@ -113,9 +145,9 @@ def quota_accept_prob(
     ``token_ids`` are the b candidate token ids; candidate j uses
     (D_j, D_{j+1}) with D_{b+1} = 0.
     """
-    matrix = accept_probs_per_token(p, q, thresholds)
+    r = np.where(q > 0.0, p / np.where(q > 0.0, q, 1.0), np.inf)
     ids = np.asarray(token_ids, dtype=np.int64)
-    return matrix[np.arange(len(ids)), ids]
+    return quota_accept_probs_from_r(r[ids], thresholds)
 
 
 def fallback_law(p: np.ndarray, q: np.ndarray, thresholds: np.ndarray) -> np.ndarray:

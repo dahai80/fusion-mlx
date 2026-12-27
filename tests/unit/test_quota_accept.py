@@ -5,7 +5,9 @@ from fusion_mlx.speculative.mtp.quota_accept import (
     accept_probs_per_token,
     fallback_law,
     fit_thresholds,
+    fit_thresholds_sorted,
     quota_accept_prob,
+    quota_accept_probs_from_r,
     sample_multi_candidate,
 )
 
@@ -91,3 +93,30 @@ def test_accept_prob_bounds():
     a = quota_accept_prob(p, q, d, cands)
     assert np.all(a >= 0.0)
     assert np.all(a <= 1.0)
+
+
+def test_fit_thresholds_sorted_matches_full():
+    # The wiring's hot path feeds pre-sorted (r, q) arrays; the sorted
+    # entry point must produce the same threshold chain as the full one.
+    rng = np.random.default_rng(5)
+    for _ in range(8):
+        p, q = _random_laws(rng, 24)
+        b = int(rng.integers(2, 6))
+        r = np.where(q > 0.0, p / np.where(q > 0.0, q, 1.0), np.inf)
+        order = np.argsort(r)
+        d_full = fit_thresholds(p, q, b)
+        d_sorted = fit_thresholds_sorted(r[order], q[order], b)
+        np.testing.assert_allclose(d_full, d_sorted, atol=1e-9)
+
+
+def test_probs_from_r_matches_matrix_lookup():
+    rng = np.random.default_rng(6)
+    for _ in range(8):
+        p, q = _random_laws(rng, 20)
+        b = int(rng.integers(2, 6))
+        d = fit_thresholds(p, q, b)
+        cands = rng.choice(20, size=b, p=q)
+        a_full = quota_accept_prob(p, q, d, cands)
+        r = np.where(q > 0.0, p / np.where(q > 0.0, q, 1.0), np.inf)
+        a_fast = quota_accept_probs_from_r(r[cands], d)
+        np.testing.assert_allclose(a_full, a_fast, atol=1e-12)

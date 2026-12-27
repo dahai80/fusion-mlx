@@ -2498,28 +2498,44 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
         import numpy as np
 
         from fusion_mlx.speculative.mtp.quota_accept import (
-            fallback_law,
-            fit_thresholds,
-            quota_accept_prob,
+            fit_thresholds_sorted,
+            quota_accept_probs_from_r,
         )
 
         cands = state.sibling_ids
         # verify_accept_lp / draft_accept_lp are log-probabilities — the
-        # quota math module prices in the probability domain. exp here
-        # (feeding raw lps made r = p/q meaningless and accept ~0).
-        # One fused device sync for both laws (two full-vocab tolist calls
-        # cost more per cycle than the extra accepted token recovers).
-        v = verify_accept_lp[0]
-        d = draft_accept_lp
-        both_np = np.asarray(mx.concatenate([v, d]).tolist(), dtype=np.float64)
-        n_v = v.shape[0]
-        p_np = np.exp(both_np[:n_v])
-        q_np = np.exp(both_np[n_v:])
-        p_np = p_np / p_np.sum()
-        q_np = q_np / q_np.sum()
+        # quota math module prices in the probability domain. All heavy
+        # law math (exp, sort, gather) stays on the GPU; one fused sync
+        # pulls only the sorted r/q arrays the host bisection needs plus
+        # r at the candidate ids. Feeding raw lps as probabilities made
+        # r = p/q meaningless (accept ~0) — the exp/scale below is what
+        # prices the checks correctly.
+        v_lp = verify_accept_lp[0]
+        d_lp = draft_accept_lp
+        p_gpu = mx.exp(v_lp)
+        q_gpu = mx.exp(d_lp)
+        z_p = p_gpu.sum()
+        z_q = q_gpu.sum()
+        # r = p/q = exp(lp_p - lp_q) * (z_q / z_p); sorting by the log
+        # ratio sorts by r, and phi only needs (r, q) in that order.
+        lp_diff = v_lp - d_lp
+        order = mx.argsort(lp_diff)
+        scale = z_q / z_p
+        n_v = int(v_lp.shape[0])
+        packed = mx.concatenate(
+            [
+                mx.exp(lp_diff[order]) * scale,
+                (q_gpu / z_q)[order],
+                mx.exp(mx.take(lp_diff, mx.array(cands, dtype=mx.int32))) * scale,
+            ]
+        )
+        host = np.asarray(packed.tolist(), dtype=np.float64)
+        r_sorted = host[:n_v]
+        q_sorted = host[n_v : 2 * n_v]
+        r_cands = host[2 * n_v :]
         try:
-            thresholds = fit_thresholds(p_np, q_np, len(cands))
-            probs = quota_accept_prob(p_np, q_np, thresholds, cands)
+            thresholds = fit_thresholds_sorted(r_sorted, q_sorted, len(cands))
+            probs = quota_accept_probs_from_r(r_cands, thresholds)
             if not _quota_logged[0]:
                 _quota_logged[0] = True
                 logger.info(
@@ -2527,7 +2543,7 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
                     "D=[%s] r(p/q)med=%.3f",
                     len(cands),
                     ",".join(f"{t:.3f}" for t in thresholds[:3]),
-                    float(np.median(p_np / np.maximum(q_np, 1e-12))),
+                    float(np.median(r_sorted)),
                 )
         except ValueError as fit_exc:
             logger.warning(
@@ -2560,10 +2576,13 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
                     raise _MtpStepFallback("cache layer rejects rollback")
                 if procs is not None:
                     _trim_token_buffer(gen_batch, 1)
-                g = fallback_law(p_np, q_np, thresholds)
-                g_logits = mx.log(
-                    mx.clip(mx.array(g).astype(mx.float32), 1e-12, 1.0)
-                ).reshape(1, -1)
+                # Fallback law (p - D_1 q)_+ normalized, computed on the
+                # GPU from the already-materialized laws — no host round
+                # trip for the full vocabulary.
+                g = mx.maximum(p_gpu / z_p - thresholds[0] * (q_gpu / z_q), 0.0)
+                g_total = g.sum()
+                g = mx.where(g_total > 0.0, g / g_total, p_gpu / z_p)
+                g_logits = mx.log(mx.maximum(g, 1e-12)).reshape(1, -1)
                 emit_arr = mx.random.categorical(g_logits)
                 emit_id = int(emit_arr.item())
                 emit_tok = _ensure_uint32(emit_arr.reshape(1))
