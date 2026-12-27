@@ -1600,7 +1600,7 @@ def test_mixed_prefill_boundary_snapshot_runs_after_forward():
     state.emitted_boundaries = {}
     snapshots = []
 
-    def record_snapshot(request, cache, total_tokens):
+    def record_snapshot(request, cache, total_tokens, **kwargs):
         snapshots.append((cache[0].offset, total_tokens))
 
     scheduler._emit_prefill_boundary_snapshot.side_effect = record_snapshot

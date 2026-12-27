@@ -53,13 +53,48 @@ except ImportError:
 # boundary and older intermediates have no consumer that needs them all.
 _MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS = 4
 
+# Issue #2135: tokenizers merge across the boundary between a cached
+# prompt and an appended suffix, so blocks whose token span crosses the
+# cached-suffix junction never hash-match a prompt that extends a cached
+# one. Hybrid per-block entries need a real boundary snapshot at every
+# block boundary, but large prefill chunks (#1259) skip interior
+# boundaries — so the tail after the last chunk-end snapshot (up to
+# block_size-1 tokens... a full 2048-token chunk on default configs) is
+# re-prefilled on every extended request. Walk the FINAL prefill chunk
+# block-by-block so every tail block stores real recurrent state; exact
+# repeats still hit the N-1 terminal partial. Gated to short prompts:
+# snapshot retention is memory-bounded (#2021) and grows with context.
+#
+# Only the LAST few block boundaries are emitted, not every block of the
+# walk: an extended request diverges at the previous prompt end, so the
+# matcher only ever claims the boundary closest below it. Emitting one
+# snapshot per block across the whole final chunk (~40 per request at
+# block_size=64) saturates the async boundary write queue under
+# concurrent prefills, dropped writes then break every subsequent hit.
+_TAIL_WALK_MAX_CTX = 8192
+_TAIL_WALK_KEEP_BLOCKS = 4
+
+
+def _tail_walk_active(total_length: int) -> bool:
+    """True when the final-chunk block walk is enabled for this prompt."""
+    return 0 < total_length <= _TAIL_WALK_MAX_CTX
+
+
+def _tail_chain_emit(total_length: int, tc: int, block_size: int) -> bool:
+    """True when the boundary at ``tc`` is inside the kept tail window."""
+    if not _tail_walk_active(total_length) or block_size <= 0:
+        return False
+    return total_length - tc <= _TAIL_WALK_KEEP_BLOCKS * block_size
+
 
 def _evict_in_memory_boundary_snapshots(self, request_id: str) -> None:
     """Bound the in-memory fallback snapshots for one request.
 
     Keeps the newest ``_MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS`` deep-copied
-    entries plus every prompt-end snapshot. SSD-store markers (None
-    values) are not counted and never evicted.
+    entries plus every prompt-end and #2135 tail-chain snapshot (the
+    tail walk must stay contiguous or the stored block chain breaks at
+    the first evicted boundary). SSD-store markers (None values) are
+    not counted and never evicted.
     """
     entries = self._boundary_cache_snapshots.get(request_id)
     if not entries:
@@ -69,13 +104,15 @@ def _evict_in_memory_boundary_snapshots(self, request_id: str) -> None:
     if excess <= 0:
         return
     protected = self._boundary_prompt_end_tcs.get(request_id) or set()
+    tail_tcs = getattr(self, "_boundary_tail_tcs", None)
+    if tail_tcs is not None:
+        protected = protected | tail_tcs.get(request_id, set())
     evict = [tc for tc in in_memory if tc not in protected][:excess]
     for tc in evict:
         del entries[tc]
     if evict:
         logger.debug(
-            "Evicted %d old in-memory boundary snapshots for %s "
-            "(kept newest %d): %s",
+            "Evicted %d old in-memory boundary snapshots for %s (kept newest %d): %s",
             len(evict),
             request_id,
             _MAX_IN_MEMORY_BOUNDARY_SNAPSHOTS,
@@ -97,6 +134,9 @@ def _discard_prefill_boundary_state(self, request_id: str) -> None:
     """
     self._boundary_cache_snapshots.pop(request_id, None)
     self._boundary_prompt_end_tcs.pop(request_id, None)
+    tail_tcs = getattr(self, "_boundary_tail_tcs", None)
+    if tail_tcs is not None:
+        tail_tcs.pop(request_id, None)
 
 
 def _cache_list_needs_boundary_snapshot(self, cache_list: list[Any]) -> bool:
@@ -146,6 +186,7 @@ def _on_prefill_boundary_snapshot(
     token_count: int,
     require_aligned: bool = True,
     prompt_end: bool = False,
+    tail_chain: bool = False,
 ) -> None:
     """Record boundary snapshots captured during prefill processing.
 
@@ -174,6 +215,12 @@ def _on_prefill_boundary_snapshot(
     # over decode-phase captures (which hold prompt+generation state).
     if prompt_end:
         self._boundary_prompt_end_tcs.setdefault(request_id, set()).add(token_count)
+    # #2135: tail-chain snapshots must survive eviction or the stored
+    # block chain breaks at the first evicted tail boundary.
+    if tail_chain:
+        tail_tcs = getattr(self, "_boundary_tail_tcs", None)
+        if tail_tcs is not None:
+            tail_tcs.setdefault(request_id, set()).add(token_count)
 
     # Skip if we already have a snapshot at this token count
     if token_count in self._boundary_cache_snapshots[request_id]:

@@ -100,8 +100,18 @@ class TestChunkAlignment1259:
     def test_last_chunk_clamped_to_remaining(self):
         scheduler = _make_scheduler(prefill_step_size=2048)
         state = _make_state(n_remaining=300)
+        # #2135: boundary-enabled short prompts walk the tail block-by-block
+        state.boundary_enabled = False
         scheduler._step_prefill_chunk(state)
         assert _chunk_n(scheduler) == 300
+
+    def test_tail_walk_steps_final_chunk_block_by_block(self):
+        # #2135: with boundaries on, the final chunk walks in block_size
+        # steps so every tail block boundary captures real recurrent state.
+        scheduler = _make_scheduler(prefill_step_size=2048)
+        state = _make_state(n_remaining=300)
+        scheduler._step_prefill_chunk(state)
+        assert _chunk_n(scheduler) == 64
 
     def test_throttle_floor_applies_with_boundaries(self):
         # The #1259 headline: with boundary snapshots enabled the throttle
