@@ -2534,7 +2534,7 @@ def _run_verify_cycle_k1(gen_batch: Any, state: _MtpState) -> None:
         )
         # Direct numpy view of a float32 MLX array — the tolist() detour
         # costs ~10ms per cycle on a 3-vocab packed array.
-        host = np.asarray(mx.cast(packed, mx.float32), dtype=np.float64)
+        host = np.asarray(packed.astype(mx.float32), dtype=np.float64)
         r_sorted = host[:n_v]
         q_sorted = host[n_v : 2 * n_v]
         r_cands = host[2 * n_v :]
