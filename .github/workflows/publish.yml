@@ -39,10 +39,11 @@ jobs:
 
   publish:
     needs: build
-    # Tag-gated: a workflow_dispatch rerun (e.g. DMG-only rebuild) must not
+    # Release-event-gated: a workflow_dispatch rerun (e.g. DMG-only rebuild)
+    # or a draft-release republish of an already-uploaded version must not
     # re-upload to PyPI — the version already exists there and the upload
     # fails the run.
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'release' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     environment: pypi
     env:
@@ -141,9 +142,10 @@ jobs:
 
   update-homebrew:
     needs: build
-    # Tag-gated: version extraction does GITHUB_REF_NAME#v, which is
-    # meaningless on a workflow_dispatch rerun (ref = branch name).
-    if: startsWith(github.ref, 'refs/tags/')
+    # Release-event-gated: version extraction does GITHUB_REF_NAME#v, which
+    # is the branch name on a workflow_dispatch rerun, and re-uploading the
+    # tarball / formula checksums on a draft republish is pure churn.
+    if: github.event_name == 'release' && startsWith(github.ref, 'refs/tags/')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
