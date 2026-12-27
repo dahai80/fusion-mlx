@@ -38,7 +38,10 @@ from .helpers import (
     make_model_prompt_cache,
 )
 from .monkeypatches import _register_uid_rows
-from .sched_boundary import _discard_prefill_boundary_state
+from .sched_boundary import (
+    _discard_prefill_boundary_state,
+    _tail_walk_active,
+)
 
 # Module-level alias so Scheduler.__init__ can fall back to mlx-lm's default
 # stream when no per-engine stream is provided.
@@ -313,9 +316,21 @@ def _do_external_prefill(
         # are block multiples), so snapshots still fire exactly at the
         # chunk end, just far less often.
         if boundary_enabled and block_size > 0:
+            step_hint = min(prefill_step_size, remaining)
             n_to_process = ((n_to_process + block_size - 1) // block_size) * block_size
             n_to_process = min(n_to_process, remaining)
             n_to_process = max(1, n_to_process)
+            # #2135: walk the final chunk block-by-block so every tail
+            # block boundary captures real recurrent state — interior
+            # boundaries skipped by large chunks leave blocks the store
+            # cannot fill, and extended prompts re-prefill the whole
+            # tail after the last chunk-end snapshot.
+            if (
+                remaining > block_size
+                and step_hint >= remaining
+                and _tail_walk_active(total_length)
+            ):
+                n_to_process = min(n_to_process, block_size)
 
         # Adaptive throttle: shrink chunk when entering the caution zone
         # so the hard cap is honored before the chunk-end check. Raises
@@ -386,8 +401,17 @@ def _do_external_prefill(
                 and total_tokens % block_size == 0
                 and emitted_boundaries.get(request.request_id, -1) < total_tokens
             ):
+                # #2135: snapshots inside the tail walk are eviction-
+                # protected — the stored chain must stay contiguous.
+                tail_chain = (
+                    _tail_walk_active(total_length)
+                    and total_length - total_tokens <= prefill_step_size
+                )
                 self._emit_prefill_boundary_snapshot(
-                    request, prompt_cache, total_tokens
+                    request,
+                    prompt_cache,
+                    total_tokens,
+                    tail_chain=tail_chain,
                 )
                 emitted_boundaries[request.request_id] = total_tokens
 
@@ -1215,6 +1239,15 @@ def _step_prefill_chunk(
         n = ((n + state.block_size - 1) // state.block_size) * state.block_size
         n = min(n, state.tokens_remaining.shape[1])
         n = max(1, n)
+        # #2135: walk the final chunk block-by-block so every tail
+        # block boundary captures real recurrent state (same rationale
+        # as the external path).
+        if (
+            state.tokens_remaining.shape[1] > state.block_size
+            and n >= state.tokens_remaining.shape[1]
+            and _tail_walk_active(state.total_length)
+        ):
+            n = min(n, state.block_size)
 
     # Adaptive throttle — see _adaptive_chunk_size docstring. Raises
     # if even prefill_min_chunk_tokens would exceed the cap; #1405
@@ -1461,8 +1494,17 @@ def _finish_prefill_chunk(self, state: _PrefillState, n: int) -> bool:
             and total_tokens % state.block_size == 0
             and state.emitted_boundaries.get(rid, -1) < total_tokens
         ):
+            # #2135: snapshots inside the tail walk are eviction-
+            # protected — the stored chain must stay contiguous.
+            tail_chain = (
+                _tail_walk_active(state.total_length)
+                and state.total_length - total_tokens <= self.config.prefill_step_size
+            )
             self._emit_prefill_boundary_snapshot(
-                state.request, state.cache, total_tokens
+                state.request,
+                state.cache,
+                total_tokens,
+                tail_chain=tail_chain,
             )
             state.emitted_boundaries[rid] = total_tokens
 

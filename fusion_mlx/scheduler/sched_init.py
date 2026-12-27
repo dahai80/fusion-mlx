@@ -339,6 +339,9 @@ def __init__(
     # captures hold prompt+generation state and must never be chosen over
     # the prompt-end tail state when storing the prefix cache.
     self._boundary_prompt_end_tcs: dict[str, set[int]] = {}
+    # #2135: tail-chain snapshot positions protected from in-memory
+    # eviction (the stored block chain must stay contiguous).
+    self._boundary_tail_tcs: dict[str, set[int]] = {}
     # Lazy detection flag: True/False once determined, None before first check.
     self._boundary_snapshot_required: bool | None = None
     # SSD store for offloading boundary snapshots (initialized in _init_tiered_cache).

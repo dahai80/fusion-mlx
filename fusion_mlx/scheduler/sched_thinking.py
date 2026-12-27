@@ -85,6 +85,7 @@ def _emit_prefill_boundary_snapshot(
     total_tokens: int,
     require_aligned: bool = True,
     prompt_end: bool = False,
+    tail_chain: bool = False,
 ) -> None:
     """Capture boundary snapshot from individual (non-batch) cache.
 
@@ -116,6 +117,7 @@ def _emit_prefill_boundary_snapshot(
         total_tokens,
         require_aligned=require_aligned,
         prompt_end=prompt_end,
+        tail_chain=tail_chain,
     )
 
 
