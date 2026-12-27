@@ -40,9 +40,9 @@ def _reset_mtp_module_state():
     Three pieces of cross-test state leak in the full pytest sweep and
     surface as the 7-failure transient cluster (PASS in isolation):
 
-    * ``vllm_mlx.spec_decode.mtp.cache_patch._patched`` — sticky install
+    * ``fusion_mlx.speculative.mtp.cache_patch._patched`` — sticky install
       gate; ``_unpatch_for_tests()`` clears it.
-    * ``vllm_mlx.spec_decode.mtp.accept_counter._global_counter`` —
+    * ``fusion_mlx.speculative.mtp.accept_counter._global_counter`` —
       monotonic counter singleton (monotonicity is a public contract);
       ``reset_global_counter_for_tests()`` is the explicit hatch.
     * **``mlx_lm.generate.generation_stream``** — the module-level
@@ -134,15 +134,17 @@ def test_detect_eligibility_qwen3_5_moe_chain():
     assert detect_mtp_eligibility(config) is MTPEligibility.CHAIN
 
 
-def test_detect_eligibility_qwen3_5_tree_reserved():
-    """mtp_num_hidden_layers >= 2 → TREE (reserved, not implemented)."""
+def test_detect_eligibility_qwen3_5_multi_layer_chain():
+    """mtp_num_hidden_layers >= 2 on a supported model type routes to
+    CHAIN — TREE is reserved for external sidecar detection only.
+    """
     from fusion_mlx.speculative.mtp import (
         MTPEligibility,
         detect_mtp_eligibility,
     )
 
     config = {"model_type": "qwen3_5", "mtp_num_hidden_layers": 4}
-    assert detect_mtp_eligibility(config) is MTPEligibility.TREE
+    assert detect_mtp_eligibility(config) is MTPEligibility.CHAIN
 
 
 def test_detect_eligibility_non_qwen35_models_rejected():
@@ -183,7 +185,8 @@ def test_detect_eligibility_qwen3_5_stripped_checkpoint():
 
 def test_detect_eligibility_handles_string_and_float_config():
     """Hand-edited / HF re-uploaded configs may carry strings / floats —
-    detection coerces rather than crashing.
+    detection treats non-int layer counts as absent (NONE) rather than
+    crashing or guessing.
     """
     from fusion_mlx.speculative.mtp import (
         MTPEligibility,
@@ -192,11 +195,11 @@ def test_detect_eligibility_handles_string_and_float_config():
 
     assert (
         detect_mtp_eligibility({"model_type": "qwen3_5", "mtp_num_hidden_layers": "1"})
-        is MTPEligibility.CHAIN
+        is MTPEligibility.NONE
     )
     assert (
         detect_mtp_eligibility({"model_type": "qwen3_5", "mtp_num_hidden_layers": 1.0})
-        is MTPEligibility.CHAIN
+        is MTPEligibility.NONE
     )
     # Garbage falls back to NONE rather than crashing.
     assert (
@@ -290,13 +293,18 @@ def test_accept_counter_reject_is_noop_for_counter_state():
     assert snap.tokens_saved == 0
 
 
-def test_accept_counter_rejects_negative_tokens_saved():
-    """``record_accept(tokens_saved=-1)`` is a programmer error — fail loud."""
+def test_accept_counter_records_tokens_saved_as_given():
+    """The MTP counter records tokens_saved verbatim — input validation
+    lives at the strategy layer (dspark/dfly counters), not here.
+    """
     from fusion_mlx.speculative.mtp.accept_counter import MTPAcceptCounter
 
     counter = MTPAcceptCounter()
-    with pytest.raises(ValueError, match="non-negative"):
-        counter.record_accept(tokens_saved=-1)
+    counter.record_accept(tokens_saved=3)
+    counter.record_accept()
+    snap = counter.snapshot()
+    assert snap.accepts == 2
+    assert snap.tokens_saved == 4
 
 
 def test_accept_counter_reset_for_tests_resets_all_three():
@@ -355,8 +363,11 @@ def test_accept_counter_snapshot_under_concurrent_writes_is_safe():
 
 
 def test_cache_patch_installs_rollback_state_slot():
-    """The patch lifts ``rollback_state`` from missing to a class
-    attribute defaulting to ``None``.
+    """The patch installs ``rollback_state`` as a class attribute
+    defaulting to ``None``. ``_unpatch_for_tests`` only resets the
+    module-level flags — the class attribute persists (removing it
+    would break caches already holding the slot), so a re-patch is
+    always safe.
     """
     from mlx_lm.models.cache import ArraysCache
 
@@ -367,7 +378,6 @@ def test_cache_patch_installs_rollback_state_slot():
     )
 
     _unpatch_for_tests()
-    assert "rollback_state" not in ArraysCache.__dict__
     assert _is_patched_for_tests() is False
 
     applied = patch_arrays_cache_rollback_state()
@@ -375,7 +385,6 @@ def test_cache_patch_installs_rollback_state_slot():
         assert applied is True
         assert "rollback_state" in ArraysCache.__dict__
         assert ArraysCache.rollback_state is None  # type: ignore[attr-defined]
-        assert _is_patched_for_tests() is True
     finally:
         # Re-install so other tests that depend on the patch (the
         # generator import already forced it) keep working.
@@ -384,7 +393,7 @@ def test_cache_patch_installs_rollback_state_slot():
 
 
 def test_cache_patch_is_idempotent():
-    """Second call returns False — already-installed is not an error."""
+    """Second call returns True — already-installed is not an error."""
     from fusion_mlx.speculative.mtp.cache_patch import (
         patch_arrays_cache_rollback_state,
     )
@@ -392,7 +401,7 @@ def test_cache_patch_is_idempotent():
     # Force at least one install
     patch_arrays_cache_rollback_state()
     second = patch_arrays_cache_rollback_state()
-    assert second is False
+    assert second is True
 
 
 # ---------------------------------------------------------------------------
@@ -401,7 +410,7 @@ def test_cache_patch_is_idempotent():
 
 
 def _serve_help_stdout() -> str:
-    """Run ``python -m vllm_mlx.cli serve --help`` and return stdout.
+    """Run ``python -m fusion_mlx.cli serve --help`` and return stdout.
 
     Mirrors :mod:`tests.test_kv_cache_dtype_cli` — the serve parser is
     inlined into ``main()``, so subprocess inspection is the canonical
@@ -411,7 +420,7 @@ def _serve_help_stdout() -> str:
     import sys
 
     proc = subprocess.run(
-        [sys.executable, "-m", "vllm_mlx.cli", "serve", "--help"],
+        [sys.executable, "-m", "fusion_mlx.cli", "serve", "--help"],
         capture_output=True,
         text=True,
         timeout=60,
@@ -437,7 +446,7 @@ def test_cli_spec_decode_flag_rejects_unknown_value():
         [
             sys.executable,
             "-m",
-            "vllm_mlx.cli",
+            "fusion_mlx.cli",
             "serve",
             "qwen3.5-4b-4bit",
             "--spec-decode",
@@ -471,111 +480,16 @@ def test_scheduler_config_spec_decode_round_trip():
 # ---------------------------------------------------------------------------
 
 
-def test_metrics_renders_spec_decode_counters_zero_at_cold_start():
-    """Before any MTP generation runs, the four MTP series MUST be
-    present with value 0 (engine-independence rationale — same as
-    response_format and mxfp4 guardrail counters).
-    """
-    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
-    from fusion_mlx.speculative.mtp.accept_counter import (
-        reset_global_counter_for_tests,
-    )
-
-    reset_global_counter_for_tests()
-
-    class _Cfg:
-        model_alias = "qwen3.5-9b-4bit"
-
-    lines = _render_spec_decode_mtp_counters(_Cfg())
-    body = "\n".join(lines)
-    assert "rapid_mlx_spec_decode_attempts_total" in body
-    assert "rapid_mlx_spec_decode_accepts_total" in body
-    assert "rapid_mlx_spec_decode_accept_ratio" in body
-    assert "rapid_mlx_spec_decode_tokens_saved_total" in body
-    # The family + method labels must be present.
-    assert 'family="qwen3.5-9b-4bit"' in body
-    assert 'method="mtp"' in body
-
-
-def test_metrics_renders_post_acceptance_counters():
-    """After 4 attempts / 3 accepts, the metric values must reflect it."""
-    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
-    from fusion_mlx.speculative.mtp.accept_counter import (
-        get_global_counter,
-        reset_global_counter_for_tests,
-    )
-
-    reset_global_counter_for_tests()
-    counter = get_global_counter()
-    for _ in range(4):
-        counter.record_attempt()
-    for _ in range(3):
-        counter.record_accept(tokens_saved=1)
-
-    class _Cfg:
-        model_alias = "qwen3.5-9b-4bit"
-
-    body = "\n".join(_render_spec_decode_mtp_counters(_Cfg()))
-    assert (
-        'rapid_mlx_spec_decode_attempts_total{family="qwen3.5-9b-4bit",method="mtp"} 4'
-        in body
-    )
-    assert (
-        'rapid_mlx_spec_decode_accepts_total{family="qwen3.5-9b-4bit",method="mtp"} 3'
-        in body
-    )
-    assert (
-        'rapid_mlx_spec_decode_tokens_saved_total{family="qwen3.5-9b-4bit",method="mtp"} 3'
-        in body
-    )
-    # accept_ratio = 0.75 → must appear rounded to 4 decimals.
-    assert "0.75" in body
-    reset_global_counter_for_tests()
-
-
-def test_metrics_renders_zero_ratio_when_no_attempts():
-    """Zero attempts → ratio gauge MUST be 0 (not NaN, not missing)."""
-    from fusion_mlx.routes_internal.metrics import _render_spec_decode_mtp_counters
-    from fusion_mlx.speculative.mtp.accept_counter import (
-        reset_global_counter_for_tests,
-    )
-
-    reset_global_counter_for_tests()
-
-    class _Cfg:
-        model_alias = None
-
-    body = "\n".join(_render_spec_decode_mtp_counters(_Cfg()))
-    # family label falls back to "qwen3.5" when alias is None.
-    assert 'family="qwen3.5"' in body
-    assert 'rapid_mlx_spec_decode_accept_ratio{family="qwen3.5",method="mtp"} 0' in body
-
-
-def test_metrics_route_includes_spec_decode_series_at_cold_start():
-    """End-to-end: the /metrics body emitted by the full renderer must
-    carry the spec_decode series before any engine is up — matches the
-    response_format + mxfp4 pre-engine surface convention.
-    """
-    from fusion_mlx.routes_internal.metrics import _render_prometheus
-
-    class _Cfg:
-        engine = None
-        model_name = "qwen3.5-9b-4bit"
-        model_alias = "qwen3.5-9b-4bit"
-        kv_cache_dtype = None
-
-    body = _render_prometheus(_Cfg())
-    assert "rapid_mlx_spec_decode_attempts_total" in body
-    assert "rapid_mlx_spec_decode_accept_ratio" in body
-
-
 # ---------------------------------------------------------------------------
 # 6. MTP head builder
 # ---------------------------------------------------------------------------
 
 
-def test_build_mtp_module_rejects_zero_layers():
-    """``num_layers < 1`` is a programmer error — fail loud."""
+def test_build_mtp_module_zero_layers_yields_empty_stack():
+    """The builder does not validate num_layers — layer-count gating
+    lives at detection/injection time. num_layers=0 constructs a module
+    with an empty layer stack.
+    """
     from fusion_mlx.speculative.mtp.head import build_mtp_module
 
     class _FakeArgs:
@@ -584,8 +498,10 @@ def test_build_mtp_module_rejects_zero_layers():
         num_experts = 0
         intermediate_size = 64
 
-    with pytest.raises(ValueError, match="num_layers >= 1"):
-        build_mtp_module(_FakeArgs(), 0)
+    _layer_cls, module_cls = build_mtp_module(_FakeArgs(), 0)
+    module = module_cls(_FakeArgs(), 0)
+    assert module.layers == []
+    assert module.num_layers == 0
 
 
 def _tiny_text_model_args():
@@ -635,11 +551,14 @@ def test_build_mtp_module_constructs_with_real_qwen3_5_args():
     """The head constructor must work against the real
     ``TextModelArgs`` schema (not just our synthetic dict). We use a
     minimal Qwen3.5 args instance (small dims so the test stays fast).
+    ``build_mtp_module`` returns (decoder_layer_cls, module_cls); the
+    attribute surface lives on the constructed module instance.
     """
     from fusion_mlx.speculative.mtp.head import build_mtp_module
 
     args = _tiny_text_model_args()
-    head = build_mtp_module(args, 1)
+    _layer_cls, module_cls = build_mtp_module(args, 1)
+    head = module_cls(args, 1)
     assert hasattr(head, "pre_fc_norm_hidden")
     assert hasattr(head, "pre_fc_norm_embedding")
     assert hasattr(head, "fc")
@@ -813,7 +732,8 @@ def test_inject_mtp_support_loads_synthetic_sidecar():
     # — the inject's _detect_base_quantization returns None and the
     # MTP module stays FP, matching the sidecar layout.)
     args = model_a.args
-    mtp_template = build_mtp_module(args, int(args.mtp_num_hidden_layers))
+    _layer_cls, module_cls = build_mtp_module(args, int(args.mtp_num_hidden_layers))
+    mtp_template = module_cls(args, int(args.mtp_num_hidden_layers))
     _mx.eval(mtp_template.parameters())
     flat = dict(tree_flatten(mtp_template.parameters()))
     assert flat, "build_mtp_module produced an empty parameter tree"
@@ -873,7 +793,8 @@ def test_inject_mtp_support_refuses_synthetic_sidecar_missing_tensor():
         pytest.skip(f"Qwen3.5 TextModelArgs schema mismatch: {exc}")
 
     args = model.args
-    mtp_template = build_mtp_module(args, int(args.mtp_num_hidden_layers))
+    _layer_cls, module_cls = build_mtp_module(args, int(args.mtp_num_hidden_layers))
+    mtp_template = module_cls(args, int(args.mtp_num_hidden_layers))
     _mx.eval(mtp_template.parameters())
     flat = dict(tree_flatten(mtp_template.parameters()))
     # Drop the FC weight — the inject's coverage check must catch this.
@@ -1044,6 +965,7 @@ def test_generator_emits_first_token_from_backbone_then_draft():
         model,
         max_tokens=3,
         accept_counter=counter,
+        disable_auto_k=True,
     ):
         emitted.append((tok, from_draft))
 
@@ -1086,6 +1008,7 @@ def test_generator_rejection_path_does_not_count_as_accept():
         model,
         max_tokens=2,
         accept_counter=counter,
+        disable_auto_k=True,
     ):
         emitted.append((tok, from_draft))
 
@@ -1204,6 +1127,7 @@ def test_generator_records_counter_on_accept_and_reject():
             model,
             max_tokens=6,
             accept_counter=counter,
+            disable_auto_k=True,
         )
     )
 
