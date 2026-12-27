@@ -2579,6 +2579,9 @@ def _run_verify_cycle(gen_batch: Any, state: _MtpState) -> None:
             fp = False
     if fp:
         fp.set_verify_active(True)
+        # Issue #2117: per-window depth note (host int, no GPU sync) so the
+        # policy hint can fit the saturation curve against actual depths.
+        fp.note_verify_window(max(int(getattr(state, "chain_k", 1) or 1), 1))
     try:
         if state.is_block_drafter:
             _run_verify_cycle_block_drafter(gen_batch, state)

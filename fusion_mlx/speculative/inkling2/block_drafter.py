@@ -13,6 +13,7 @@ from typing import Any
 
 import mlx.core as mx
 
+from ... import expert_footprint
 from ...patches.inkling2.omlx_impl.dspark import (
     Inkling2DSparkModel,
     load_inkling2_dspark_model,
@@ -103,18 +104,36 @@ class _AdaptiveDepthController:
             if costs:
                 cost = sum(costs) / len(costs)
             else:
-                # Fallback cost curve anchored to observed max_depth or linear row tax.
-                anchor = self._costs.get(self.max_depth)
-                if anchor:
-                    anchor_ms = sum(anchor) / len(anchor)
-                    cost = anchor_ms * (0.62 + 0.38 * (cand / self.max_depth))
-                else:
-                    cost = base_cost * (1.0 + 0.12 * cand)
+                cost = self._fallback_cost(cand, base_cost)
             score = exp_tok / max(1e-6, cost)
             if score > best_score:
                 best_score = score
                 best_d = cand
         self.cur = best_d
+
+    def _fallback_cost(self, cand: int, base_cost: float) -> float:
+        # Issue #2117: token-count fallback curves (linear row tax or linear
+        # anchor scaling) mis-price MoE verify cost, which scales with
+        # distinct activated experts and saturates with depth. With the
+        # policy gate on and a footprint hint available, use the saturation
+        # shape instead; otherwise keep the historical linear behavior.
+        anchor = self._costs.get(self.max_depth)
+        if expert_footprint.policy_enabled():
+            hint = expert_footprint.get_expert_footprint().policy_hint()
+            if hint:
+                if anchor:
+                    ref = self.max_depth
+                    ref_cost = sum(anchor) / len(anchor)
+                else:
+                    ref = 1
+                    ref_cost = base_cost
+                ratio = expert_footprint.expert_relative_cost(hint, cand, ref)
+                if ratio is not None:
+                    return ref_cost * ratio
+        if anchor:
+            anchor_ms = sum(anchor) / len(anchor)
+            return anchor_ms * (0.62 + 0.38 * (cand / self.max_depth))
+        return base_cost * (1.0 + 0.12 * cand)
 
 
 def _pad_ring(array: mx.array, capacity: int, axis: int, fill: int = 0) -> mx.array:
