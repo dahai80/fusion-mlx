@@ -204,7 +204,10 @@ class TestMiniMaxH3VideoVAE:
         assert float(out[2, 0]) == 30.0
 
     def test_tiled_decode_shape_matches_single_pass(self):
-        # latent 48×84（>tile 16）触发分块；decoder 36 层太重，缩到 2 层验证形状。
+        # latent 20×32（>tile 16）触发分块；decoder 36 层太重，缩到 2 层验证形状。
+        # CI fix: 48×84 decodes to 768×1344 and blows the 600s pytest-timeout
+        # on loaded shared runners (same family as #2143); 20×32 keeps
+        # tiling active at ~1/5 the pixel count.
         cfg = H3VAEConfig()
         vae = MiniMaxH3VideoVAE(config=cfg)
         vae.decoder = ViT3DDecoder(
@@ -221,10 +224,10 @@ class TestMiniMaxH3VideoVAE:
             rope_theta=cfg.vit_rope_theta,
             rope_dim_ratio=cfg.vit_rope_dim_ratio,
         )
-        z = mx.zeros((1, cfg.z_channels, 5, 48, 84), dtype=mx.float32)
+        z = mx.zeros((1, cfg.z_channels, 5, 20, 32), dtype=mx.float32)
         dec = vae.decode(z)
         mx.eval(dec)
-        assert dec.shape == (1, 3, 20, 768, 1344)
+        assert dec.shape == (1, 3, 20, 320, 512)
 
 
 class TestRemapWeights:
