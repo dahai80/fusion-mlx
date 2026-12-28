@@ -2771,6 +2771,7 @@ class EnginePool:
         adapter_path: str,
         expected_adapter_sha256: str,
         reload: bool = True,
+        provenance_confirmed: bool = False,
     ) -> ExecutionIdentity:
         """Verified adapter load/reload keyed by expected content (#2018).
 
@@ -2822,6 +2823,21 @@ class EnginePool:
                     f"expected {expected_adapter_sha256}"
                 ),
             )
+        # P49: training-manifest provenance. A present manifest must be
+        # tamper-free and match the verified weights bytes; live-traffic-
+        # derived sources require explicit operator confirmation. Missing
+        # manifest = legacy adapter, allowed (T2 policy is future opt-in).
+        from .adapter_provenance import check_adapter_provenance
+
+        provenance = await asyncio.to_thread(
+            check_adapter_provenance, adapter_path, confirmed=provenance_confirmed
+        )
+        logger.info(
+            "verified adapter load provenance: base=%s path=%s tier=%s",
+            base_model_id,
+            adapter_path,
+            provenance["tier"],
+        )
         derived_key = self._adapter_key(base_model_id, adapter_path)
         derived_entry = self.get_entry(derived_key)
         leased = base_entry.in_use > 0 or (

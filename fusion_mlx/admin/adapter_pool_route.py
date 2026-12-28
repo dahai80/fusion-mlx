@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from fusion_mlx.pool.adapter_provenance import AdapterProvenanceError
 from fusion_mlx.pool.execution_identity import ExecutionIdentityMismatch
 
 from .auth import require_admin
@@ -27,6 +28,9 @@ class AdapterLoadRequest(BaseModel):
     # defense-in-depth for non-HTTP callers.
     expected_adapter_sha256: str = Field(min_length=1, pattern=r"[0-9a-f]{64}")
     reload: bool = True
+    # P49: explicit operator confirmation required to load an adapter whose
+    # training manifest records live-traffic-derived data sources (T1).
+    provenance_confirmed: bool = False
 
 
 @router.post("/prefetch", status_code=202)
@@ -57,9 +61,17 @@ async def load_adapter_verified(
             body.adapter_path,
             body.expected_adapter_sha256,
             reload=body.reload,
+            provenance_confirmed=body.provenance_confirmed,
         )
     except ExecutionIdentityMismatch as exc:
         raise HTTPException(
             status_code=exc.status_code, detail=exc.http_detail()
         ) from exc
-    return {"status": "loaded", "execution_identity": identity.to_dict()}
+    except AdapterProvenanceError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.http_detail()
+        ) from exc
+    return {
+        "status": "loaded",
+        "execution_identity": identity.to_dict(),
+    }
