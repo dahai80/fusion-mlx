@@ -571,6 +571,176 @@ def test_scheduler_step_routes_real_resumed_prefill_through_mixed_forward():
     assert scheduler._step_profile["decode_steps"] == 0
 
 
+def test_scheduler_step_counts_mixed_merges_for_real_merged_forward():
+    mx.random.seed(31)
+    model = _tiny_model()
+    model.eval()
+    tokenizer = MagicMock()
+    tokenizer.eos_token_id = 2
+    config = SchedulerConfig(
+        max_num_seqs=4,
+        max_num_batched_tokens=8,
+        prefill_step_size=2,
+        chunked_prefill=True,
+        chunked_prefill_tokens=2,
+        paged_cache_block_size=0,
+        model_name="tiny-test",
+    )
+    scheduler = Scheduler(model=model, tokenizer=tokenizer, config=config)
+    sampling = SamplingParams(max_tokens=8, temperature=0.0)
+    scheduler._ensure_batch_generator(sampling)
+    from mlx_lm.generate import StopSequences
+    from mlx_lm.sample_utils import greedy_sampler
+
+    decode_request = Request(
+        request_id="decode",
+        prompt=[2, 4, 6, 8],
+        sampling_params=sampling,
+    )
+    decode_request.prompt_token_ids = decode_request.prompt
+    decode_request.num_prompt_tokens = len(decode_request.prompt)
+    decode_request.remaining_tokens = []
+    decode_request.status = RequestStatus.RUNNING
+    uids = scheduler.batch_generator.insert(
+        [[8]],
+        max_tokens=[8],
+        caches=[_cache_from_tokens(model, [2, 4, 6])],
+        all_tokens=[[2, 4, 6]],
+        samplers=[greedy_sampler],
+        logits_processors=[[]],
+        stop_sequences=[StopSequences([])],
+    )
+    scheduler.batch_generator._next()
+    generation = scheduler.batch_generator._generation_batch
+    decode_request.batch_uid = uids[0]
+    scheduler.running[decode_request.request_id] = decode_request
+    scheduler.requests[decode_request.request_id] = decode_request
+    scheduler.request_id_to_uid[decode_request.request_id] = uids[0]
+    scheduler.uid_to_request_id[uids[0]] = decode_request.request_id
+
+    prefill_request = Request(
+        request_id="resumed-real",
+        prompt=[1, 3, 5, 7, 9, 11, 13],
+        sampling_params=sampling,
+    )
+    prefill_request.prompt_token_ids = prefill_request.prompt
+    prefill_request.num_prompt_tokens = len(prefill_request.prompt)
+    prefill_request.remaining_tokens = []
+    prefill_request.status = RequestStatus.WAITING
+    state = _PrefillState(
+        request=prefill_request,
+        cache=_cache_from_tokens(model, [1, 3, 5]),
+        tokens_remaining=mx.array([[7, 9, 11]]),
+        last_token=[13],
+        tokens_processed=0,
+        base_size=3,
+        emitted_boundaries={},
+        boundary_enabled=False,
+        block_size=0,
+        total_length=7,
+        sampler=greedy_sampler,
+        sm=StopSequences([]),
+        per_row_lps=[],
+    )
+    scheduler.prefilling = deque([prefill_request])
+    scheduler._prefill_states[prefill_request.request_id] = state
+    scheduler.requests[prefill_request.request_id] = prefill_request
+
+    output = scheduler.step()
+
+    assert len(output.outputs) == 1
+    assert scheduler._step_profile["mixed_steps"] == 1
+    assert scheduler._step_profile["mixed_merges"] == 1
+    assert scheduler._fusion_mixed_step_count == 1
+
+
+def test_scheduler_step_accumulates_mixed_merges_across_steps():
+    mx.random.seed(31)
+    model = _tiny_model()
+    model.eval()
+    tokenizer = MagicMock()
+    tokenizer.eos_token_id = 2
+    config = SchedulerConfig(
+        max_num_seqs=4,
+        max_num_batched_tokens=8,
+        prefill_step_size=2,
+        chunked_prefill=True,
+        chunked_prefill_tokens=2,
+        paged_cache_block_size=0,
+        model_name="tiny-test",
+    )
+    scheduler = Scheduler(model=model, tokenizer=tokenizer, config=config)
+    sampling = SamplingParams(max_tokens=8, temperature=0.0)
+    scheduler._ensure_batch_generator(sampling)
+    from mlx_lm.generate import StopSequences
+    from mlx_lm.sample_utils import greedy_sampler
+
+    decode_request = Request(
+        request_id="decode",
+        prompt=[2, 4, 6, 8],
+        sampling_params=sampling,
+    )
+    decode_request.prompt_token_ids = decode_request.prompt
+    decode_request.num_prompt_tokens = len(decode_request.prompt)
+    decode_request.remaining_tokens = []
+    decode_request.status = RequestStatus.RUNNING
+    uids = scheduler.batch_generator.insert(
+        [[8]],
+        max_tokens=[8],
+        caches=[_cache_from_tokens(model, [2, 4, 6])],
+        all_tokens=[[2, 4, 6]],
+        samplers=[greedy_sampler],
+        logits_processors=[[]],
+        stop_sequences=[StopSequences([])],
+    )
+    scheduler.batch_generator._next()
+    generation = scheduler.batch_generator._generation_batch
+    decode_request.batch_uid = uids[0]
+    scheduler.running[decode_request.request_id] = decode_request
+    scheduler.requests[decode_request.request_id] = decode_request
+    scheduler.request_id_to_uid[decode_request.request_id] = uids[0]
+    scheduler.uid_to_request_id[uids[0]] = decode_request.request_id
+
+    prefill_request = Request(
+        request_id="resumed-real",
+        prompt=[1, 3, 5, 7, 9, 11, 13],
+        sampling_params=sampling,
+    )
+    prefill_request.prompt_token_ids = prefill_request.prompt
+    prefill_request.num_prompt_tokens = len(prefill_request.prompt)
+    prefill_request.remaining_tokens = []
+    prefill_request.status = RequestStatus.WAITING
+    state = _PrefillState(
+        request=prefill_request,
+        cache=_cache_from_tokens(model, [1, 3, 5]),
+        tokens_remaining=mx.array([[7, 9, 11]]),
+        last_token=[13],
+        tokens_processed=0,
+        base_size=3,
+        emitted_boundaries={},
+        boundary_enabled=False,
+        block_size=0,
+        total_length=7,
+        sampler=greedy_sampler,
+        sm=StopSequences([]),
+        per_row_lps=[],
+    )
+    scheduler.prefilling = deque([prefill_request])
+    scheduler._prefill_states[prefill_request.request_id] = state
+    scheduler.requests[prefill_request.request_id] = prefill_request
+
+    merges = 0
+    for _ in range(3):
+        output = scheduler.step()
+        assert len(output.outputs) >= 1
+        merges += scheduler._step_profile["mixed_merges"] - merges
+
+    snapshot = scheduler.get_ssd_cache_stats_snapshot()
+    prof = snapshot["step_profile"]
+    assert prof["mixed_merges"] == 2, prof
+    assert prof["prefill_chunks"] == 2, prof
+
+
 def test_mixed_existing_decode_matches_sequential_while_prefill_resumes():
     mx.random.seed(39)
     model = _tiny_model()
@@ -1643,13 +1813,15 @@ def test_mixed_resumed_completion_runs_after_forward(monkeypatch):
     scheduler._adaptive_chunk_size.side_effect = lambda n, **kwargs: n
     scheduler._stream = mx.default_stream(mx.default_device())
     scheduler._commit_mixed_decode_rows = lambda: _commit_mixed_decode_rows(scheduler)
-    scheduler._advance_chunked_prefills = lambda current_scheduled, rejected, mixed_forward=None: sched_batch._advance_chunked_prefills(
-        scheduler, current_scheduled, rejected, mixed_forward=mixed_forward
-    )
-    scheduler._step_prefill_chunk = (
-        lambda current, mixed_forward=None: _step_prefill_chunk(
-            scheduler, current, mixed_forward=mixed_forward
+    scheduler._advance_chunked_prefills = (
+        lambda current_scheduled, rejected, mixed_forward=None: (
+            sched_batch._advance_chunked_prefills(
+                scheduler, current_scheduled, rejected, mixed_forward=mixed_forward
+            )
         )
+    )
+    scheduler._step_prefill_chunk = lambda current, mixed_forward=None: (
+        _step_prefill_chunk(scheduler, current, mixed_forward=mixed_forward)
     )
     generation = MagicMock()
     generation.uids = [21]
@@ -1691,8 +1863,8 @@ def test_mixed_resumed_completion_runs_after_forward(monkeypatch):
         return result
 
     monkeypatch.setattr(sched_batch, "_mixed_prefill_decode_forward", record_forward)
-    scheduler._emit_final_boundary_if_needed.side_effect = (
-        lambda current: events.append(("final", current.cache[0].offset))
+    scheduler._emit_final_boundary_if_needed.side_effect = lambda current: (
+        events.append(("final", current.cache[0].offset))
     )
     scheduler._insert_prefilled_request.side_effect = (
         lambda current_request, current, current_scheduled: (
@@ -1874,8 +2046,8 @@ def test_mixed_new_prefill_completion_runs_after_forward(monkeypatch):
         return result
 
     monkeypatch.setattr(sched_batch, "_mixed_prefill_decode_forward", record_forward)
-    scheduler._emit_final_boundary_if_needed.side_effect = (
-        lambda current: events.append(("final", current.cache[0].offset))
+    scheduler._emit_final_boundary_if_needed.side_effect = lambda current: (
+        events.append(("final", current.cache[0].offset))
     )
     scheduler._insert_prefilled_request.side_effect = (
         lambda current_request, current, current_scheduled: (
@@ -1883,10 +2055,8 @@ def test_mixed_new_prefill_completion_runs_after_forward(monkeypatch):
             events.append(("insert", current.cache[0].offset)),
         )
     )
-    scheduler._step_prefill_chunk = (
-        lambda current, mixed_forward=None: _step_prefill_chunk(
-            scheduler, current, mixed_forward=mixed_forward
-        )
+    scheduler._step_prefill_chunk = lambda current, mixed_forward=None: (
+        _step_prefill_chunk(scheduler, current, mixed_forward=mixed_forward)
     )
     scheduler._schedule_waiting = lambda mixed_forward=None: _schedule_waiting(
         scheduler, mixed_forward=mixed_forward

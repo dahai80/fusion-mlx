@@ -1162,6 +1162,34 @@ def _render_radix_cache_metrics() -> list[str]:
     return lines
 
 
+class SchedulerCounterCarry:
+    # #2138: scheduler step-profile counters are cumulative per scheduler
+    # instance. Engine unload/reload (memory-pressure eviction, admin
+    # unload) replaces the instance and its counters restart at zero, so
+    # rendered "counter" series would silently drop everything the dead
+    # instance accumulated unless a scrape happened to observe it. This
+    # carry keeps per-(engine, metric) monotonic totals across such resets:
+    # whenever a rendered value decreases, the previous value is folded
+    # into a carry added to all later readings.
+    def __init__(self) -> None:
+        self._carry: dict[str, dict[str, float]] = {}
+        self._last: dict[str, dict[str, float]] = {}
+
+    def report(self, engine: str, metric: str, current: float) -> float:
+        if current is None or not math.isfinite(current) or current < 0.0:
+            current = 0.0
+        carry_for_engine = self._carry.setdefault(engine, {})
+        last_for_engine = self._last.setdefault(engine, {})
+        last = last_for_engine.get(metric)
+        if last is not None and current < last:
+            carry_for_engine[metric] = carry_for_engine.get(metric, 0.0) + last
+        last_for_engine[metric] = current
+        return carry_for_engine.get(metric, 0.0) + current
+
+
+_SCHED_COUNTER_CARRY = SchedulerCounterCarry()
+
+
 def _render_prefix_cache_metrics() -> list[str]:
     # OP-19 (#0907 audit): prefix/radix/response cache hit rates were not
     # exposed for the block-aware prefix cache (the hottest layer for LLM
@@ -1206,8 +1234,18 @@ def _render_prefix_cache_metrics() -> list[str]:
                 # reports decode steps even without a block-aware cache.
                 prof = cstats.get("step_profile")
                 if isinstance(prof, dict) and prof.get("decode_steps"):
-                    steps = int(prof["decode_steps"])
-                    wall = float(prof.get("decode_wall_s", 0.0))
+                    # #2138: route every counter through the carry so engine
+                    # reload resets never drop accumulated totals.
+                    steps = int(
+                        _SCHED_COUNTER_CARRY.report(
+                            str(_mid), "decode_steps", float(prof["decode_steps"])
+                        )
+                    )
+                    wall = _SCHED_COUNTER_CARRY.report(
+                        str(_mid),
+                        "decode_wall_s",
+                        float(prof.get("decode_wall_s", 0.0)),
+                    )
                     lines.extend(
                         _fmt_metric(
                             "fusion_mlx_sched_decode_steps_total",
@@ -1239,9 +1277,19 @@ def _render_prefix_cache_metrics() -> list[str]:
                 # the same profile dict; emitted independently of the
                 # pure-decode block so prefill-only engines still report.
                 if isinstance(prof, dict):
-                    chunks = int(prof.get("prefill_chunks", 0))
+                    chunks = int(
+                        _SCHED_COUNTER_CARRY.report(
+                            str(_mid),
+                            "prefill_chunks",
+                            float(prof.get("prefill_chunks", 0)),
+                        )
+                    )
                     if chunks:
-                        prefill_wall = float(prof.get("prefill_wall_s", 0.0))
+                        prefill_wall = _SCHED_COUNTER_CARRY.report(
+                            str(_mid),
+                            "prefill_wall_s",
+                            float(prof.get("prefill_wall_s", 0.0)),
+                        )
                         lines.extend(
                             _fmt_metric(
                                 "fusion_mlx_sched_prefill_chunks_total",
@@ -1256,7 +1304,13 @@ def _render_prefix_cache_metrics() -> list[str]:
                                 "fusion_mlx_sched_prefill_tokens_total",
                                 "counter",
                                 "Prefill tokens processed in chunks.",
-                                int(prof.get("prefill_tokens", 0)),
+                                int(
+                                    _SCHED_COUNTER_CARRY.report(
+                                        str(_mid),
+                                        "prefill_tokens",
+                                        float(prof.get("prefill_tokens", 0)),
+                                    )
+                                ),
                                 labels,
                             )
                         )
@@ -1269,7 +1323,13 @@ def _render_prefix_cache_metrics() -> list[str]:
                                 labels,
                             )
                         )
-                    mixed_steps = int(prof.get("mixed_steps", 0))
+                    mixed_steps = int(
+                        _SCHED_COUNTER_CARRY.report(
+                            str(_mid),
+                            "mixed_steps",
+                            float(prof.get("mixed_steps", 0)),
+                        )
+                    )
                     if mixed_steps:
                         lines.extend(
                             _fmt_metric(
@@ -1285,12 +1345,22 @@ def _render_prefix_cache_metrics() -> list[str]:
                                 "fusion_mlx_sched_decode_delayed_wall_seconds",
                                 "counter",
                                 "Decode wall time on mixed (prefill-contaminated) steps.",
-                                float(prof.get("decode_delayed_wall_s", 0.0)),
+                                _SCHED_COUNTER_CARRY.report(
+                                    str(_mid),
+                                    "decode_delayed_wall_s",
+                                    float(prof.get("decode_delayed_wall_s", 0.0)),
+                                ),
                                 labels,
                             )
                         )
                 if isinstance(prof, dict) and prof.get("mixed_merges"):
-                    steps = int(prof["mixed_merges"])
+                    steps = int(
+                        _SCHED_COUNTER_CARRY.report(
+                            str(_mid),
+                            "mixed_merges",
+                            float(prof["mixed_merges"]),
+                        )
+                    )
                     mixed_metrics = (
                         (
                             "fusion_mlx_sched_mixed_merges_total",
@@ -1302,25 +1372,43 @@ def _render_prefix_cache_metrics() -> list[str]:
                             "fusion_mlx_sched_mixed_wall_seconds",
                             "counter",
                             "Total mixed prefill/decode step wall time.",
-                            float(prof.get("mixed_wall_s", 0.0)),
+                            _SCHED_COUNTER_CARRY.report(
+                                str(_mid),
+                                "mixed_wall_s",
+                                float(prof.get("mixed_wall_s", 0.0)),
+                            ),
                         ),
                         (
                             "fusion_mlx_sched_mixed_prefill_tokens_total",
                             "counter",
                             "Prefill tokens executed in mixed forwards.",
-                            int(prof.get("mixed_prefill_tokens", 0)),
+                            int(
+                                _SCHED_COUNTER_CARRY.report(
+                                    str(_mid),
+                                    "mixed_prefill_tokens",
+                                    float(prof.get("mixed_prefill_tokens", 0)),
+                                )
+                            ),
                         ),
                         (
                             "fusion_mlx_sched_mixed_prefill_wall_seconds",
                             "counter",
                             "Wall time of mixed prefill forwards.",
-                            float(prof.get("mixed_prefill_wall_s", 0.0)),
+                            _SCHED_COUNTER_CARRY.report(
+                                str(_mid),
+                                "mixed_prefill_wall_s",
+                                float(prof.get("mixed_prefill_wall_s", 0.0)),
+                            ),
                         ),
                         (
                             "fusion_mlx_sched_mixed_decode_delay_seconds",
                             "counter",
                             "Decode delay attributable to mixed prefill forwards.",
-                            float(prof.get("mixed_decode_delay_s", 0.0)),
+                            _SCHED_COUNTER_CARRY.report(
+                                str(_mid),
+                                "mixed_decode_delay_s",
+                                float(prof.get("mixed_decode_delay_s", 0.0)),
+                            ),
                         ),
                     )
                     for name, kind, help_text, value in mixed_metrics:
@@ -1331,7 +1419,13 @@ def _render_prefix_cache_metrics() -> list[str]:
                             "fusion_mlx_sched_mixed_declines_total",
                             "counter",
                             "Mixed prefill merges declined by the cost gate or guards.",
-                            int(prof["mixed_declines"]),
+                            int(
+                                _SCHED_COUNTER_CARRY.report(
+                                    str(_mid),
+                                    "mixed_declines",
+                                    float(prof["mixed_declines"]),
+                                )
+                            ),
                             labels,
                         )
                     )
@@ -1879,8 +1973,7 @@ def _render_spec_decode_metrics() -> list[str]:
                         _fmt_metric(
                             "fusion_mlx_spec_decode_cycles_total",
                             "counter",
-                            "Self-contained spec-decode scheduler steps "
-                            "(cumulative).",
+                            "Self-contained spec-decode scheduler steps (cumulative).",
                             int(stats["spec_steps"]),
                             {"strategy": strategy},
                         )
@@ -2281,8 +2374,7 @@ def _render_watchdog_metrics() -> list[str]:
             _fmt_metric(
                 "fusion_mlx_watchdog_poison_total",
                 "counter",
-                "Executor-watchdog hang detections that poisoned an "
-                "executor (#1189).",
+                "Executor-watchdog hang detections that poisoned an executor (#1189).",
                 int(sm.watchdog_poisons_total),
             )
         )

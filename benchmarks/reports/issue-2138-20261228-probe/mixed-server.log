@@ -1,0 +1,956 @@
+2026-12-28 08:00:20,468 - fusion_mlx.model_auto_config.core - INFO - [-] - Auto-detected model family 'qwen3' → tool_call_parser=hermes, reasoning_parser=qwen3, is_hybrid=False, supports_spec_decode=True, model_family=qwen3
+2026-12-28 08:00:20,468 - fusion_mlx.cli_serve.serve_command - INFO - [-] - Auto-configured --tool-call-parser hermes
+2026-12-28 08:00:20,469 - fusion_mlx.cli_serve.serve_command - INFO - [-] - Auto-configured --reasoning-parser qwen3
+2026-12-28 08:00:20,469 - fusion_mlx.config - INFO - [-] - max_waiting defaulted to 1024 (4x max_num_seqs, min 32)
+2026-12-28 08:00:20,469 - fusion_mlx.config - INFO - [-] - auto MemoryTier=AGGRESSIVE (ram=128.0 GB)
+2026-12-28 08:00:20,470 - fusion_mlx._cli_base - INFO - [-] - memory tier auto-detected: aggressive
+2026-12-28 08:00:20,502 - fusion_mlx.middleware.auth - INFO - [-] - Configuring rate limiter: rpm=0 enabled=False
+2026-12-28 08:00:20,502 - fusion_mlx.cli_serve.serve_command - INFO - [-] - Reasoning parser enabled: qwen3
+2026-12-28 08:00:20,509 - fusion_mlx.kv_cache_dtype - INFO - [-] - KV cache dtype: int4 — Defaulting to int4 (memory-bandwidth-bound on M-series); model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 not in safelist
+2026-12-28 08:00:20,509 - fusion_mlx.config - INFO - [-] - max_waiting defaulted to 1024 (4x max_num_seqs, min 32)
+2026-12-28 08:00:20,509 - fusion_mlx.cli_serve.serve_command - INFO - [-] - scheduler config: single source published (max_num_seqs=256, ssd_dir=None, hot_cache_max=0)
+2026-12-28 08:00:20,510 - fusion_mlx.cache.selection - INFO - [-] - Prefix cache index selected: hash
+2026-12-28 08:00:20,510 - fusion_mlx.cli_serve.preflight - WARNING - [-] - Memory pressure note: this model uses a large fraction of system RAM.
+2026-12-28 08:00:20,510 - fusion_mlx.cli_serve.preflight - WARNING - [-] -   Model on disk:    4.3 GB; Est. working set:    6.5 GB (model x 1.5); OS used:   88.9 GB; Total RAM:  128.0 GB (75% projected utilization).
+2026-12-28 08:00:20,510 - fusion_mlx.cli_serve.preflight - WARNING - [-] - If you see crashes or kernel panics, try: --gpu-memory-utilization 0.85
+2026-12-28 08:00:20,511 - fusion_mlx.server - INFO - [-] - scheduler config published to singleton: ssd_dir=None hot_cache_max=0 max_num_seqs=256
+2026-12-28 08:00:20,553 - fusion_mlx.hardware.apple - INFO - [-] - chip_tier=full (brand=Apple M5 Max)
+2026-12-28 08:00:20,553 - fusion_mlx.profile - INFO - [-] - hardware auto-detect: ram_gb=128.0 chip_tier=full
+2026-12-28 08:00:20,553 - fusion_mlx.profile - INFO - [-] - profile auto-selected from hardware: standard
+2026-12-28 08:00:20,553 - fusion_mlx.profile - INFO - [-] - profile resolved: profile=standard enabled_modalities=[audio,bench,distributed,embedding,llm,mcp,ner,ocr,reranker,threed,tools,vlm] disabled=[agent,image,multitenant,video] spec_decode_default=True is_turbo=False
+2026-12-28 08:00:20,558 - fusion_mlx.server - INFO - [-] - File logging enabled: /Users/dahai/.fusion-mlx/logs/server.log
+2026-12-28 08:00:20,559 - fusion_mlx.server - INFO - [-] - auth: effective api_key source=cli configured=True key_sha256_8=e2276aee
+2026-12-28 08:00:20,560 - fusion_mlx.middleware.auth - INFO - [-] - auth: strict mode enabled — startup fails without an API key, anonymous override rejected
+2026-12-28 08:00:20,560 - fusion_mlx.middleware.body_depth - INFO - [-] - Installing RequestBodyDepthMiddleware (default cap=64)
+2026-12-28 08:00:20,561 - fusion_mlx.middleware.body_size - INFO - [-] - Installing RequestBodyLimitMiddleware
+2026-12-28 08:00:20,561 - fusion_mlx.middleware.auth_precheck - INFO - [-] - Installing AuthPrecheckMiddleware (ENG-08)
+2026-12-28 08:00:20,561 - fusion_mlx.middleware.route_guard - INFO - [-] - [route_guard] standalone mode — warn-only (no gateway contract configured; direct OpenAI-compatible clients pass). Set FUSION_ROUTE_TOKEN / FUSION_TENANT_ISOLATION for gateway enforce, or FUSION_ROUTE_ENFORCE=true to force enforce.
+2026-12-28 08:00:20,561 - fusion_mlx.middleware.internal_key - INFO - [-] - [internal_key] warn-only mode (no key configured) — set FUSION_MLX_INTERNAL_KEY or /Users/dahai/.fusion-mlx/config/mlx-internal-key (0600) to enforce
+2026-12-28 08:00:20,561 - fusion_mlx.exception_handlers - INFO - [-] - Installing fusion-mlx exception handlers
+2026-12-28 08:00:20,856 - fusion_mlx.server - INFO - [-] - R-7 profile 'standard': mounted 39 routes [admission,ollama,openai,anthropic,responses,audio,mcp,convert,watermark,layered_quantize,distributed,recommend,bench,harness,recommend_batch,spec,embeddings,rerank,ner,ocr,threed,reasoning,sessions,health_probe,health,health_admin,metrics,parity,responses_store,cache,gc,config_reload,runtime_config,admin,eval,cluster,decisions,shell_module,score], skipped 5 [images(modality=image),images_sr(modality=image),videos(modality=video),openclaw(modality=agent),agent(modality=agent)]
+2026-12-28 08:00:20,861 - fusion_mlx.web_static - INFO - [-] - web dist mounted: /assets from /Users/dahai/fusion/fusion-mlx/web/dist/assets
+W1228 08:00:26.491000 6591 torch/distributed/elastic/multiprocessing/redirects.py:35] NOTE: Redirects are currently not supported in MacOs.
+2026-12-28 08:00:26,681 - fusion_mlx._mlx_compat - INFO - [-] - fusion-mlx compat: device Device(gpu, 0) supports thread-local streams (no shim).
+2026-12-28 08:00:26,689 - fusion_mlx.gui_compat.mlx_integration - INFO - [-] - Applied Gemma VLM bias patch (development mode, robust)
+2026-12-28 08:00:26,735 - fusion_mlx.middleware.auth_audit - INFO - [-] - auth audit: every non-exempt route enforces an API key (exempt: /, /docs, /docs/oauth2-redirect, /favicon.ico, /health, /health/ready, /healthz, /livez, /openapi.json, /readyz, /redoc)
+2026-12-28 08:00:26,735 - fusion_mlx.server - INFO - [-] - load_model: staged single model /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (resolved=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, served=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192)
+INFO:     Started server process [6591]
+INFO:     Waiting for application startup.
+2026-12-28 08:00:26,825 - fusion_mlx.server - INFO - [-] - fusion-mlx starting up...
+2026-12-28 08:00:26,826 - fusion_mlx.server - INFO - [-] - telemetry consent: enabled=False source=default (no consent recorded)
+2026-12-28 08:00:26,995 - fusion_mlx.pool.memory_enforcer - INFO - [-] - Metal wired limit raised: 0.0GB -> 102.4GB (target=102.4GB, enforcer_ceiling=96.0GB, iogpu sysctl cap=128.0GB)
+mx.metal.set_cache_limit is deprecated and will be removed in a future version. Use mx.set_cache_limit instead.
+2026-12-28 08:00:26,996 - fusion_mlx.pool.memory_enforcer - INFO - [-] - MLX metal cache limit set to 64.0GB (working_set=128.0GB fraction=0.5)
+2026-12-28 08:00:26,996 - fusion_mlx.pool.memory_enforcer - INFO - [-] - Process memory enforcer started (tier=aggressive, ceiling=61.5GB, interval=1.0s)
+2026-12-28 08:00:26,996 - fusion_mlx.admission - INFO - [-] - heavy admission gate configured: line=0.85 enabled=True
+2026-12-28 08:00:26,996 - fusion_mlx.server - INFO - [-] - Tier budgets wired: P0=0.0GB P1=0.0GB (0=unbounded)
+2026-12-28 08:00:26,999 - fusion_mlx.routes_internal.route_snapshot - INFO - [-] - route snapshot disabled by env
+2026-12-28 08:00:27,011 - fusion_mlx.model_settings - INFO - [-] - Loaded settings for 51 models
+2026-12-28 08:00:27,011 - fusion_mlx.server - INFO - [-] - ModelSettingsManager initialized at /Users/dahai/.fusion-mlx
+2026-12-28 08:00:27,013 - fusion_mlx.api._concurrency - INFO - [-] - request concurrency semaphore initialized: max=1024 (env=False)
+2026-12-28 08:00:27,013 - fusion_mlx.mcp.config - INFO - [-] - No MCP config file found, checking for auto-discoverable servers
+2026-12-28 08:00:27,013 - fusion_mlx.server - INFO - [-] - MCP: no servers configured, MCP disabled
+2026-12-28 08:00:27,038 - fusion_mlx.training.service - INFO - [-] - Loaded 148 persisted jobs
+2026-12-28 08:00:27,088 - fusion_mlx.adapter.multi_lora - ERROR - [-] - multi-lora-registry: conflicting legacy adapter sft_7b_lora: mlx-community/Qwen3.5-4B-MLX-4bit / /Users/dahai/.fusion-mlx/adapters/mlx-community/Qwen3.5-4B-MLX-4bit/sft_7b_lora versus mlx-community--Qwen3.5-4B-MLX-4bit / /Users/dahai/.fusion-mlx/adapters/mlx-community--Qwen3.5-4B-MLX-4bit/sft_7b_lora
+2026-12-28 08:00:27,090 - fusion_mlx.api.openai._common - INFO - [-] - OpenAI adapter selection wired to live registry
+2026-12-28 08:00:27,345 - fusion_mlx.server - INFO - [-] - heavy admission gate: 7 training services registered as recheck targets
+2026-12-28 08:00:27,346 - fusion_mlx.server - INFO - [-] - Added /Users/dahai/.fusion-mlx/adapters to FUSION_LORA_ALLOWED_DIRS
+2026-12-28 08:00:27,350 - fusion_mlx.server - INFO - [-] - HFDownloader initialized with model_dir=/Users/dahai/.fusion-mlx/models
+2026-12-28 08:00:27,355 - fusion_mlx.server - INFO - [-] - oQ Quantizer initialized
+2026-12-28 08:00:27,358 - fusion_mlx.server - INFO - [-] - ModelScope SDK not installed, MS downloader disabled
+2026-12-28 08:00:27,361 - fusion_mlx.server - INFO - [-] - HF Uploader initialized
+2026-12-28 08:00:27,367 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,371 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen--Qwen3-8B (type: llm, engine: batched, size: 16.02GB)
+2026-12-28 08:00:27,374 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,375 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen3-0.6B-4bit-fused (type: llm, engine: batched, size: 0.33GB)
+2026-12-28 08:00:27,382 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen3.5-4B-bf16-src (type: vlm, engine: vlm, size: 9.11GB)
+2026-12-28 08:00:27,429 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: dexter-1-0.8b (type: llm, engine: batched, size: 4.34GB)
+2026-12-28 08:00:27,436 - fusion_mlx.pool.model_discovery - INFO - [-] - estimate_model_size: ltx2_5 alternative transformer dedup — dropped smaller variant (transformer-dev.safetensors, 20595222296 B) keeping larger (20595222296 B)
+2026-12-28 08:00:27,437 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: ltx-2.5-mlx-q8 (type: video, engine: video_gen, size: 44.19GB)
+2026-12-28 08:00:27,442 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: dspine-8b-b16 (type: draft, engine: draft, size: 2.42GB)
+2026-12-28 08:00:27,446 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-28 08:00:27,450 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: model (type: llm, engine: batched, size: 17.55GB)
+2026-12-28 08:00:27,464 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Kimi-Linear-48B-A3B-Instruct-4bit (type: llm, engine: batched, size: 27.03GB)
+2026-12-28 08:00:27,472 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Llama-3.1-8B-Instruct-4bit (type: llm, engine: batched, size: 4.42GB)
+2026-12-28 08:00:27,484 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Mistral-Nemo-Instruct-2407-4bit (type: llm, engine: batched, size: 6.74GB)
+2026-12-28 08:00:27,489 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.5-0.8B-8bit (type: vlm, engine: vlm, size: 0.98GB)
+2026-12-28 08:00:27,494 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--gemma-2-9b-it-4bit (type: llm, engine: batched, size: 5.08GB)
+2026-12-28 08:00:27,505 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,509 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,509 - fusion_mlx.pool.model_discovery - INFO - [-] - Accepting HF cache text model with HF-format weights: Qwen/Qwen3-0.6B
+2026-12-28 08:00:27,510 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,512 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen--Qwen3-0.6B (type: llm, engine: batched, size: 1.47GB)
+2026-12-28 08:00:27,515 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,521 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,521 - fusion_mlx.pool.model_discovery - INFO - [-] - Accepting HF cache text model with HF-format weights: Qwen/Qwen3-8B
+2026-12-28 08:00:27,523 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,525 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: Qwen--Qwen3-8B (type: llm, engine: batched, size: 16.02GB)
+2026-12-28 08:00:27,548 - fusion_mlx.pool.model_discovery - INFO - [-] - Accepting HF cache text model with HF-format weights: gpt2
+2026-12-28 08:00:27,550 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: gpt2 (type: llm, engine: batched, size: 0.54GB)
+2026-12-28 08:00:27,553 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-28 08:00:27,557 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-28 08:00:27,559 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Inkling-2-Mini-4bit (type: llm, engine: batched, size: 16.93GB)
+2026-12-28 08:00:27,563 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-28 08:00:27,568 - fusion_mlx.pool.model_discovery - INFO - [-] - Inkling-2 checkpoint served as text LLM (#1782)
+2026-12-28 08:00:27,572 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Inkling-2-Mini-oQ4e-mtp (type: llm, engine: batched, size: 16.47GB)
+2026-12-28 08:00:27,585 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Kimi-Linear-48B-A3B-Instruct-4bit (type: llm, engine: batched, size: 27.03GB)
+2026-12-28 08:00:27,589 - fusion_mlx.pool.model_discovery - INFO - [-] - Accepting HF cache audio model with HF-format weights: mlx-community/Kokoro-82M-bf16
+2026-12-28 08:00:27,598 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Kokoro-82M-bf16 (type: audio_tts, engine: audio_tts, size: 0.35GB)
+2026-12-28 08:00:27,610 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Llama-3.1-8B-Instruct-4bit (type: llm, engine: batched, size: 4.42GB)
+2026-12-28 08:00:27,623 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Llama-3.2-1B-Instruct-4bit (type: llm, engine: batched, size: 0.68GB)
+2026-12-28 08:00:27,634 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen2.5-VL-7B-Instruct-4bit (type: vlm, engine: vlm, size: 5.51GB)
+2026-12-28 08:00:27,639 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,645 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,646 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-0.6B-4bit (type: llm, engine: batched, size: 0.33GB)
+2026-12-28 08:00:27,651 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,655 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,657 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-0.6B-8bit (type: llm, engine: batched, size: 0.62GB)
+2026-12-28 08:00:27,662 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,669 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,672 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-32B-4bit (type: llm, engine: batched, size: 18.02GB)
+2026-12-28 08:00:27,675 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,680 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3' has both embedding and LLM variants, but architecture ['Qwen3ForCausalLM'] is not an embedding architecture — treating as LLM
+2026-12-28 08:00:27,682 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3-8B-4bit (type: llm, engine: batched, size: 4.51GB)
+2026-12-28 08:00:27,695 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.5-0.8B-8bit (type: vlm, engine: vlm, size: 0.98GB)
+2026-12-28 08:00:27,711 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.5-0.8B-MLX-8bit (type: vlm, engine: vlm, size: 0.98GB)
+2026-12-28 08:00:27,745 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.5-4B-MLX-4bit (type: vlm, engine: vlm, size: 2.97GB)
+2026-12-28 08:00:27,757 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.8-27B-4bit (type: vlm, engine: vlm, size: 15.70GB)
+2026-12-28 08:00:27,771 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--Qwen3.8-27B-8bit (type: vlm, engine: vlm, size: 28.85GB)
+2026-12-28 08:00:27,835 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen4_moe' has a vision sub-config but mlx-vlm cannot load it yet — treating as LLM (text path)
+2026-12-28 08:00:27,851 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp (type: llm, engine: batched, size: 34.44GB)
+2026-12-28 08:00:27,855 - fusion_mlx.pool.model_discovery - INFO - [-] - Accepting HF cache audio model with HF-format weights: mlx-community/whisper-tiny.en-mlx
+2026-12-28 08:00:27,861 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--whisper-tiny.en-mlx (type: audio_stt, engine: audio_stt, size: 0.07GB)
+2026-12-28 08:00:27,866 - fusion_mlx.pool.model_discovery - INFO - [-] - Accepting HF cache audio model with HF-format weights: mlx-community/whisper-tiny.en-mlx-q4
+2026-12-28 08:00:27,870 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: mlx-community--whisper-tiny.en-mlx-q4 (type: audio_stt, engine: audio_stt, size: 0.05GB)
+2026-12-28 08:00:27,876 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,877 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,878 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: office-grpo-r148-merged (type: llm, engine: batched, size: 2.31GB)
+2026-12-28 08:00:27,881 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,881 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,886 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: office-rft-rc53-merged (type: llm, engine: batched, size: 2.31GB)
+2026-12-28 08:00:27,891 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: omlx-staging-qwen38-27b-4bit (type: vlm, engine: vlm, size: 15.70GB)
+2026-12-28 08:00:27,894 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: qwen3.5-4b-4bit (type: vlm, engine: vlm, size: 2.97GB)
+2026-12-28 08:00:27,897 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,897 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,900 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: qwen3.5-4b-4bit-mtp (type: llm, engine: batched, size: 2.40GB)
+2026-12-28 08:00:27,903 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,903 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,907 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: qwen3.5-4b-4bit-mtp-real (type: llm, engine: batched, size: 2.40GB)
+2026-12-28 08:00:27,909 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,909 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,912 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: qwen3.5-4b-4bit-mtp-real2 (type: llm, engine: batched, size: 2.40GB)
+2026-12-28 08:00:27,916 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,916 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,918 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: sft_1795604536692_123e135b-20261125-190453 (type: llm, engine: batched, size: 2.31GB)
+2026-12-28 08:00:27,921 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,921 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,922 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: sft_1795604536692_123e135b-20261125-190533 (type: llm, engine: batched, size: 2.31GB)
+2026-12-28 08:00:27,927 - fusion_mlx.pool.model_discovery - INFO - [-] - Architecture 'Qwen3_5ForConditionalGeneration' is a VLM architecture but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,927 - fusion_mlx.pool.model_discovery - INFO - [-] - Model type 'qwen3_5' is in VLM_MODEL_TYPES but no vision_config / vit_config / mm_vision_tower found — treating as LLM (text-only quant)
+2026-12-28 08:00:27,928 - fusion_mlx.pool.model_discovery - INFO - [-] - Discovered model: sft_1795605347026_00eee724-20261125-191812 (type: llm, engine: batched, size: 2.31GB)
+2026-12-28 08:00:27,931 - fusion_mlx.pool.engine_pool - INFO - [-] - Discovered 40 models
+2026-12-28 08:00:27,932 - fusion_mlx.server - INFO - [-] - Discovered 40 models in ['/Users/dahai/.fusion-mlx/models']
+2026-12-28 08:00:27,933 - fusion_mlx.pool.engine_pool - INFO - [-] - resolve_hf_repo_id: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 -> mlx-community--Qwen3-8B-4bit (model_path match)
+2026-12-28 08:00:27,933 - fusion_mlx.server - INFO - [-] - Single-model target '/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192' is the registry entry 'mlx-community--Qwen3-8B-4bit' — reusing it (no duplicate engine), load path /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-28 08:00:27,934 - fusion_mlx.server - INFO - [-] - Loading single model: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (diffusion=False)
+2026-12-28 08:00:27,934 - fusion_mlx.server - INFO - [-] - text-only: force_text=True on single-model load — engine is BatchedEngine; vision requests will fail (set via --text-only/--no-mllm)
+2026-12-28 08:00:27,971 - fusion_mlx.patches.turboquant_attention - INFO - [-] - TurboQuant attention patch applied
+2026-12-28 08:00:27,973 - fusion_mlx.engines.batched - INFO - [-] - Loading model: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (trust_remote_code=False)
+2026-12-28 08:00:31,160 - fusion_mlx.fusion_takeover.config - INFO - [-] - FusionConfig.from_model_settings: fused_decode_enabled=False pool_enabled=False pool_num_blocks=256
+2026-12-28 08:00:31,167 - fusion_mlx.engines.batched - INFO - [-] - Model loaded in 3.2s | 4.3 GB | /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-28 08:00:32,523 - fusion_mlx.cache.paged_cache - INFO - [-] - PagedCacheManager initialized: block_size=64, initial_blocks=256, max_blocks=4096, max_tokens=262144
+2026-12-28 08:00:32,524 - fusion_mlx.cache.selection - INFO - [-] - Prefix cache index selected: hash
+2026-12-28 08:00:32,526 - fusion_mlx.cache.content_block_index - INFO - [-] - content block cache enabled: rope_base=1000000 scale=1.0 n_kv=8 head_dim=128
+2026-12-28 08:00:32,530 - fusion_mlx.memory_monitor - INFO - [-] - Model info set: 36 layers (36 KVCache), 8 KV heads, 32 Q heads, 128 head_dim, dtype=2
+2026-12-28 08:00:32,532 - fusion_mlx.cache.paged_ssd_cache - INFO - [-] - paged_ssd_cache hot_cache_only mode: in-memory LRU only, no disk backing (hot_cache_max_bytes=1073741824, block_size=64 tokens)
+2026-12-28 08:00:32,532 - fusion_mlx.cache.paged_cache - INFO - [-] - paged SSD cache manager connected to PagedCacheManager
+2026-12-28 08:00:32,532 - fusion_mlx.cache.prefix_cache - INFO - [-] - PagedSSDCacheManager connected to BlockAwarePrefixCache
+2026-12-28 08:00:32,532 - fusion_mlx.scheduler.sched_misc - INFO - [-] - pure-memory prefix cache enabled (#158): hot_cache_max=1.00 GB, block_size=64 tokens (no SSD dir; in-memory LRU)
+2026-12-28 08:00:32,533 - fusion_mlx.cache.tiered_cache - INFO - [-] - TieredCacheManager init: hot=PagedCacheManager, cold=PagedSSDCacheManager, demotion_threshold=85%, promotion=True
+2026-12-28 08:00:32,533 - fusion_mlx.scheduler.sched_misc - INFO - [-] - tiered cache: mounted (hot=PagedCacheManager, cold=PagedSSDCacheManager)
+2026-12-28 08:00:32,535 - fusion_mlx.cache.cache_rollback - INFO - [-] - cache-rollback: registered leaf 'paged_hot' (1 total)
+2026-12-28 08:00:32,535 - fusion_mlx.cache.cache_rollback - INFO - [-] - cache-rollback: registered leaf 'paged_ssd_cold' (2 total)
+2026-12-28 08:00:32,535 - fusion_mlx.cache.cache_rollback - INFO - [-] - cache-rollback: registered leaf 'prefix' (3 total)
+2026-12-28 08:00:32,535 - fusion_mlx.scheduler.sched_misc - INFO - [-] - cache-rollback: activated (3 leaves registered)
+2026-12-28 08:00:32,536 - fusion_mlx.scheduler.sched_init - INFO - [-] - paged SSD cache enabled: None, block_size=64, max_blocks=4096
+2026-12-28 08:00:32,549 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: resolved /Users/dahai/.fusion-mlx/models/mlx-community/Qwen3-0.6B-4bit to cache snapshot /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-0.6B-4bit/snapshots/73e3e38d981303bc594367cd910ea6eb48349da8
+2026-12-28 08:00:34,258 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: loaded /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-0.6B-4bit/snapshots/73e3e38d981303bc594367cd910ea6eb48349da8 in 1.7s, num_draft=3
+2026-12-28 08:00:34,265 - fusion_mlx.engine_core - INFO - [-] - Speculative decode: draft model enabled (/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-0.6B-4bit/snapshots/73e3e38d981303bc594367cd910ea6eb48349da8, method=draft_model, temp=0.0)
+2026-12-28 08:00:34,267 - fusion_mlx.engine_core - INFO - [-] - N-gram speculative decode: enabled (order=8, num_draft=16)
+2026-12-28 08:00:34,267 - fusion_mlx.engine_core - INFO - [-] - G2 llm watchdog started (timeout=300s)
+2026-12-28 08:00:34,268 - fusion_mlx.engine_core - INFO - [-] - Engine started
+2026-12-28 08:00:34,268 - fusion_mlx.engines.batched - INFO - [-] - N-gram spec disabled for /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (spec-decode=none, CLI master switch)
+2026-12-28 08:00:34,268 - fusion_mlx.engines.batched - WARNING - [-] - TurboQuant KV auto-enable DISABLED by FUSION_MLX_KV_TQ_DISABLE for /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 (#1890: precision-sensitive runs can force fp16 KV)
+2026-12-28 08:00:34,268 - fusion_mlx.engines.batched - INFO - [-] - BatchedEngine loaded: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+2026-12-28 08:00:34,271 - fusion_mlx.patches.turboquant_fused_rht_guard - INFO - [-] - TurboQuant dense-codec guard installed: RHT (Hadamard) rotation disabled for power-of-two head dims — vendored fused kernels dequantize with the dense matrix (broken roundtrip, #1230)
+2026-12-28 08:00:34,290 - fusion_mlx.patches.turboquant_fused_norm_guard - INFO - [-] - TurboQuant fused-norm guard installed: sg_norms scratch zero-filled in fused MSE quantize kernels (uninitialized threadgroup memory caused flaky NaN norms at head_dim < 256, fusion-lsa issue #32)
+2026-12-28 08:00:34,621 - fusion_mlx.engines.batched - INFO - [-] - prewarm: 1-token forward compiled in 353ms (model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192)
+2026-12-28 08:00:34,623 - fusion_mlx.pool.engine_pool - INFO - [-] - execution-identity: attached engine for mlx-community--Qwen3-8B-4bit generation=9EVN_cy5qCIE3U36pn27Xd2y7CyJsyo_fWZim445Q0Y
+2026-12-28 08:00:34,623 - fusion_mlx.pool.engine_pool - INFO - [-] - Registered entry 'mlx-community--Qwen3-8B-4bit' in pool (engine_type=batched)
+2026-12-28 08:00:34,623 - fusion_mlx.pool.engine_pool - INFO - [-] - execution-identity: attached engine for /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 generation=7zhJ9K5rlrFljsVxwKIbl52R9b9DjXMk6n5DPTZG7i4
+2026-12-28 08:00:34,623 - fusion_mlx.pool.engine_pool - INFO - [-] - pool: 2 resident engines share this GPU — external GPU contention warnings disabled
+2026-12-28 08:00:34,623 - fusion_mlx.pool.engine_pool - INFO - [-] - Registered entry '/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192' in pool (engine_type=batched)
+2026-12-28 08:00:34,624 - fusion_mlx.server - INFO - [-] - Single model registered: mlx-community--Qwen3-8B-4bit (engine=BatchedEngine)
+2026-12-28 08:00:34,672 - fusion_mlx.server - INFO - [-] - GUI database initialized
+2026-12-28 08:00:34,672 - fusion_mlx.server - INFO - [-] - fusion-mlx startup complete
+2026-12-28 08:00:34,673 - fusion_mlx.server - INFO - [-] - Effective config: chunked_prefill_tokens=2048 prefix_cache=True spec_decode=none kv_turboquant=False paged_ssd=False memory_tier=MemoryTier.AGGRESSIVE
+2026-12-28 08:00:34,673 - fusion_mlx.server - INFO - [-] - SIGHUP hot-reload handler installed
+2026-12-28 08:00:34,675 - mixed_prefill_decode_bench - INFO - [-] - isolated sequential control: fusion_mixed_fallback=False
+
+  🐆 Fusion-MLX
+  ─────────
+  Features: tools: hermes, reasoning: qwen3, auth: on, gc-control, profile: standard
+  Model: /Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192
+KV cache dtype: int4 — Defaulting to int4 (memory-bandwidth-bound on M-series); model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 not in safelist
+Mode: Continuous batching (for multiple concurrent users)
+Chunked prefill: 2048 tokens per step
+Stream interval: 1 tokens
+Memory-aware cache: 20% of RAM (index=hash)
+
+
+  Profile: standard  (modalities: 0 routes mounted, 0 skipped)
+    Spec decode: ON(default)
+    Memory tier: MemoryTier.AGGRESSIVE
+
+  Starting server on http://127.0.0.1:12434 (warming up — this can take a few seconds)
+
+BENCH_EFFECTIVE_CONFIG={"max_num_seqs": 256, "max_num_batched_tokens": 65536, "prefill_step_size": 2048, "chunked_prefill": true, "chunked_prefill_tokens": 2048, "enable_prefix_cache": true, "spec_decode": "none", "kv_cache_turboquant": false, "paged_cache_block_size": 64, "paged_ssd_cache_dir": null, "stream_interval": null, "mixed_scheduling": true, "sequential_control": null, "model": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192", "mlx_version": "0.32.4", "python": "3.12.16", "platform": "macOS-26.6.2-arm64-arm-64bit", "machine": "arm64", "engine_stream_interval": 1, "engine_model_name": "/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192", "runtime": {"engine_core": "BatchedEngine", "model": "Model", "turboquant_kv_bits": null, "ngram_spec_enabled": false, "mixed_fallback": false, "turboquant_auto_disable_env": "1"}}
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:12434 (Press CTRL+C to quit)
+INFO:     127.0.0.1:54063 - "GET /health/ready HTTP/1.1" 200 OK
+2026-12-28 08:00:35,048 - fusion_mlx.middleware.internal_key - WARNING - [-] - [internal_key] FUSION_MLX_INTERNAL_KEY not enforced (no key source configured) — requests are allowed; set the key to reject direct access
+2026-12-28 08:00:35,048 - fusion_mlx.middleware.route_guard - WARNING - [-] - [route_guard] missing X-Fusion-Route (warn-only) host=127.0.0.1 path=/v1/chat/completions
+2026-12-28 08:00:35,059 - fusion_mlx.api.openai._common - INFO - [1afced5e0f81] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=8, temp=0.0, prompt='Reply with exactly: ready'
+2026-12-28 08:00:35,061 - fusion_mlx.fd_watchdog - INFO - [1afced5e0f81] - fd watchdog: 23 open fds (limit=2048, ratio=1%) by_type={'other': 2, 'file': 11, 'pipe': 5, 'socket': 4, 'gone': 1}
+INFO:     127.0.0.1:54065 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-28 08:00:35,132 - fusion_mlx.engine_core - INFO - [1afced5e0f81] - add_request: id=chatcmpl-5665c7aef7e7, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nReply with exactly: ready', max_tokens=8
+2026-12-28 08:00:35,136 - fusion_mlx.engine_core - INFO - [1afced5e0f81] - stream_outputs start: chatcmpl-5665c7aef7e7
+2026-12-28 08:00:35,139 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - SCHED-TICK: waiting=1 running=0 prefilling=0 head=chatcmpl
+2026-12-28 08:00:35,145 - fusion_mlx.patches.mlx_lm_mtp.batch_generator - INFO - [-] - [mtp.chain] AWSD Phase A chain-of-K enabled, K=2
+2026-12-28 08:00:35,153 - fusion_mlx.scheduler.sched_admission - WARNING - [-] - Admission guard ACTIVATED: prefix hit-rate EMA 0.000 < floor 0.300 — cold-prefix admissions will be shed while the queue is deep (#1606)
+2026-12-28 08:00:35,154 - fusion_mlx.scheduler.sched_token - INFO - [-] - BatchGenerator: max_tokens=8, stop_tokens=[[151645]]
+2026-12-28 08:00:35,156 - fusion_mlx.scheduler.sched_token - INFO - [-] - sched_token: BatchGenerator built in 1.8ms (fused=False)
+2026-12-28 08:00:35,233 - fusion_mlx.scheduler.sched_token - INFO - [-] - Prompt processing progress: model=545dc4251c05440727734bcd94334791f6ab0192, processed=27, total=28
+2026-12-28 08:00:35,268 - fusion_mlx.scheduler.sched_schedule - INFO - [-] - sched insert request=chatcmpl-5665c7aef7e7 cache_type=KVCache off=27 ncache=36
+2026-12-28 08:00:35,591 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(2): pure_decode path (#1)
+2026-12-28 08:00:35,621 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=28 | completion_tokens=1 | cached_tokens=0 | ttft=0.43s | prompt_eval=15.4ms/token | completion_eval=50.9ms/token | prompt_tps=65.0 | completion_tps=19.6 | total=0.5s | queue_wait=0.00s | finish=stop
+2026-12-28 08:00:35,631 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-5665c7aef7e7
+2026-12-28 08:00:35,631 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-5665c7aef7e7 finished: stop, 1 tokens
+2026-12-28 08:00:35,633 - fusion_mlx.scheduler.sched_response - WARNING - [-] - Request chatcmpl-5665c7aef7e7 stopped after 1 output token(s) (temperature=0, min_tokens=0) — likely near-tie greedy EOS at step 0 (#1690); set min_tokens to suppress
+2026-12-28 08:00:35,683 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=3.1ms/1, store_cache_main_boundary=0.0ms/1, store_cache_main_collect=0.1ms/1, store_cache_main_dispatch=18.4ms/1, store_cache_worker_sync=0.1ms/1
+2026-12-28 08:00:35,689 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(2): finished={'chatcmpl-5665c7aef7e7'}
+2026-12-28 08:00:35,699 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-5665c7aef7e7 state=completed completeness=exact sequence=1
+2026-12-28 08:00:35,700 - fusion_mlx.engine_core - INFO - [1afced5e0f81] - stream_outputs done: chatcmpl-5665c7aef7e7, finish=stop, tokens=1
+2026-12-28 08:00:35,701 - fusion_mlx.api.cache_usage - INFO - [1afced5e0f81] - request-cache: request_id=chatcmpl-5665c7aef7e7 model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=28 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=28 hit_ratio=0.0000 cache_source=none
+2026-12-28 08:00:36,430 - fusion_mlx.middleware.route_guard - WARNING - [-] - [route_guard] missing X-Fusion-Route (warn-only) host=127.0.0.1 path=/metrics
+2026-12-28 08:00:36,480 - fusion_mlx.cache.response_cache - INFO - [-] - Response cache initialized max_entries=256 ttl=3600s
+INFO:     127.0.0.1:54065 - "GET /metrics HTTP/1.1" 200 OK
+2026-12-28 08:00:36,550 - fusion_mlx.api.openai._common - INFO - [a14547f2b021] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=8, temp=0.0, prompt='Iteration 0: Summarize the following technical material in precise English.\n\nA control plane must reconcile desired stat'
+INFO:     127.0.0.1:54065 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-28 08:00:36,610 - fusion_mlx.engine_core - INFO - [a14547f2b021] - add_request: id=chatcmpl-73251e6e0ffc, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nIteration 0: Summarize th', max_tokens=8
+2026-12-28 08:00:36,613 - fusion_mlx.api.openai._common - INFO - [8cdc856f92ad] - OpenAI /chat: model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192, stream=True, max_tokens=128, temp=0.0, prompt='Write a numbered list of twelve reliability practices for a local inference service. Include a short explanation for eve'
+INFO:     127.0.0.1:54068 - "POST /v1/chat/completions HTTP/1.1" 200 OK
+2026-12-28 08:00:36,618 - fusion_mlx.engine_core - INFO - [8cdc856f92ad] - add_request: id=chatcmpl-b6b7b78d0dfd, prompt='<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nWrite a numbered list of ', max_tokens=128
+2026-12-28 08:00:36,696 - fusion_mlx.engine_core - INFO - [a14547f2b021] - stream_outputs start: chatcmpl-73251e6e0ffc
+2026-12-28 08:00:36,699 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=0 running=0 gen_uids=0
+2026-12-28 08:00:36,699 - fusion_mlx.engine_core - INFO - [8cdc856f92ad] - stream_outputs start: chatcmpl-b6b7b78d0dfd
+2026-12-28 08:00:36,936 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=2 running=0 gen_uids=0
+2026-12-28 08:00:37,059 - fusion_mlx.scheduler.sched_batch - INFO - [-] - batch insert request=chatcmpl-b6b7b78d0dfd cache_type=KVCache off=44 ncache=36
+2026-12-28 08:00:37,144 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:37,145 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:38,238 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 96)] decode_rows=1 forward_wall=1.093
+2026-12-28 08:00:38,250 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:38,251 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:38,356 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 128)] decode_rows=1 forward_wall=0.104
+2026-12-28 08:00:38,370 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:38,370 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:38,491 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 160)] decode_rows=1 forward_wall=0.120
+2026-12-28 08:00:38,513 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:38,513 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:38,651 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 192)] decode_rows=1 forward_wall=0.138
+2026-12-28 08:00:38,667 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:38,668 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:38,826 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 224)] decode_rows=1 forward_wall=0.158
+2026-12-28 08:00:38,855 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:38,858 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:39,108 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 256)] decode_rows=1 forward_wall=0.250
+2026-12-28 08:00:39,155 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:39,162 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:39,396 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 288)] decode_rows=1 forward_wall=0.234
+2026-12-28 08:00:39,426 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:39,428 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:39,616 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 320)] decode_rows=1 forward_wall=0.188
+2026-12-28 08:00:39,639 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:39,640 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:39,826 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 352)] decode_rows=1 forward_wall=0.186
+2026-12-28 08:00:39,856 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:39,858 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:40,043 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 384)] decode_rows=1 forward_wall=0.183
+2026-12-28 08:00:40,062 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:40,063 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:40,298 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 416)] decode_rows=1 forward_wall=0.235
+2026-12-28 08:00:40,338 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:40,339 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:40,546 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 448)] decode_rows=1 forward_wall=0.206
+2026-12-28 08:00:40,574 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:40,577 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:40,766 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 480)] decode_rows=1 forward_wall=0.189
+2026-12-28 08:00:40,797 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:40,798 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:41,026 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 512)] decode_rows=1 forward_wall=0.227
+2026-12-28 08:00:41,055 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:41,056 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:41,292 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 544)] decode_rows=1 forward_wall=0.236
+2026-12-28 08:00:41,335 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:41,336 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:41,485 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 576)] decode_rows=1 forward_wall=0.149
+2026-12-28 08:00:41,505 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:41,506 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:41,657 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 608)] decode_rows=1 forward_wall=0.151
+2026-12-28 08:00:41,692 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:41,693 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:41,854 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 640)] decode_rows=1 forward_wall=0.160
+2026-12-28 08:00:41,881 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:41,882 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:42,148 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 672)] decode_rows=1 forward_wall=0.266
+2026-12-28 08:00:42,180 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:42,184 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:42,339 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 704)] decode_rows=1 forward_wall=0.155
+2026-12-28 08:00:42,363 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:42,364 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:42,573 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 736)] decode_rows=1 forward_wall=0.209
+2026-12-28 08:00:42,591 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:42,591 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:42,733 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 768)] decode_rows=1 forward_wall=0.142
+2026-12-28 08:00:42,750 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:42,750 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:43,012 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 800)] decode_rows=1 forward_wall=0.262
+2026-12-28 08:00:43,028 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:43,044 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:43,235 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 832)] decode_rows=1 forward_wall=0.189
+2026-12-28 08:00:43,252 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:43,252 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:43,402 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 864)] decode_rows=1 forward_wall=0.149
+2026-12-28 08:00:43,422 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:43,423 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:43,558 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 896)] decode_rows=1 forward_wall=0.135
+2026-12-28 08:00:43,580 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:43,580 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:43,716 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 928)] decode_rows=1 forward_wall=0.135
+2026-12-28 08:00:43,741 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:43,742 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:43,891 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 960)] decode_rows=1 forward_wall=0.149
+2026-12-28 08:00:43,919 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:43,920 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:44,080 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 992)] decode_rows=1 forward_wall=0.160
+2026-12-28 08:00:44,099 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:44,100 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:44,420 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1024)] decode_rows=1 forward_wall=0.320
+2026-12-28 08:00:44,445 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:44,446 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:44,910 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1056)] decode_rows=1 forward_wall=0.464
+2026-12-28 08:00:44,961 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:44,962 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:45,506 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1088)] decode_rows=1 forward_wall=0.544
+2026-12-28 08:00:45,551 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:45,551 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:45,989 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1120)] decode_rows=1 forward_wall=0.437
+2026-12-28 08:00:46,025 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:46,026 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:46,464 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1152)] decode_rows=1 forward_wall=0.438
+2026-12-28 08:00:46,488 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:46,489 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:46,967 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1184)] decode_rows=1 forward_wall=0.478
+2026-12-28 08:00:46,999 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:47,000 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:47,477 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1216)] decode_rows=1 forward_wall=0.477
+2026-12-28 08:00:47,503 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:47,505 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:47,770 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1248)] decode_rows=1 forward_wall=0.264
+2026-12-28 08:00:47,802 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:47,802 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:48,066 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1280)] decode_rows=1 forward_wall=0.260
+2026-12-28 08:00:48,102 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:48,117 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:48,300 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1312)] decode_rows=1 forward_wall=0.182
+2026-12-28 08:00:48,326 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:48,327 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:48,534 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1344)] decode_rows=1 forward_wall=0.207
+2026-12-28 08:00:48,560 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:48,561 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:48,876 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1376)] decode_rows=1 forward_wall=0.314
+2026-12-28 08:00:48,900 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:48,901 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:49,291 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1408)] decode_rows=1 forward_wall=0.390
+2026-12-28 08:00:49,326 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:49,329 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:49,852 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1440)] decode_rows=1 forward_wall=0.522
+2026-12-28 08:00:49,901 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:49,902 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:50,450 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1472)] decode_rows=1 forward_wall=0.548
+2026-12-28 08:00:50,476 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:50,477 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:51,017 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1504)] decode_rows=1 forward_wall=0.540
+2026-12-28 08:00:51,050 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:51,051 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:51,591 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1536)] decode_rows=1 forward_wall=0.540
+2026-12-28 08:00:51,615 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:51,616 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:52,103 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1568)] decode_rows=1 forward_wall=0.487
+2026-12-28 08:00:52,124 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:52,124 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:52,512 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1600)] decode_rows=1 forward_wall=0.387
+2026-12-28 08:00:52,546 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:52,547 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:52,752 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1632)] decode_rows=1 forward_wall=0.205
+2026-12-28 08:00:52,784 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:52,785 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:53,008 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1664)] decode_rows=1 forward_wall=0.223
+2026-12-28 08:00:53,041 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:53,042 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:53,231 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1696)] decode_rows=1 forward_wall=0.189
+2026-12-28 08:00:53,276 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:53,277 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:53,471 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1728)] decode_rows=1 forward_wall=0.194
+2026-12-28 08:00:53,498 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:53,499 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:53,719 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1760)] decode_rows=1 forward_wall=0.219
+2026-12-28 08:00:53,751 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:53,754 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:53,952 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1792)] decode_rows=1 forward_wall=0.198
+2026-12-28 08:00:53,974 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:53,975 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:54,185 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1824)] decode_rows=1 forward_wall=0.210
+2026-12-28 08:00:54,212 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:54,213 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:54,404 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1856)] decode_rows=1 forward_wall=0.191
+2026-12-28 08:00:54,436 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:54,437 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:54,950 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1888)] decode_rows=1 forward_wall=0.512
+2026-12-28 08:00:54,971 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:54,985 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:55,185 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1920)] decode_rows=1 forward_wall=0.199
+2026-12-28 08:00:55,210 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:55,210 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:55,608 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1952)] decode_rows=1 forward_wall=0.397
+2026-12-28 08:00:55,655 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:55,658 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:55,916 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 1984)] decode_rows=1 forward_wall=0.257
+2026-12-28 08:00:55,960 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:55,961 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:56,197 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2016)] decode_rows=1 forward_wall=0.236
+2026-12-28 08:00:56,233 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:56,234 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:56,402 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2048)] decode_rows=1 forward_wall=0.167
+2026-12-28 08:00:56,440 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:56,440 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:56,656 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2080)] decode_rows=1 forward_wall=0.216
+2026-12-28 08:00:56,684 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:56,685 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:56,901 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2112)] decode_rows=1 forward_wall=0.215
+2026-12-28 08:00:57,033 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:57,045 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:57,297 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2144)] decode_rows=1 forward_wall=0.251
+2026-12-28 08:00:57,338 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:57,339 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:57,550 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2176)] decode_rows=1 forward_wall=0.211
+2026-12-28 08:00:57,607 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:57,608 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:57,884 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2208)] decode_rows=1 forward_wall=0.277
+2026-12-28 08:00:58,023 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:58,044 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:58,291 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2240)] decode_rows=1 forward_wall=0.244
+2026-12-28 08:00:58,354 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:58,355 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:58,532 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2272)] decode_rows=1 forward_wall=0.176
+2026-12-28 08:00:58,732 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:58,761 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:59,178 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2304)] decode_rows=1 forward_wall=0.416
+2026-12-28 08:00:59,415 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:59,418 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:59,581 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2336)] decode_rows=1 forward_wall=0.163
+2026-12-28 08:00:59,644 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:59,644 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:00:59,825 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2368)] decode_rows=1 forward_wall=0.180
+2026-12-28 08:00:59,894 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:00:59,895 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:00,107 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2400)] decode_rows=1 forward_wall=0.212
+2026-12-28 08:01:00,131 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:00,132 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:00,338 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2432)] decode_rows=1 forward_wall=0.206
+2026-12-28 08:01:00,377 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:00,380 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:00,548 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2464)] decode_rows=1 forward_wall=0.167
+2026-12-28 08:01:00,589 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:00,591 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:00,791 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2496)] decode_rows=1 forward_wall=0.200
+2026-12-28 08:01:00,817 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:00,818 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:01,024 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2528)] decode_rows=1 forward_wall=0.206
+2026-12-28 08:01:01,050 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:01,051 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:01,305 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2560)] decode_rows=1 forward_wall=0.254
+2026-12-28 08:01:01,341 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.78 sustained — image budget 6.4 -> 6.4/s
+2026-12-28 08:01:01,341 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.78 sustained — video budget 3.2 -> 3.2/s
+2026-12-28 08:01:01,341 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.78 sustained — audio budget 8.0 -> 8.0/s
+2026-12-28 08:01:01,341 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.78 sustained — laya budget 40.0 -> 40.0/s
+2026-12-28 08:01:01,341 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.78 sustained — training budget 0.8 -> 0.8/s
+2026-12-28 08:01:01,342 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:01,359 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:01,636 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2592)] decode_rows=1 forward_wall=0.277
+2026-12-28 08:01:01,675 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:01,676 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:02,016 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2624)] decode_rows=1 forward_wall=0.339
+2026-12-28 08:01:02,049 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:02,071 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:02,254 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2656)] decode_rows=1 forward_wall=0.182
+2026-12-28 08:01:02,299 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:02,300 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:02,499 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2688)] decode_rows=1 forward_wall=0.199
+2026-12-28 08:01:02,568 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:02,572 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:02,836 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2720)] decode_rows=1 forward_wall=0.248
+2026-12-28 08:01:02,876 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:02,877 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:03,170 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2752)] decode_rows=1 forward_wall=0.293
+2026-12-28 08:01:03,184 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:03,186 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:03,391 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2784)] decode_rows=1 forward_wall=0.204
+2026-12-28 08:01:03,421 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:03,422 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:03,641 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2816)] decode_rows=1 forward_wall=0.219
+2026-12-28 08:01:03,672 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:03,673 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:03,919 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2848)] decode_rows=1 forward_wall=0.246
+2026-12-28 08:01:03,959 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:03,961 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:04,236 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2880)] decode_rows=1 forward_wall=0.274
+2026-12-28 08:01:04,276 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:04,277 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:04,552 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2912)] decode_rows=1 forward_wall=0.275
+2026-12-28 08:01:04,588 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:04,590 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:04,869 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2944)] decode_rows=1 forward_wall=0.279
+2026-12-28 08:01:04,926 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:04,929 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:05,206 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 2976)] decode_rows=1 forward_wall=0.276
+2026-12-28 08:01:05,257 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:05,265 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:05,870 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3008)] decode_rows=1 forward_wall=0.605
+2026-12-28 08:01:05,936 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:05,938 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:06,682 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3040)] decode_rows=1 forward_wall=0.743
+2026-12-28 08:01:06,722 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:06,723 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:07,591 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3072)] decode_rows=1 forward_wall=0.868
+2026-12-28 08:01:07,633 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:07,634 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:08,319 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3104)] decode_rows=1 forward_wall=0.684
+2026-12-28 08:01:08,346 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:08,347 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:08,772 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3136)] decode_rows=1 forward_wall=0.425
+2026-12-28 08:01:08,810 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:08,812 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:09,093 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3168)] decode_rows=1 forward_wall=0.281
+2026-12-28 08:01:09,126 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:09,128 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:09,424 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3200)] decode_rows=1 forward_wall=0.294
+2026-12-28 08:01:09,454 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:09,455 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:10,125 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3232)] decode_rows=1 forward_wall=0.670
+2026-12-28 08:01:10,186 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:10,187 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:11,166 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3264)] decode_rows=1 forward_wall=0.979
+2026-12-28 08:01:11,196 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:11,197 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:12,116 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3296)] decode_rows=1 forward_wall=0.919
+2026-12-28 08:01:12,156 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:12,157 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:13,025 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3328)] decode_rows=1 forward_wall=0.868
+2026-12-28 08:01:13,051 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:13,052 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:13,644 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3360)] decode_rows=1 forward_wall=0.591
+2026-12-28 08:01:13,690 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.34 sustained — image budget 5.1 -> 5.1/s
+2026-12-28 08:01:13,690 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.34 sustained — video budget 2.6 -> 2.6/s
+2026-12-28 08:01:13,690 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.34 sustained — audio budget 6.4 -> 6.4/s
+2026-12-28 08:01:13,690 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.34 sustained — laya budget 32.0 -> 32.0/s
+2026-12-28 08:01:13,691 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.34 sustained — training budget 0.6 -> 0.6/s
+2026-12-28 08:01:13,691 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:13,694 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:14,036 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3392)] decode_rows=1 forward_wall=0.342
+2026-12-28 08:01:14,076 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:14,077 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:14,408 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3424)] decode_rows=1 forward_wall=0.331
+2026-12-28 08:01:14,446 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:14,446 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:14,743 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3456)] decode_rows=1 forward_wall=0.296
+2026-12-28 08:01:14,786 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:14,791 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:15,125 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3488)] decode_rows=1 forward_wall=0.333
+2026-12-28 08:01:15,163 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:15,164 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:15,468 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3520)] decode_rows=1 forward_wall=0.304
+2026-12-28 08:01:15,505 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:15,506 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:15,790 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3552)] decode_rows=1 forward_wall=0.284
+2026-12-28 08:01:15,834 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:15,835 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:16,318 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3584)] decode_rows=1 forward_wall=0.482
+2026-12-28 08:01:16,365 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:16,368 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:16,800 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3616)] decode_rows=1 forward_wall=0.431
+2026-12-28 08:01:16,872 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:16,879 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:17,396 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3648)] decode_rows=1 forward_wall=0.517
+2026-12-28 08:01:17,442 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:17,443 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:17,951 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3680)] decode_rows=1 forward_wall=0.507
+2026-12-28 08:01:18,050 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:18,052 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:18,538 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3712)] decode_rows=1 forward_wall=0.485
+2026-12-28 08:01:18,574 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:18,575 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:19,026 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3744)] decode_rows=1 forward_wall=0.449
+2026-12-28 08:01:19,072 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:19,073 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:19,598 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3776)] decode_rows=1 forward_wall=0.525
+2026-12-28 08:01:19,627 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:19,629 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:20,215 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3808)] decode_rows=1 forward_wall=0.586
+2026-12-28 08:01:20,255 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:20,256 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:20,799 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3840)] decode_rows=1 forward_wall=0.542
+2026-12-28 08:01:20,846 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:20,848 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:21,355 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3872)] decode_rows=1 forward_wall=0.506
+2026-12-28 08:01:21,399 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:21,400 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:21,880 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3904)] decode_rows=1 forward_wall=0.479
+2026-12-28 08:01:21,919 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:21,920 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:22,505 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3936)] decode_rows=1 forward_wall=0.577
+2026-12-28 08:01:22,605 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:22,607 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:23,262 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 3968)] decode_rows=1 forward_wall=0.655
+2026-12-28 08:01:23,317 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:23,318 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:23,736 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 4000)] decode_rows=1 forward_wall=0.417
+2026-12-28 08:01:23,825 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:23,826 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:24,254 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 4032)] decode_rows=1 forward_wall=0.426
+2026-12-28 08:01:24,306 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:24,307 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:24,769 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 4064)] decode_rows=1 forward_wall=0.461
+2026-12-28 08:01:24,828 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.40 sustained — image budget 4.1 -> 4.1/s
+2026-12-28 08:01:24,828 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.40 sustained — video budget 2.0 -> 2.0/s
+2026-12-28 08:01:24,828 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.40 sustained — audio budget 5.1 -> 5.1/s
+2026-12-28 08:01:24,828 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.40 sustained — laya budget 25.6 -> 25.6/s
+2026-12-28 08:01:24,828 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.40 sustained — training budget 0.5 -> 0.5/s
+2026-12-28 08:01:24,830 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:24,834 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:25,319 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 4096)] decode_rows=1 forward_wall=0.485
+2026-12-28 08:01:25,375 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=1 gen_uids=1
+2026-12-28 08:01:25,379 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed prefill selected 1 decode rows
+2026-12-28 08:01:25,785 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step plan rows=[('6e0ffc', 32, 4128)] decode_rows=1 forward_wall=0.406
+2026-12-28 08:01:25,840 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=45 | completion_tokens=128 | cached_tokens=0 | ttft=0.33s | prompt_eval=7.4ms/token | completion_eval=383.4ms/token | prompt_tps=135.3 | completion_tps=2.6 | total=49.2s | queue_wait=0.08s | finish=length
+2026-12-28 08:01:25,843 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-b6b7b78d0dfd
+2026-12-28 08:01:25,843 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-b6b7b78d0dfd finished: length, 128 tokens
+2026-12-28 08:01:25,848 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=4.7ms/2, store_cache_main_boundary=0.0ms/2, store_cache_main_collect=0.1ms/2, store_cache_main_dispatch=19.8ms/2, store_cache_worker_sync=0.1ms/1
+2026-12-28 08:01:25,849 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(135): finished={'chatcmpl-b6b7b78d0dfd'}
+2026-12-28 08:01:25,852 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:26,157 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-b6b7b78d0dfd state=length_stopped completeness=exact sequence=1
+2026-12-28 08:01:26,160 - fusion_mlx.engine_core - INFO - [8cdc856f92ad] - stream_outputs done: chatcmpl-b6b7b78d0dfd, finish=length, tokens=128
+2026-12-28 08:01:26,160 - fusion_mlx.api.cache_usage - INFO - [8cdc856f92ad] - request-cache: request_id=chatcmpl-b6b7b78d0dfd model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=45 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=45 hit_ratio=0.0000 cache_source=none
+2026-12-28 08:01:26,212 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:26,469 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:26,855 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:27,117 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:27,389 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:27,650 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:27,897 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:28,118 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:28,414 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:28,656 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:28,853 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:29,103 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:29,275 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:29,531 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:29,803 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:30,089 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:30,370 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:30,635 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:30,903 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:31,191 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:31,503 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:31,788 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:32,047 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:32,371 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:32,740 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:33,077 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:33,339 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:33,590 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:33,844 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:34,088 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:34,310 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:34,635 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:34,948 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:35,141 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.82 sustained — image budget 3.3 -> 3.3/s
+2026-12-28 08:01:35,141 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.82 sustained — video budget 1.6 -> 1.6/s
+2026-12-28 08:01:35,141 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.82 sustained — audio budget 4.1 -> 4.1/s
+2026-12-28 08:01:35,142 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.82 sustained — laya budget 20.5 -> 20.5/s
+2026-12-28 08:01:35,142 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.82 sustained — training budget 0.4 -> 0.4/s
+2026-12-28 08:01:35,193 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:35,468 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:35,794 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:36,111 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:36,379 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:36,615 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:36,964 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:37,316 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:37,562 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:37,869 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:38,179 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:38,467 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:38,713 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:39,013 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:39,332 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:39,648 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:39,899 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:40,177 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:40,491 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:40,807 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:41,062 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:41,351 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:41,670 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:41,994 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:42,283 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:42,583 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:42,860 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:43,136 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:43,480 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:43,784 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:44,097 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:44,416 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:44,697 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:44,953 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:45,309 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:45,674 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.75 sustained — image budget 2.6 -> 2.6/s
+2026-12-28 08:01:45,674 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.75 sustained — video budget 1.3 -> 1.3/s
+2026-12-28 08:01:45,674 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.75 sustained — audio budget 3.3 -> 3.3/s
+2026-12-28 08:01:45,674 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.75 sustained — laya budget 16.4 -> 16.4/s
+2026-12-28 08:01:45,674 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.75 sustained — training budget 0.3 -> 0.3/s
+2026-12-28 08:01:45,728 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:46,168 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:46,707 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:47,318 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:47,839 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:48,236 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:48,634 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:49,134 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:49,610 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:49,984 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:50,327 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:50,727 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:51,116 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:51,413 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:51,721 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:52,014 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:52,290 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:52,790 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:53,313 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:53,817 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:54,438 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:54,980 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:55,390 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:55,728 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:56,007 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:56,209 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.59 sustained — image budget 2.1 -> 2.1/s
+2026-12-28 08:01:56,210 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.59 sustained — video budget 1.0 -> 1.0/s
+2026-12-28 08:01:56,210 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.59 sustained — audio budget 2.6 -> 2.6/s
+2026-12-28 08:01:56,210 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.59 sustained — laya budget 13.1 -> 13.1/s
+2026-12-28 08:01:56,210 - fusion_mlx.pacing - INFO - [-] - pacing controller: llm quality 0.59 sustained — training budget 0.3 -> 0.3/s
+2026-12-28 08:01:56,261 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:56,483 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:56,815 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:57,082 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:57,325 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:57,576 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:57,801 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:58,039 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:58,249 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:58,463 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:58,678 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:58,932 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:59,148 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:59,336 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:59,516 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:59,695 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:01:59,898 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:00,081 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:00,277 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:00,473 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:00,652 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:00,852 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:01,039 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:01,211 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:01,406 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:01,611 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:01,782 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:01,990 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:02,167 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:02,555 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:02,906 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:03,138 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:03,348 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:03,555 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:03,756 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:04,001 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:04,372 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:04,763 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:05,161 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:05,405 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:05,620 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:05,826 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:06,023 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:06,258 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:06,490 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:06,734 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:07,049 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:07,277 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:07,515 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:07,739 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:08,019 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:08,290 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:08,487 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:08,671 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:08,853 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:09,026 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:09,204 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:09,393 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:09,585 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:09,803 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:10,003 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:10,179 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:10,345 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:10,508 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:10,672 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:10,843 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:11,011 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:11,210 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:11,380 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:11,554 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:11,732 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:11,910 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:12,081 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:12,266 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:12,437 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:12,693 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:12,880 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:13,060 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:13,239 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:13,412 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:13,598 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:13,781 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:13,957 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:14,160 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:14,346 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:14,522 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:14,712 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:14,905 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:15,101 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:15,292 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:15,482 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:15,709 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:15,903 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:16,094 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:16,314 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:16,511 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:16,719 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:16,929 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:17,127 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:17,348 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:17,550 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:17,757 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:17,979 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:18,188 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:18,395 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:18,603 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:18,798 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:19,013 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:19,212 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:19,411 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:19,635 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:19,836 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:20,037 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:20,249 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:20,452 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:20,674 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:20,858 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:21,042 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:21,232 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:21,411 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:21,583 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:21,757 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:21,930 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:22,146 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:22,321 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:22,648 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:23,038 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:23,504 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:23,949 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:24,417 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:24,760 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:25,074 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:25,298 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:25,583 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:25,794 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:26,114 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:26,518 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:26,939 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:27,350 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:27,883 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:28,340 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:28,651 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:28,916 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:29,180 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:29,471 - fusion_mlx.scheduler.sched_batch - INFO - [-] - mixed step entry: prefilling=1 running=0 gen_uids=0
+2026-12-28 08:02:29,680 - fusion_mlx.scheduler.sched_batch - INFO - [-] - batch insert request=chatcmpl-73251e6e0ffc cache_type=KVCache off=11760 ncache=36
+2026-12-28 08:02:29,950 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(375): pure_decode path (#2)
+2026-12-28 08:02:30,030 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: on_new_request req=chatcmpl prompt_tokens=11761
+2026-12-28 08:02:30,034 - fusion_mlx.speculative.draft_model - INFO - [-] - draft_model: prefill success, cache=KVCache, layers=28
+2026-12-28 08:02:30,034 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: warming up step=1/2
+2026-12-28 08:02:30,034 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(376): pure_decode path (#3)
+2026-12-28 08:02:33,454 - fusion_mlx.scheduler.spec_decode - INFO - [-] - spec_decode: step=1, K=3, accepted=0/3 (0.0%), verify=0.1ms, rate=0.0%
+2026-12-28 08:02:34,102 - fusion_mlx.scheduler.sched_response - INFO - [-] - | completed | model=mlx-community/Qwen3-8B-4bit | prompt_tokens=11761 | completion_tokens=8 | cached_tokens=0 | ttft=113.18s | prompt_eval=9.6ms/token | completion_eval=593.3ms/token | prompt_tps=103.9 | completion_tps=1.9 | total=117.4s | queue_wait=0.09s | finish=length
+2026-12-28 08:02:34,103 - fusion_mlx.scheduler.sched_response - INFO - [-] - Extracted 36 layer states from 36 live caches for request chatcmpl-73251e6e0ffc
+2026-12-28 08:02:34,103 - fusion_mlx.scheduler.sched_response - INFO - [-] - Request chatcmpl-73251e6e0ffc finished: length, 8 tokens
+2026-12-28 08:02:34,201 - fusion_mlx.scheduler.sched_response - INFO - [-] - Cache phase timings: cleanup_finished_sync=21.1ms/3, store_cache_main_boundary=0.0ms/3, store_cache_main_collect=0.2ms/3, store_cache_main_dispatch=73.8ms/3, store_cache_worker_sync=0.6ms/3
+2026-12-28 08:02:34,201 - fusion_mlx.scheduler.sched_step - INFO - [-] - step(380): finished={'chatcmpl-73251e6e0ffc'}
+2026-12-28 08:02:34,201 - fusion_mlx.terminal_usage - INFO - [-] - terminal usage: request=chatcmpl-73251e6e0ffc state=length_stopped completeness=exact sequence=1
+2026-12-28 08:02:34,203 - fusion_mlx.engine_core - INFO - [a14547f2b021] - stream_outputs done: chatcmpl-73251e6e0ffc, finish=length, tokens=8
+2026-12-28 08:02:34,203 - fusion_mlx.api.cache_usage - INFO - [a14547f2b021] - request-cache: request_id=chatcmpl-73251e6e0ffc model=/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192 stream=True prompt_tokens=11761 prompt_cache_hit_tokens=0 prompt_cache_miss_tokens=11761 hit_ratio=0.0000 cache_source=none
+2026-12-28 08:02:34,207 - fusion_mlx.fd_watchdog - INFO - [-] - fd watchdog: 23 open fds (limit=2048, ratio=1%) by_type={'other': 2, 'file': 11, 'pipe': 5, 'socket': 4, 'gone': 1}
+INFO:     127.0.0.1:54065 - "GET /metrics HTTP/1.1" 200 OK
+2026-12-28 08:04:18,337 - fusion_mlx._parent_watchdog - WARNING - [-] - received SIGTERM from unknown (ppid=4870 is context, not the sender), initiating graceful shutdown (#1256 attribution); chained_previous=True
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+2026-12-28 08:04:18,482 - fusion_mlx.server - INFO - [-] - fusion-mlx shutting down...
+2026-12-28 08:04:18,484 - fusion_mlx.server - INFO - [-] - GUI resources cleaned up
+2026-12-28 08:04:18,485 - fusion_mlx.pool.memory_enforcer - INFO - [-] - Process memory enforcer stopped
+2026-12-28 08:04:18,485 - fusion_mlx.pool.engine_pool - INFO - [-] - Unloading model: mlx-community--Qwen3-8B-4bit (immediate abort)
+2026-12-28 08:04:18,485 - fusion_mlx.engine_core - INFO - [-] - Engine stopped
+2026-12-28 08:04:18,486 - fusion_mlx.scheduler.sched_step - INFO - [-] - Scheduler shutdown initiated...
+2026-12-28 08:04:18,486 - fusion_mlx.cache.paged_ssd_cache - INFO - [-] - PagedSSDCacheManager closed
+2026-12-28 08:04:18,486 - fusion_mlx.scheduler.sched_step - INFO - [-] - Scheduler shutdown completed
+2026-12-28 08:04:18,488 - fusion_mlx.cache.paged_cache - INFO - [-] - PagedCacheManager cleared (reset to 256 initial blocks, invalidated 188 external index entries)
+2026-12-28 08:04:19,152 - fusion_mlx.scheduler.sched_step - INFO - [-] - Deep reset completed - all caches cleared
+2026-12-28 08:04:19,208 - fusion_mlx.utils.compile_cache - WARNING - [-] - MLX compile-cache clear unavailable (_ZN3mlx4core6detail19compile_clear_cacheEv); MLX worker threads will be kept alive as a fallback to avoid the thread-exit ~CompilerCache crash
+2026-12-28 08:04:19,304 - fusion_mlx.pool.engine_pool - INFO - [-] - unload: cleared alias engine ref(s) sharing stopped engine of mlx-community--Qwen3-8B-4bit: ['/Users/dahai/.fusion-mlx/models/models--mlx-community--Qwen3-8B-4bit/snapshots/545dc4251c05440727734bcd94334791f6ab0192']
+2026-12-28 08:04:23,598 - fusion_mlx.pool.engine_pool - INFO - [-] - Settle barrier: 'mlx-community--Qwen3-8B-4bit' freed=1.37GB (expected>=2.51GB), Metal cache will reuse on next load
+2026-12-28 08:04:27,278 - fusion_mlx.pool.engine_pool - INFO - [-] - Emergency reclaim succeeded: active_memory=5.31GB
+2026-12-28 08:04:27,279 - fusion_mlx.pool.engine_pool - INFO - [-] - unload_engine_async('mlx-community--Qwen3-8B-4bit'): unloaded (freed=1.37GB, #1351)
+2026-12-28 08:04:27,279 - fusion_mlx.pool.engine_pool - INFO - [-] - Engine pool shutdown complete
+2026-12-28 08:04:27,279 - mixed_prefill_decode_bench - INFO - [-] - isolated benchmark server skips shared prefix-cache disk I/O
+2026-12-28 08:04:27,279 - fusion_mlx.server - INFO - [-] - fusion-mlx shutdown complete
+INFO:     Application shutdown complete.
+INFO:     Finished server process [6591]
