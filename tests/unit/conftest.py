@@ -904,6 +904,25 @@ def _reset_config_singleton(request):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_server_lock(monkeypatch, tmp_path):
+    # #2145 follow-up: uvicorn-dispatch tests (serve listen-fd, UDS,
+    # loopback bind) call the real acquire_server_lock(), which collides
+    # with a live fusion-mlx server on a shared CI runner — the flock
+    # lives at ~/.fusion-mlx/server.lock and the tests were refused with
+    # ServerLockHeldError naming the host server's pid. Point every test
+    # at an isolated lock path and reset the process-global lock state so
+    # tests neither see nor contend for the host server's lock.
+    # test_server_lock.py overrides SERVER_LOCK_PATH in its own fixtures,
+    # which run after this one.
+    import fusion_mlx.server_lock as _sl
+
+    monkeypatch.setattr(_sl, "SERVER_LOCK_PATH", tmp_path / "server.lock")
+    monkeypatch.setattr(_sl, "_lock_fd", None)
+    monkeypatch.setattr(_sl, "_SERVER_MARKED", False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _disable_mcp_auto_discover(monkeypatch):
     """Disable MCP auto-discovery in tests so results are deterministic."""
     monkeypatch.setenv("FUSION_MLX_MCP_AUTO_DISCOVER", "0")
