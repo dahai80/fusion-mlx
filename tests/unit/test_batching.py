@@ -786,5 +786,34 @@ class TestEngineAsync:
         assert not engine.engine.is_running()
 
 
+class TestDeepResetStoreShutdown:
+    # #2143: every Scheduler constructed a boundary-snapshot writer thread
+    # that was never joined — deep_reset dropped the reference with no
+    # shutdown, leaking one idle thread per engine reload (visible in CI
+    # stack dumps as dozens of parked boundary-snapshot-writer threads).
+    def test_deep_reset_joins_boundary_writer(self):
+        from fusion_mlx.scheduler import Scheduler
+
+        calls = []
+        fake = SimpleNamespace(
+            reset=lambda: None,
+            model=SimpleNamespace(),
+            _boundary_snapshot_store=SimpleNamespace(
+                shutdown=lambda: calls.append("shutdown"),
+                cleanup_all=lambda: None,
+            ),
+        )
+        Scheduler.deep_reset(fake)
+        assert calls == ["shutdown"]
+        assert fake._boundary_snapshot_store is None
+
+    def test_deep_reset_without_store_no_raise(self):
+        from fusion_mlx.scheduler import Scheduler
+
+        fake = SimpleNamespace(reset=lambda: None, model=SimpleNamespace())
+        Scheduler.deep_reset(fake)
+        assert fake._boundary_snapshot_store is None
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
