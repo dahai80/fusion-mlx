@@ -118,6 +118,9 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # GDN in-proj fusion rollback knob (kernel-path toggle only; never
         # affects model or request routing).
         "FUSION_MLX_GDN_PROJ_FUSION",
+        # macOS P-core workgroup hint for decode steps (OS scheduling hint
+        # only; outputs bit-identical, never affects routing).
+        "FUSION_MLX_STEP_WORKGROUP",
         # #1983: named-prefix retention budgets. These cap retained pin
         # counts/blocks/tokens; they never affect model or request routing.
         "FUSION_MLX_NAMED_PREFIX_MAX_PINS",
