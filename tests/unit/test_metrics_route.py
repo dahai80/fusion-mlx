@@ -16,6 +16,7 @@ scheduler-cache series.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -148,6 +149,28 @@ def test_metrics_rejects_x_fusion_route_without_key(metrics_client, monkeypatch)
     monkeypatch.delenv("FUSION_ALLOW_ANONYMOUS", raising=False)
     resp = metrics_client.client.get("/metrics", headers={"X-Fusion-Route": "gateway"})
     assert resp.status_code == 401
+
+
+# #2148: the management auth rejection path must log a key_hash_prefix (same
+# truncated sha256 convention as other credential diagnostics) so a
+# credential-contract mismatch (inference key vs management scope) is
+# diagnosable from logs alone.
+def test_metrics_rejection_logs_key_hash_prefix(metrics_client, monkeypatch, caplog):
+    import hashlib
+
+    from fusion_mlx.middleware import auth as auth_mod
+
+    monkeypatch.delenv("FUSION_ALLOW_ANONYMOUS", raising=False)
+    # Rejection logging throttles one line per host+path per window; clear
+    # prior tests' entries so this request emits.
+    auth_mod._auth_reject_last.clear()
+    with caplog.at_level(logging.WARNING, logger="fusion_mlx.middleware.auth"):
+        resp = metrics_client.client.get(
+            "/metrics", headers={"Authorization": "Bearer wrong-key"}
+        )
+    assert resp.status_code == 401
+    expect = hashlib.sha256(b"wrong-key").hexdigest()[:8]
+    assert f"key_hash_prefix={expect}" in caplog.text
 
 
 # ---------------------------------------------------------------------------
