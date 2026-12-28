@@ -153,6 +153,20 @@ jobs:
           # fetches (seen on the v0.10.101 republish runs).
           UV_HTTP_TIMEOUT: "300"
           PIP_DEFAULT_TIMEOUT: "300"
+          # venvstacks lock downloads the CPython runtime from
+          # python-build-standalone GitHub releases via pbs_installer,
+          # whose httpx session has a hardcoded 5s timeout and no retry -
+          # the runner proxy stalls those downloads for minutes
+          # (ReadTimeout on every v0.10.101 republish attempt). Point
+          # pbs_installer at the npmmirror CDN instead; the sha256
+          # checksum embedded in pbs_installer's version index still
+          # applies. Bypass the proxy for it: the CDN is fast direct and
+          # slow through the proxy. If pbs_installer ever pins a newer
+          # release tag than 20241016, this URL 404s and the build fails
+          # visibly - bump it then.
+          PBS_INSTALLER_BASE_URL: "https://registry.npmmirror.com/-/binary/python-build-standalone/20241016"
+          no_proxy: "registry.npmmirror.com"
+          NO_PROXY: "registry.npmmirror.com"
         run: apps/fusion-mac/Scripts/package_dmg.sh --build
       - name: Attach DMG and checksum to release
         env:
