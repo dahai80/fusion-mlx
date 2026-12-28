@@ -341,7 +341,7 @@ def _verify_api_key_values(
     if not all(
         secrets.compare_digest(api_key, configured_key) for api_key in provided_keys
     ):
-        _log_auth_rejection(request, "invalid API key")
+        _log_auth_rejection(request, "invalid API key", presented_key=provided_keys[0])
         raise HTTPException(status_code=401, detail="Invalid API key")
     return True
 
@@ -510,7 +510,9 @@ _auth_reject_last: dict[tuple[str, str], float] = {}
 _auth_reject_lock = threading.Lock()
 
 
-def _log_auth_rejection(request: Request | None, reason: str) -> None:
+def _log_auth_rejection(
+    request: Request | None, reason: str, presented_key: str | None = None
+) -> None:
     host = _client_host(request)
     path = request.url.path if request is not None else "unknown"
     now = time.monotonic()
@@ -524,12 +526,22 @@ def _log_auth_rejection(request: Request | None, reason: str) -> None:
             for stale in [k for k, ts in _auth_reject_last.items() if ts < cutoff]:
                 _auth_reject_last.pop(stale, None)
         _auth_reject_last[key] = now
+    # #2148: truncated SHA-256 prefix of the presented key (same convention as
+    # admin/subkey.py key_hash) so a credential-contract mismatch (inference
+    # key vs management scope) is diagnosable from logs alone. Never log the
+    # raw key.
+    hash_note = ""
+    if presented_key:
+        hash_note = (
+            f" key_hash_prefix={hashlib.sha256(presented_key.encode()).hexdigest()[:8]}"
+        )
     logger.warning(
-        "auth: rejected (%s) host=%s path=%s — a caller still using :%s "
+        "auth: rejected (%s) host=%s path=%s%s — a caller still using :%s "
         "directly? (one line per %ds per host+path)",
         reason,
         host,
         path,
+        hash_note,
         os.environ.get("FUSION_PORT", "11434"),
         int(_AUTH_REJECT_WARN_WINDOW_S),
     )
@@ -635,7 +647,9 @@ async def verify_management_access(request: Request) -> bool:
     provided = [k for k in (bearer, x_api_key) if k]
     if configured_key is not None and provided:
         if not all(secrets.compare_digest(k, configured_key) for k in provided):
-            _log_auth_rejection(request, "invalid API key (management)")
+            _log_auth_rejection(
+                request, "invalid API key (management)", presented_key=provided[0]
+            )
             raise HTTPException(status_code=401, detail="Invalid API key")
         return True
     _log_auth_rejection(request, "missing API key (management)")

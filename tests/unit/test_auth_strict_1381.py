@@ -106,6 +106,45 @@ class TestRejectionVisibility:
                 auth._verify_api_key_values("wrong", request=_request())
         assert "invalid API key" in caplog.text
 
+    def test_invalid_key_rejection_logs_hash_prefix(self, monkeypatch, caplog):
+        auth._auth_reject_last.clear()
+        import hashlib
+
+        expected = hashlib.sha256(b"wrong-key").hexdigest()[:8]
+        with caplog.at_level(logging.WARNING, logger="fusion_mlx.middleware.auth"):
+            auth._log_auth_rejection(
+                _request(), "invalid API key", presented_key="wrong-key"
+            )
+        assert f"key_hash_prefix={expected}" in caplog.text
+
+    def test_missing_key_rejection_has_no_hash_prefix(self, monkeypatch, caplog):
+        auth._auth_reject_last.clear()
+        with caplog.at_level(logging.WARNING, logger="fusion_mlx.middleware.auth"):
+            auth._log_auth_rejection(_request(), "missing API key")
+        assert "key_hash_prefix" not in caplog.text
+
+    def test_management_rejection_logs_hash_prefix(self, monkeypatch, caplog):
+        import asyncio
+        import hashlib
+
+        auth._auth_reject_last.clear()
+        monkeypatch.delenv("FUSION_ALLOW_ANONYMOUS", raising=False)
+        monkeypatch.setattr(auth, "_get_configured_api_key", lambda: "real-key")
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/metrics",
+            "headers": [(b"authorization", b"Bearer wrong-key")],
+            "client": ("127.0.0.1", 54321),
+            "query_string": b"",
+        }
+        expected = hashlib.sha256(b"wrong-key").hexdigest()[:8]
+        with caplog.at_level(logging.WARNING, logger="fusion_mlx.middleware.auth"):
+            with pytest.raises(Exception):
+                asyncio.run(auth.verify_management_access(Request(scope)))
+        assert "invalid API key (management)" in caplog.text
+        assert f"key_hash_prefix={expected}" in caplog.text
+
 
 class TestRouteAudit:
     def test_every_non_exempt_route_is_guarded(self):
