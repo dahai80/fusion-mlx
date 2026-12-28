@@ -47,7 +47,7 @@ def _make_self(extract_calls: list, running, waiting=None):
     s._detect_boundary_snapshot_need = lambda: True
     s._boundary_snapshot_store = SimpleNamespace(
         save=lambda *a, **kw: True,
-        save_prefix=lambda *a, **kw: [b"h"] and None,
+        save_prefix=lambda *a, **kw: None,
         compute_prefix_chain_hashes=lambda *a, **kw: [b"h"],
     )
     s._extract_cache_states = lambda cache: ([{"x": 1}], None)
