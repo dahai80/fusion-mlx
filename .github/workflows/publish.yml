@@ -165,8 +165,10 @@ jobs:
           # release tag than 20241016, this URL 404s and the build fails
           # visibly - bump it then.
           PBS_INSTALLER_BASE_URL: "https://registry.npmmirror.com/-/binary/python-build-standalone/20241016"
+          # lowercase only - GitHub Actions rejects case-variant duplicate
+          # env keys at parse time ('NO_PROXY' is already defined), and
+          # urllib/httpx honor lowercase no_proxy on Linux.
           no_proxy: "registry.npmmirror.com"
-          NO_PROXY: "registry.npmmirror.com"
         run: apps/fusion-mac/Scripts/package_dmg.sh --build
       - name: Attach DMG and checksum to release
         env:
