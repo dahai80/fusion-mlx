@@ -24,7 +24,11 @@ def _make_adapter(tmp_path, weights=b"weights", manifest=None, tamper=False):
             "base_model_id": "qwen-0.8b",
             "trainer_commit": "deadbeef",
             "training_data_sources": [
-                {"source_id": "sft/dataset", "origin": "static", "content_sha256": "a" * 64}
+                {
+                    "source_id": "sft/dataset",
+                    "origin": "static",
+                    "content_sha256": "a" * 64,
+                }
             ],
         }
     body = {k: v for k, v in manifest.items() if k != "manifest_sha256"}
@@ -116,7 +120,9 @@ def test_check_t1_without_confirmation_refused(tmp_path):
         manifest={
             "schema_version": 1,
             "adapter_sha256": hashlib.sha256(b"weights").hexdigest(),
-            "training_data_sources": [{"source_id": "live/s", "origin": "live_traffic"}],
+            "training_data_sources": [
+                {"source_id": "live/s", "origin": "live_traffic"}
+            ],
         },
     )
     with pytest.raises(AdapterProvenanceError) as ei:

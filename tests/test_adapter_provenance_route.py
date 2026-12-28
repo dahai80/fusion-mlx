@@ -35,12 +35,13 @@ def client(monkeypatch):
                     reason="live-traffic-derived data sources require confirmation",
                 )
             return SimpleNamespace(
-                to_dict=lambda: {"model_id": base_model_id, "adapter_path": adapter_path}
+                to_dict=lambda: {
+                    "model_id": base_model_id,
+                    "adapter_path": adapter_path,
+                }
             )
 
-    monkeypatch.setattr(
-        adapter_pool_route, "_get_engine_pool", lambda: StubPool()
-    )
+    monkeypatch.setattr(adapter_pool_route, "_get_engine_pool", lambda: StubPool())
     from fusion_mlx.admin.auth import require_admin
 
     app.dependency_overrides[require_admin] = lambda: True
