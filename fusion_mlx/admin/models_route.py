@@ -825,6 +825,10 @@ def _read_settings_json() -> dict:
 
 
 def _write_settings_json(data: dict) -> None:
+    # #2145: a non-owner server process must not rewrite settings.json.
+    from .. import server_lock as _server_lock
+
+    _server_lock.assert_settings_writable()
     path = Path.home() / ".fusion-mlx" / "settings.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     # 审计0830 P0-6: settings.json 含明文 api_key, 0o600 收敛权限防本地越权读。

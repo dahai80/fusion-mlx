@@ -400,8 +400,14 @@ def _run_uvicorn(app, args, log_level: str) -> None:
     # --model-dir). ServerConfig.__post_init__ covers programmatic paths;
     # this closes the args.host path where the CLI never constructs one.
     from .config import LoopbackBindError, enforce_loopback_bind
+    from .server_lock import acquire_server_lock, mark_server_process
 
     enforce_loopback_bind(getattr(args, "host", None))
+
+    # #2145: single-instance lock. Held for the process lifetime; a second
+    # server boot fails loudly instead of racing the first for settings.json.
+    mark_server_process()
+    acquire_server_lock()
 
     listen_fd = getattr(args, "listen_fd", None)
     uds_path = _uds_path_from_host(getattr(args, "host", None))

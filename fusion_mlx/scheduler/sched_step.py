@@ -1551,6 +1551,12 @@ def deep_reset(self) -> None:
     self.paged_cache_manager = None
     self.block_aware_cache = None
     self.memory_monitor = None
+    # #2143: join the boundary-snapshot writer threads before dropping the
+    # store — deep_reset previously leaked one idle daemon thread per
+    # scheduler instance (engine reloads accumulated them in CI dumps).
+    store = getattr(self, "_boundary_snapshot_store", None)
+    if store is not None:
+        store.shutdown()
     self._boundary_snapshot_store = None
 
     # Release speculative-decode drafter state so drafter weights are not
