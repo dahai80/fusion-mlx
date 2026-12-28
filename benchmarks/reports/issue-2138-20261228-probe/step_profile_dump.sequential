@@ -1,0 +1,20 @@
+{
+  "step_profile": {
+    "decode_steps": 134,
+    "decode_wall_s": 5.053719038143754,
+    "prefill_chunks": 370,
+    "prefill_tokens": 11804,
+    "prefill_wall_s": 79.37562559830258,
+    "mixed_steps": 2,
+    "decode_delayed_wall_s": 0.5467460420331918,
+    "mixed_merges": 0,
+    "mixed_wall_s": 0.0,
+    "mixed_prefill_tokens": 0,
+    "mixed_prefill_wall_s": 0.0,
+    "mixed_decode_delay_s": 0.0,
+    "mixed_declines": 368
+  },
+  "mixed_step_count": 0,
+  "mixed_fallback": true,
+  "step_counter": 384
+}

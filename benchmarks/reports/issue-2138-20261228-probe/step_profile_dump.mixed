@@ -1,0 +1,20 @@
+{
+  "step_profile": {
+    "decode_steps": 7,
+    "decode_wall_s": 0.366263790987432,
+    "prefill_chunks": 370,
+    "prefill_tokens": 11804,
+    "prefill_wall_s": 49.36106440902222,
+    "mixed_steps": 129,
+    "decode_delayed_wall_s": 0.6113254557712935,
+    "mixed_merges": 127,
+    "mixed_wall_s": 48.25897257612087,
+    "mixed_prefill_tokens": 4064,
+    "mixed_prefill_wall_s": 43.009970208629966,
+    "mixed_decode_delay_s": 43.009970208629966,
+    "mixed_declines": 0
+  },
+  "mixed_step_count": 0,
+  "mixed_fallback": false,
+  "step_counter": 433
+}
