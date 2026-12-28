@@ -221,7 +221,30 @@ class ContentCacheAdapter:
     # stall grows; the caller falls back to the normal paged path.
     MAX_GAP_BLOCKS = 4
 
-    def __init__(self, model, block_size, max_blocks=1024, max_bytes=2 * 1024**3):
+    # #1862 measurement (core-research 2026-12-28): the warm-start splice
+    # costs ~0.5s flat (memory-bound) while cold prefill scales with model
+    # compute — 0.5s at 0.6B vs 10.1s at 8B for 11.6k tokens. Reuse only
+    # pays off when estimated prefill cost dwarfs the splice: dense models
+    # >= ~4B params with prompts >= ~4k tokens. Below that band the splice
+    # overhead can exceed recomputing the whole prompt.
+    #
+    # Model size is measured as total weight BYTES (quantization-agnostic:
+    # a 4-bit 4B model and a bf16 1B model both land near 2GB, and prefill
+    # FLOPs scale with logical params which weight bytes track across
+    # common quantizations far better than packed element counts do —
+    # mx quantized arrays report packed uint32 shapes, ~1/32 of logical).
+    DEFAULT_MIN_WEIGHT_BYTES = 2_000_000_000
+    DEFAULT_MIN_PROMPT_TOKENS = 4096
+
+    def __init__(
+        self,
+        model,
+        block_size,
+        max_blocks=1024,
+        max_bytes=2 * 1024**3,
+        min_weight_bytes=None,
+        min_prompt_tokens=None,
+    ):
         self.block_size = int(block_size)
         self.model = model
         self.index = ContentBlockIndex(max_blocks=max_blocks, max_bytes=max_bytes)
@@ -232,7 +255,59 @@ class ContentCacheAdapter:
             self.num_kv_heads,
             self.head_dim,
         ) = self._probe(model)
+        self.min_weight_bytes = int(
+            self.DEFAULT_MIN_WEIGHT_BYTES if min_weight_bytes is None else min_weight_bytes
+        )
+        self.min_prompt_tokens = int(
+            self.DEFAULT_MIN_PROMPT_TOKENS if min_prompt_tokens is None else min_prompt_tokens
+        )
+        self._weight_bytes = self._weight_bytes(model)
         self._gate_logged = False
+
+    @staticmethod
+    def _weight_bytes(model):
+        # model.parameters() returns a NESTED dict (module tree); walk it.
+        params = getattr(model, "parameters", None)
+        if not callable(params):
+            return 0
+        try:
+            total = 0
+            stack = [params()]
+            while stack:
+                v = stack.pop()
+                if isinstance(v, dict):
+                    stack.extend(v.values())
+                    continue
+                if isinstance(v, (list, tuple)):
+                    stack.extend(v)
+                    continue
+                nbytes = getattr(v, "nbytes", None)
+                if nbytes:
+                    total += int(nbytes)
+            return total
+        except Exception:
+            logger.debug("model weight size unavailable", exc_info=True)
+            return 0
+
+    def _admission_ok(self, prompt_len):
+        # Prefill-cost-aware admission (see class comment): skip warm start
+        # when the model or prompt sits in the band where the splice costs
+        # more than recomputing.
+        if self._weight_bytes < self.min_weight_bytes:
+            logger.debug(
+                "content warm start gated: weight bytes %d < %d",
+                self._weight_bytes,
+                self.min_weight_bytes,
+            )
+            return False
+        if prompt_len < self.min_prompt_tokens:
+            logger.debug(
+                "content warm start gated: prompt %d tokens < %d",
+                prompt_len,
+                self.min_prompt_tokens,
+            )
+            return False
+        return True
 
     @staticmethod
     def _probe(model):
@@ -350,6 +425,8 @@ class ContentCacheAdapter:
         # with the miss region prefilled synchronously and suffix blocks
         # remapped in. Always leaves >= 1 prompt token to prefill normally.
         if not self.enabled or not prompt_token_ids:
+            return None
+        if not self._admission_ok(len(prompt_token_ids)):
             return None
         bs = self.block_size
         prompt = list(prompt_token_ids)

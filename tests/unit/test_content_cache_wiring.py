@@ -52,7 +52,11 @@ def _block_state(tokens, src_pos):
 
 
 def _adapter():
-    return ContentCacheAdapter(_FakeModel(), BS, max_blocks=64)
+    # Mechanics tests opt out of the prefill-cost admission gate (the fake
+    # model has no real parameter count and prompts are tiny).
+    return ContentCacheAdapter(
+        _FakeModel(), BS, max_blocks=64, min_weight_bytes=0, min_prompt_tokens=0
+    )
 
 
 def test_probe_enabled():
@@ -202,3 +206,92 @@ def test_index_bytes_eviction():
     # max_bytes=1 forces eviction down to empty.
     assert len(a.index._blocks) == 0
     assert a.index._bytes == 0
+
+
+def _store_prefix_blocks(a, prompt, n_blocks):
+    for i in range(n_blocks):
+        a.store_block(
+            prompt[i * BS : (i + 1) * BS],
+            _block_state(prompt[i * BS : (i + 1) * BS], i * BS),
+            i * BS,
+            ["KVCache"],
+        )
+
+
+def test_warm_start_gated_on_small_model_by_default():
+    # Default admission gate: the fake model exposes no real parameter
+    # count (below min_model_params), so warm start is refused even when
+    # the content index has hits.
+    a = ContentCacheAdapter(_FakeModel(), BS, max_blocks=64)
+    prompt = list(range(16))
+    _store_prefix_blocks(a, prompt, 4)
+    edited = list(range(4)) + list(range(100, 108)) + list(range(8, 16))
+    assert a.warm_start(edited) is None
+
+
+def test_warm_start_gate_opt_out_restores_mechanics():
+    a = _adapter()
+    prompt = list(range(16))
+    _store_prefix_blocks(a, prompt, 4)
+    edited = list(range(4)) + list(range(100, 108)) + list(range(8, 16))
+    assert a.warm_start(edited) is not None
+
+
+def test_warm_start_gated_on_short_prompt_even_big_model():
+    a = ContentCacheAdapter(_FakeModel(), BS, max_blocks=64, min_weight_bytes=0)
+    a._weight_bytes = 8_000_000_000
+    prompt = list(range(16))
+    _store_prefix_blocks(a, prompt, 4)
+    edited = list(range(4)) + list(range(100, 108)) + list(range(8, 16))
+    # 16 tokens < min_prompt_tokens: below the break-even regime.
+    assert a.warm_start(edited) is None
+
+
+def test_warm_start_gate_passes_big_model_long_prompt():
+    n_blocks = ContentCacheAdapter.DEFAULT_MIN_PROMPT_TOKENS // BS
+    a = ContentCacheAdapter(
+        _FakeModel(), BS, max_blocks=n_blocks + 8, min_weight_bytes=0
+    )
+    a._weight_bytes = 8_000_000_000
+    prompt = list(range(n_blocks * BS))
+    _store_prefix_blocks(a, prompt, n_blocks)
+    # Same-length mutation of one middle block: aligned suffix hits.
+    mid = n_blocks // 2
+    edited = list(prompt)
+    edited[mid * BS + 1] = 999
+    warm = a.warm_start(edited)
+    assert warm is not None
+    cache_list, covered = warm
+    assert covered >= (n_blocks - 1) * BS
+
+
+def test_gate_counts_real_model_weight_bytes():
+    # The adapter must derive the weight size from model.parameters()
+    # (a NESTED dict) when available, falling back to 0 for bare stand-ins.
+    class _SizedArray:
+        def __init__(self, nbytes):
+            self.nbytes = nbytes
+
+    class _SizedModel(_FakeModel):
+        def parameters(self):
+            return {"block": {"w": _SizedArray(4_500_000_000)}}
+
+    a = ContentCacheAdapter(_SizedModel(), BS, max_blocks=64)
+    assert a._weight_bytes == 4_500_000_000
+    b = ContentCacheAdapter(_FakeModel(), BS, max_blocks=64)
+    assert b._weight_bytes == 0
+
+
+def test_gate_admits_real_weight_bytes_nested_dict():
+    # Nested parameters dicts (real mlx nn module trees) must be walked.
+    class _SizedArray:
+        def __init__(self, nbytes):
+            self.nbytes = nbytes
+
+    class _NestedModel(_FakeModel):
+        def parameters(self):
+            return {"layers": [_SizedArray(1_000_000_000), _SizedArray(1_500_000_000)]}
+
+    a = ContentCacheAdapter(_NestedModel(), BS, max_blocks=64)
+    assert a._weight_bytes == 2_500_000_000
+    assert a.min_weight_bytes == ContentCacheAdapter.DEFAULT_MIN_WEIGHT_BYTES

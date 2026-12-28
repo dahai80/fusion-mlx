@@ -384,7 +384,9 @@ def test_real_content_adapter_warm_start_is_namespace_isolated(mx):
         return [object()]
 
     with patch.object(ContentCacheAdapter, "_build_cache", build_cache):
-        adapter = ContentCacheAdapter(model, block_size=4)
+        adapter = ContentCacheAdapter(
+            model, block_size=4, min_weight_bytes=0, min_prompt_tokens=0
+        )
         for block_start in (0, 4, 8):
             adapter.store_block(
                 list(range(block_start, block_start + 4)),
