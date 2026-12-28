@@ -80,3 +80,20 @@ def test_env_kill_switch(monkeypatch):
     monkeypatch.setenv("FUSION_MLX_GDN_PROJ_FUSION", "0")
     assert install_gdn_proj_fusion(layer) == 0
     assert not hasattr(layer.linear_attn, "in_proj_fused")
+
+
+def test_install_skips_mtp_wrapped_model():
+    gdn = _prep_quantized_gdn()
+    lyr = SimpleNamespace()
+    lyr.linear_attn = gdn
+    model = SimpleNamespace(
+        language_model=SimpleNamespace(),
+        model=SimpleNamespace(layers=[lyr]),
+    )
+    n = install_gdn_proj_fusion(model)
+    assert n == 0
+    assert not hasattr(gdn, "in_proj_fused")
+    assert hasattr(gdn, "in_proj_qkv")
+    assert hasattr(gdn, "in_proj_z")
+    assert hasattr(gdn, "in_proj_b")
+    assert hasattr(gdn, "in_proj_a")

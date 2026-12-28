@@ -160,6 +160,17 @@ def _patch_gdn_class():
 def install_gdn_proj_fusion(model) -> int:
     if os.environ.get(_ENV, "1") == "0":
         return 0
+    # MTP-wrapped models are incompatible with the class-level __call__
+    # patch: the mlx_lm_mtp wrapper replaces GatedDeltaNet.__call__ with
+    # its chunked version (which reads the stock in_proj_* attributes)
+    # whenever the MTP patch activates — potentially AFTER this install
+    # deleted those attributes. Any fresh prefill then crashes the engine
+    # with AttributeError: 'GatedDeltaNet' object has no attribute
+    # 'in_proj_qkv' (#2142). Serve-level A/B showed zero gain from this
+    # fusion on MTP models anyway, so skip them entirely.
+    if hasattr(model, "language_model") or hasattr(model, "mtp_forward"):
+        logger.debug("GDN proj fusion skipped: MTP/VLM-wrapped model")
+        return 0
     targets = [
         lyr.linear_attn
         for lyr in iter_gdn_layers(model)
