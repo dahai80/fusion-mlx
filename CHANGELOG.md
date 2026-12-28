@@ -7,12 +7,31 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.101
-updated: 2026-12-27
+version: 0.10.102
+updated: 2026-12-28
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## [0.10.102] - 2026-12-28 — single-instance lock, memory-aware TurboQuant, batch-decode sync removal
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Server single-instance lock (#2145): a running server holds an exclusive flock on `~/.fusion-mlx/server.lock`; a second server process fails to start instead of silently corrupting `settings.json`, and settings writes from a *marked* server are refused while another live server holds the lock (CLI writes unaffected) | on | remove the lock file between starts (stale holders are adopted automatically) |
+| TurboQuant KV auto-enable is memory-pressure aware (#2139): auto-enable stands down unless the fp16 KV footprint at full context is a meaningful fraction of available memory; explicit `model_settings.turboquant_kv_enabled` / `--kv-cache-turboquant` still win in both directions | auto-gated | set `turboquant_kv_enabled=true` explicitly |
+| TurboQuant early conversion is skipped when the process is at/above the soft memory limit (#2152): prefill stays fp16 instead of risking a jetsam kill inside the conversion spike; the decision is per-request and final | on | n/a (safety gate) |
+
+### Added
+- Server single-instance lock (#2145): `flock(LOCK_EX|LOCK_NB)` on `~/.fusion-mlx/server.lock` held for the process lifetime, acquired at the uvicorn dispatch chokepoint; stale (dead-pid) holders are adopted; settings writers refuse to run from a marked server while another live server holds the lock — closes the concurrent-server `settings.json` api_key-drift corruption window.
+- Rejected-key diagnostics (#2148): both inference and management auth rejections log `key_hash_prefix=<sha256[:8]>` of the presented key (never the raw key), so a credential-contract mismatch is diagnosable from logs alone.
+
+### Fixed
+- TurboQuant KV batch decode no longer pays one host round-trip per layer per step (#2132): `BatchTurboQuantKVCache` keeps a Python-side offset mirror read by `update_and_fetch`/`make_mask` (B>1), removing the per-layer `offset.max().item()` GPU syncs that serialized multirow steps; the B=1 fast path is unchanged.
+- Mixed-prefill decline reasons now report `turboquant` for auto-enabled TurboQuant (#2139 residual): the labeler reads the live scheduler attribute instead of the CLI flag, which stays False after auto-enable.
+- The streaming-detokenizer CI fixture tries the local HF cache first (`local_files_only=True`) before any network fetch, and the scheduler's boundary-snapshot writer thread is joined on `deep_reset` (#2143) — removes the llm-shard >600s fixture-setup hangs and the leaked per-scheduler writer threads.
 
 ## [0.10.101] - 2026-12-27 — pause-and-recompute metrics, quota acceptance (opt-in)
 
