@@ -256,10 +256,14 @@ class ContentCacheAdapter:
             self.head_dim,
         ) = self._probe(model)
         self.min_weight_bytes = int(
-            self.DEFAULT_MIN_WEIGHT_BYTES if min_weight_bytes is None else min_weight_bytes
+            self.DEFAULT_MIN_WEIGHT_BYTES
+            if min_weight_bytes is None
+            else min_weight_bytes
         )
         self.min_prompt_tokens = int(
-            self.DEFAULT_MIN_PROMPT_TOKENS if min_prompt_tokens is None else min_prompt_tokens
+            self.DEFAULT_MIN_PROMPT_TOKENS
+            if min_prompt_tokens is None
+            else min_prompt_tokens
         )
         self._weight_bytes = self._weight_bytes(model)
         self._gate_logged = False
