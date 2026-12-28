@@ -40,9 +40,7 @@ def _make_self(extract_calls: list, running, waiting=None):
         waiting=waiting if waiting is not None else [],
         _extract_calls=extract_calls,
     )
-    s._extract_boundary_snapshot = lambda uid: extract_calls.append(uid) or [
-        {"x": 1}
-    ]
+    s._extract_boundary_snapshot = lambda uid: extract_calls.append(uid) or [{"x": 1}]
     s._boundary_snapshot_skip_short_prompt = lambda request: False
     s._detect_boundary_snapshot_need = lambda: True
     s._boundary_snapshot_store = SimpleNamespace(
