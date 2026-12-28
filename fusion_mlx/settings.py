@@ -167,6 +167,10 @@ class Settings:
         return _SettingsAuthView(self)
 
     def _save_sync(self, path: Path) -> None:
+        # #2145: a non-owner server process must not rewrite settings.json.
+        from . import server_lock as _server_lock
+
+        _server_lock.assert_settings_writable()
         path.parent.mkdir(parents=True, exist_ok=True)
         # #770: when Keychain is enabled, the API key lives in the Keychain,
         # not on disk. Persist None to settings.json so no plaintext lands.
