@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format="  %(message)s")
@@ -56,6 +57,7 @@ LAYER_PIN_OVERRIDES = {
 
 def _read_pyproject():
     import tomllib
+
     with open(REPO_ROOT / "pyproject.toml", "rb") as f:
         return tomllib.load(f)
 
@@ -108,8 +110,12 @@ def _parse_git_requirements():
 def _find_wheel_python():
     # Pure-Python git deps build as py3-none-any wheels, but we still prefer a
     # 3.11 interpreter (matches the venvstacks target) and require pip.
-    candidates = [os.environ.get("WHEEL_PYTHON"), shutil.which("python3.11"),
-                  shutil.which("python3"), sys.executable]
+    candidates = [
+        os.environ.get("WHEEL_PYTHON"),
+        shutil.which("python3.11"),
+        shutil.which("python3"),
+        sys.executable,
+    ]
     for p in candidates:
         if not p or not Path(p).exists():
             continue
@@ -125,6 +131,7 @@ def _patch_wheel_metadata(whl_path, patches):
     # replacements. Used to relax over-conservative pins on git deps whose
     # declared floor is higher than the version validated in the dev .venv.
     import zipfile
+
     tmp_path = whl_path.with_suffix(".whl.tmp")
     applied = False
     with zipfile.ZipFile(whl_path, "r") as zin:
@@ -202,8 +209,16 @@ def _build_local_wheels():
         pkg = full_req.split("@")[0].strip()
         print(f"  building wheel for {pkg} ...")
         r = subprocess.run(
-            [wheel_python, "-m", "pip", "wheel", git_url,
-             "--no-deps", "-w", str(WHEELS_DIR)]
+            [
+                wheel_python,
+                "-m",
+                "pip",
+                "wheel",
+                git_url,
+                "--no-deps",
+                "-w",
+                str(WHEELS_DIR),
+            ]
         )
         if r.returncode != 0:
             print(f"  ✗ wheel build failed for {pkg}", file=sys.stderr)
@@ -263,7 +278,7 @@ def prepare_venvstacks_toml(out_path):
             emitted.add(name)
             print(f"    + {name} (transitive, git wheel)")
     req_block = "".join(lines)
-    toml = f'''# fusion-mlx venvstacks layer spec (generated from pyproject.toml).
+    toml = f"""# fusion-mlx venvstacks layer spec (generated from pyproject.toml).
 # Git deps pre-built as local wheels (venvstacks requires hashable URLs).
 # Source of truth for Python deps: pyproject.toml [project] + [grammar] + [mcp].
 
@@ -307,7 +322,7 @@ dynlib_exclude = [
 environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
-'''
+"""
     out = Path(out_path)
     out.write_text(toml)
     print(f"  + wrote {out} ({len(reqs)} requirements, {len(wheel_map)} local wheels)")
@@ -316,7 +331,7 @@ environments = [
 def generate_venvstacks_toml(out_path):
     reqs = _merge_requirements()
     req_lines = "".join(f'    "{r}",\n' for r in reqs)
-    toml = f'''# fusion-mlx venvstacks layer spec (generated from pyproject.toml).
+    toml = f"""# fusion-mlx venvstacks layer spec (generated from pyproject.toml).
 # Source of truth for Python deps: pyproject.toml [project] + [grammar] + [mcp].
 
 [[runtimes]]
@@ -340,7 +355,7 @@ platforms = [
 environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
-'''
+"""
     out = Path(out_path)
     out.write_text(toml)
     print(f"  + wrote {out} ({len(reqs)} requirements)")
@@ -367,22 +382,44 @@ def print_fingerprint():
     print(hashlib.sha256(raw.encode()).hexdigest())
 
 
+def run_with_retry(cmd, fn=subprocess.check_call, attempts=5, delay_s=15.0, **kwargs):
+    # venvstacks steps hit pbs_installer downloads with a hardcoded short
+    # httpx timeout; the runner proxy intermittently stalls them. Retry
+    # transient failures instead of failing the whole DMG build.
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn(cmd, **kwargs)
+        except subprocess.CalledProcessError as exc:
+            if attempt == attempts:
+                logging.error("command failed after %d attempts: %s", attempts, cmd)
+                raise
+            logging.warning(
+                "command failed (attempt %d/%d), retrying in %ss: %s",
+                attempt,
+                attempts,
+                delay_s,
+                cmd,
+            )
+            time.sleep(delay_s)
+    raise subprocess.CalledProcessError(1, cmd)
+
+
 def venvstacks_only():
     logging.info("Step 1/5: generating venvstacks.toml …")
     toml_path = SCRIPT_DIR / "venvstacks.toml"
     prepare_venvstacks_toml(str(toml_path))
     logging.info("Step 2/5: venvstacks lock (refresh stale layer locks) …")
-    subprocess.check_call(
+    run_with_retry(
         ["venvstacks", "lock", "--if-needed", str(toml_path)],
         cwd=str(SCRIPT_DIR),
     )
     logging.info("Step 3/5: venvstacks build …")
-    subprocess.check_call(
+    run_with_retry(
         ["venvstacks", "build", str(toml_path)],
         cwd=str(SCRIPT_DIR),
     )
     logging.info("Step 4/5: venvstacks local-export …")
-    subprocess.check_call(
+    run_with_retry(
         ["venvstacks", "local-export", str(toml_path)],
         cwd=str(SCRIPT_DIR),
     )
@@ -393,17 +430,22 @@ def venvstacks_only():
     logging.info("Step 5/5: writing fingerprint …")
     fp = _read_layer_requirements()
     raw = json.dumps(fp, sort_keys=True)
-    (export_dir / ".fingerprint").write_text(hashlib.sha256(raw.encode()).hexdigest() + "\n")
+    (export_dir / ".fingerprint").write_text(
+        hashlib.sha256(raw.encode()).hexdigest() + "\n"
+    )
     print(f"  ✓ venvstacks export ready at {export_dir}")
 
 
 def main():
     args = sys.argv[1:]
     if not args:
-        print("usage: build.py --prepare-venvstacks <out> | "
-              "--generate-venvstacks-toml <out> | "
-              "--venvstacks-only | "
-              "--write-engine-commits <dir> | --print-fingerprint", file=sys.stderr)
+        print(
+            "usage: build.py --prepare-venvstacks <out> | "
+            "--generate-venvstacks-toml <out> | "
+            "--venvstacks-only | "
+            "--write-engine-commits <dir> | --print-fingerprint",
+            file=sys.stderr,
+        )
         sys.exit(2)
     cmd = args[0]
     if cmd == "--prepare-venvstacks" and len(args) == 2:
