@@ -943,7 +943,13 @@ def _mixed_decline_reason(self) -> str | None:
         return "vlm_mtp"
     if self.config.spec_decode != "none":
         return f"spec_decode={self.config.spec_decode}"
-    if self.config.kv_cache_turboquant:
+    if isinstance(getattr(self, "_turboquant_kv_bits", None), (int, float)) or (
+        self.config.kv_cache_turboquant
+    ):
+        # Live attr first: auto-enabled TurboQuant (#2139) never sets the
+        # CLI flag, so a config-only check made this decline reason
+        # unfireable for auto-enabled runs. Numeric isinstance guard keeps
+        # MagicMock auto-attributes (test fakes) from reading as enabled.
         return "turboquant"
     return None
 
