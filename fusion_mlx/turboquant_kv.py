@@ -571,7 +571,33 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
             self.offset = mx.array([-l for l in left_padding])
         else:
             self.offset = -left_padding[0]
+        # #2132: Python-side mirror of the per-request offsets. The device
+        # offset needs .max().item() to yield an int (one GPU sync per call),
+        # and update_and_fetch/make_mask run once per layer per decode step —
+        # with B>1 that serialized the whole batch on a host round-trip every
+        # layer every step. The mirror is updated alongside every offset
+        # mutation; _offset_max_py() self-heals from external drift.
+        self._offset_py: list[int] = (
+            [-l for l in left_padding] if self._batch_size > 1 else []
+        )
         self._right_padding = None
+
+    # ---- offset mirror helpers (#2132) --------------------------------------
+
+    def _sync_offset_mirror(self):
+        # Rebuild from device state (external offset assignment, state
+        # restore). Costs one host round-trip, so it is the exception path.
+        self._offset_py = [int(v) for v in self.offset.tolist()]
+
+    def _offset_max_py(self) -> int:
+        arr = self.offset
+        if not isinstance(arr, mx.array):
+            return int(arr)
+        if arr.shape[0] != len(self._offset_py):
+            # Length drift = external offset assignment or state restore
+            # the mirror was not told about. One host round-trip to resync.
+            self._sync_offset_mirror()
+        return max(self._offset_py)
 
     # ---- update_and_fetch override for B>1 only ----------------------------
 
@@ -581,9 +607,10 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
             return super().update_and_fetch(keys, values)
         # B>1: track per-request offset separately from state offset
         T_new = keys.shape[2]
-        # Use int offset for state management
-        int_offset = self.offset.max().item()
+        # Use int offset for state management (Python mirror, no GPU sync)
+        int_offset = self._offset_max_py()
         self.offset += T_new
+        self._offset_py = [o + T_new for o in self._offset_py]
         saved_offset = self.offset
         self.offset = int_offset
         result = super().update_and_fetch(keys, values)
@@ -624,7 +651,7 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
         # hand-rolled term compared each request's sequence length (offset)
         # against the column index, which masked out valid left-padded tokens —
         # so left-padded requests attended to ~nothing and decoded garbage.
-        phys = offset.max().item()
+        phys = self._offset_max_py()
         return create_causal_mask(
             N, offset=phys, window_size=window_size, left_padding=self.left_padding
         )
@@ -641,7 +668,9 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
 
     def _ensure_array_offset(self):
         if isinstance(self.offset, int):
-            self.offset = mx.array([self.offset])
+            off = int(self.offset)
+            self.offset = mx.array([off])
+            self._offset_py = [off]
 
     def prepare(self, *, left_padding=None, lengths=None, right_padding=None):
         if left_padding is not None:
@@ -651,6 +680,8 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
                 )
             left_padding = mx.array(left_padding)
             self.left_padding += left_padding
+            lp = [int(p) for p in left_padding]
+            self._offset_py = [o - p for o, p in zip(self._offset_py, lp)]
             self.offset -= (
                 left_padding
                 if isinstance(self.offset, mx.array)
@@ -670,6 +701,10 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
             self.keys = self.key_codec.quantize(k_rolled)
             self.values = self.value_codec.quantize(v_rolled)
             mx.eval(self.keys, self.values)
+        if isinstance(self.offset, mx.array):
+            self._offset_py = [
+                o - int(p) for o, p in zip(self._offset_py, self._right_padding)
+            ]
         self.offset -= (
             padding if isinstance(self.offset, mx.array) else padding[0].item()
         )
@@ -682,6 +717,7 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
             self.keys = _filter_state(self.keys, batch_indices)
             self.values = _filter_state(self.values, batch_indices)
         self.offset = self.offset[batch_indices]
+        self._offset_py = [self._offset_py[int(i)] for i in batch_indices]
         self.left_padding = self.left_padding[batch_indices]
         self._cached_state = None
         self._cached_state_offset = -1
@@ -694,7 +730,7 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
             )
         self._ensure_array_offset()
         other._ensure_array_offset()
-        max_off = max(self.offset.max().item(), other.offset.max().item())
+        max_off = max(self._offset_max_py(), other._offset_max_py())
         # Use the underlying int offset (total tokens) for state operations
         s_idx = _state_length(self.keys) if self.keys is not None else 0
         o_idx = _state_length(other.keys) if other.keys is not None else 0
@@ -731,6 +767,7 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
             self.values = o_vs
 
         self.offset = mx.concatenate([s_off, o_off])
+        self._offset_py = list(self._offset_py) + list(other._offset_py)
         self.left_padding = mx.concatenate([s_lp, o_lp])
         # Parent's offset is used for state length — set to max
         # (state property uses self.offset for slicing)
@@ -743,11 +780,15 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
 
     def extract(self, idx: int) -> TurboQuantKVCache:
         padding = self.left_padding[idx].item()
-        total = (
-            self.offset[idx].item()
-            if isinstance(self.offset, mx.array)
-            else self.offset
-        )
+        if isinstance(self.offset, mx.array) and len(self._offset_py) == (
+            self.offset.shape[0]
+        ):
+            # #2132: mirror read avoids the per-request .item() sync.
+            total = int(self._offset_py[idx])
+        elif isinstance(self.offset, mx.array):
+            total = int(self.offset[idx].item())
+        else:
+            total = self.offset
         end = padding + total
 
         # Preserve the concrete subclass: BatchGenerator.extract_cache
@@ -848,6 +889,8 @@ class BatchTurboQuantKVCache(TurboQuantKVCache):
             mx.eval(batch.keys, batch.values)
 
         batch.offset += max_length
+        # Keep the #2132 Python mirror in lockstep with the device offset.
+        batch._offset_py = [o + max_length for o in batch._offset_py]
         return batch
 
 
