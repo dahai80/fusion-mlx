@@ -21,6 +21,7 @@ from .exceptions import PrefillMemoryExceededError
 from .model_registry import get_registry
 from .output_collector import RequestOutputCollector, RequestStreamState
 from .request import Request, RequestOutput, SamplingParams, queue_wait_seconds
+from .runtime.perf_workgroup import step_workgroup
 from .utils.compile_cache import (
     clear_thread_compile_cache,
     compile_cache_clear_available,
@@ -1809,7 +1810,11 @@ class EngineCore:
         # G2: heartbeat so the watchdog knows the worker is alive.
         self._touch_heartbeat()
         max_steps = self.config.decode_burst_max_steps
-        outputs = [self.scheduler.step()]
+        # macOS P-core scheduling hint (W5 4-conc load-sensitivity axis):
+        # rapid-mlx measured this as the main defense of per-step latency
+        # against machine load; scheduling-only, outputs unaffected.
+        with step_workgroup.interval():
+            outputs = [self.scheduler.step()]
         if max_steps <= 1:
             return outputs
         if not self._burst_ttft_flush_enabled():
@@ -1869,7 +1874,8 @@ class EngineCore:
             # next _step_burst call will re-trigger the error so the
             # circuit breaker can handle it normally.
             try:
-                outputs.append(self.scheduler.step())
+                with step_workgroup.interval():
+                    outputs.append(self.scheduler.step())
             except Exception:
                 logger.warning(
                     "_step_burst: step %d failed, returning %d partial outputs",
