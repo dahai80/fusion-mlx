@@ -1668,6 +1668,25 @@ def _maybe_early_tq_convert(self, state: _PrefillState) -> None:
         # quantized, or a pure ArraysCache model) - final decision.
         state._tq_early_converted = True
         return
+    # #2152: the conversion materializes the full first-chunk fp16 KV and
+    # quantizes it with a 10-20x transient peak, all inside one scheduler
+    # step with no memory probe between the last chunk-end check and the
+    # spike. At/above the soft limit that peak crosses the hard ceiling and
+    # macOS jetsam SIGKILLs the process with no log trace. Skip instead —
+    # decode continues fp16 under the existing reject + throttle regime.
+    if getattr(self, "_memory_limit_bytes", 0) > 0:
+        current = max(mx.get_active_memory(), get_phys_footprint())
+        if current >= self._memory_limit_bytes:
+            state._tq_early_converted = True
+            logger.warning(
+                "TurboQuant: early conversion skipped for %s - memory "
+                "%.1fGB at/above soft limit %.1fGB; prefill stays fp16 "
+                "(#2152)",
+                state.request.request_id,
+                current / 1024**3,
+                self._memory_limit_bytes / 1024**3,
+            )
+            return
     state._tq_early_converted = True
     try:
         from . import sched_cache as _sched_cache_mod
