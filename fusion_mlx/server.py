@@ -2363,12 +2363,32 @@ class Server:
 
     def run(self):
         """Start the server using uvicorn."""
+        from pathlib import Path
+
         from ._cli_base import (
             _cleanup_uds_socket,
             _prepare_uds_socket,
             _uds_path_from_host,
         )
+        from .instance_lock import acquire, release
 
+        # #2145: single-instance lock — refuse to start a second live server
+        # (orphans from restarts corrupt settings.json auth.api_key). The
+        # lock lives next to settings.json so the write guard sees it.
+        lock_fd = acquire(Path.home() / ".fusion-mlx" / "server.lock")
+        if lock_fd is None:
+            logger.error(
+                "another fusion-mlx-server instance already holds "
+                "~/.fusion-mlx/server.lock — refusing to start a second "
+                "instance (#2145)"
+            )
+            raise SystemExit(1)
+        try:
+            self._run_uvicorn(_prepare_uds_socket, _cleanup_uds_socket, _uds_path_from_host)
+        finally:
+            release(lock_fd)
+
+    def _run_uvicorn(self, _prepare_uds_socket, _cleanup_uds_socket, _uds_path_from_host):
         uds_path = _uds_path_from_host(self.config.host)
         if uds_path is not None:
             uds_fd = _prepare_uds_socket(uds_path)

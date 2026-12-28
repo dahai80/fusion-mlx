@@ -167,6 +167,11 @@ class Settings:
         return _SettingsAuthView(self)
 
     def _save_sync(self, path: Path) -> None:
+        # #2145: single-instance guard — an orphaned second server process
+        # must never rewrite settings.json under the listener.
+        from .instance_lock import guard_settings_write
+
+        guard_settings_write(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         # #770: when Keychain is enabled, the API key lives in the Keychain,
         # not on disk. Persist None to settings.json so no plaintext lands.
