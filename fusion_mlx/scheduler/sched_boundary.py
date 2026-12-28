@@ -364,6 +364,30 @@ def _maybe_capture_boundary_snapshot(self, request: Request, uid: int) -> None:
     ):
         return
 
+    # #2162: capture runs inline on the inference thread — the
+    # mx.synchronize drain plus the extract_cache deep copy monopolize the
+    # generation loop for tens of seconds on long prompts, starving
+    # concurrent decode streams until clients cancel (fusion-eval#131:
+    # boundary_capture_extract=24.7s + boundary_capture_sync=33.5s for one
+    # 56k-prompt request while sibling streams idled). Stand down while
+    # other requests are active or queued; the next boundary reached
+    # without contention captures instead.
+    running = getattr(self, "running", None)
+    waiting = getattr(self, "waiting", None)
+    n_running = len(running) if running else 0
+    n_waiting = len(waiting) if waiting else 0
+    if n_running > 1 or n_waiting > 0:
+        logger.debug(
+            "Boundary snapshot deferred for %s at %d tokens: %d running / "
+            "%d waiting — inline capture would stall the generation loop "
+            "(#2162)",
+            request.request_id,
+            total_tokens,
+            n_running,
+            n_waiting,
+        )
+        return
+
     if not self._detect_boundary_snapshot_need():
         return
 

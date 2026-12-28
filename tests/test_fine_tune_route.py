@@ -233,10 +233,29 @@ class TestAdapterEndpoints:
 
 
 class TestAdapterServeEndpoints:
+    @staticmethod
+    def _isolated_registry(mock_pool, mock_service, tmp_adapter_dir):
+        # The route module keeps a process-global MultiLoRARegistry wired by
+        # set_fine_tune_context and defaults it to ~/.fusion-mlx, so entries
+        # leak across tests (and onto the real home dir). Serve/unload now
+        # run through the lifecycle registry, so each test gets a fresh
+        # registry bound to its tmp dir.
+        from fusion_mlx.adapter.multi_lora import MultiLoRARegistry
+        from fusion_mlx.admin.fine_tune_route import set_fine_tune_context
+
+        registry = MultiLoRARegistry(str(tmp_adapter_dir / "registry.jsonl"))
+        set_fine_tune_context(mock_pool, mock_service, adapter_registry=registry)
+        return registry
+
     def test_serve_adapter(self, client, mock_service, mock_pool, tmp_adapter_dir):
         adapter_dir = tmp_adapter_dir / "qwen3" / "my-lora"
         adapter_dir.mkdir(parents=True)
         (adapter_dir / "adapters.safetensors").write_bytes(b"\x00")
+        # Multi-LoRA mount fails closed when the base model is not loaded
+        # (multi_lora.mount guard); serve requires an existing pool entry
+        # for the base model.
+        mock_pool.get_entry = MagicMock(return_value=MagicMock())
+        self._isolated_registry(mock_pool, mock_service, tmp_adapter_dir)
         resp = client.post("/api/fine-tune/adapters/qwen3/my-lora/serve")
         assert resp.status_code == 200
         data = resp.json()
@@ -250,9 +269,12 @@ class TestAdapterServeEndpoints:
         adapter_dir = tmp_adapter_dir / "qwen3" / "my-lora"
         adapter_dir.mkdir(parents=True)
         (adapter_dir / "adapters.safetensors").write_bytes(b"\x00")
-        mock_entry = MagicMock()
-        mock_entry.engine = MagicMock()
-        mock_pool.get_entry.return_value = mock_entry
+        mock_pool.get_entry = MagicMock(return_value=MagicMock())
+        self._isolated_registry(mock_pool, mock_service, tmp_adapter_dir)
+        # The registry lifecycle path only unloads a mounted adapter: mount
+        # it through the serve endpoint first.
+        mounted = client.post("/api/fine-tune/adapters/qwen3/my-lora/serve")
+        assert mounted.status_code == 200, mounted.text
         resp = client.post("/api/fine-tune/adapters/qwen3/my-lora/unload")
         assert resp.status_code == 200
 
@@ -276,6 +298,8 @@ class TestAdapterServeEndpoints:
         )
         adapter_dir.mkdir(parents=True)
         (adapter_dir / "adapters.safetensors").write_bytes(b"\x00")
+        mock_pool.get_entry = MagicMock(return_value=MagicMock())
+        self._isolated_registry(mock_pool, mock_service, tmp_adapter_dir)
         resp = client.post(
             "/api/fine-tune/adapters/mlx-community/Qwen3.5-4B-MLX-4bit/sft-1/serve"
         )
@@ -292,9 +316,14 @@ class TestAdapterServeEndpoints:
         )
         adapter_dir.mkdir(parents=True)
         (adapter_dir / "adapters.safetensors").write_bytes(b"\x00")
-        mock_entry = MagicMock()
-        mock_entry.engine = MagicMock()
-        mock_pool.get_entry.return_value = mock_entry
+        mock_pool.get_entry = MagicMock(return_value=MagicMock())
+        self._isolated_registry(mock_pool, mock_service, tmp_adapter_dir)
+        # Mount through the serve endpoint first — the registry lifecycle
+        # path only unloads a mounted adapter.
+        mounted = client.post(
+            "/api/fine-tune/adapters/mlx-community/Qwen3.5-4B-MLX-4bit/sft-1/serve"
+        )
+        assert mounted.status_code == 200, mounted.text
         resp = client.post(
             "/api/fine-tune/adapters/mlx-community/Qwen3.5-4B-MLX-4bit/sft-1/unload"
         )

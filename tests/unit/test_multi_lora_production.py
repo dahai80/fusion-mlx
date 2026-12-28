@@ -1034,3 +1034,36 @@ async def test_reconcile_remount_false_defers_engine_load(registry, adapter_path
     # Explicit remount on demand still works afterwards.
     await reloaded.reconcile(restarted_pool, remount=True)
     assert restarted_pool.mounts == [("base", adapter_path)]
+
+
+async def test_mount_idempotent_for_legacy_migrated_entry(registry, adapter_path):
+    # #2162 follow-up: _migrate_legacy_adapters pre-registers on-disk
+    # adapters at registry init; a later serve_adapter mount of the same
+    # (base_model, adapter_path) must be an idempotent no-op that still
+    # ensures the engine, not a duplicate-registration failure. Observed:
+    # POST /api/fine-tune/adapters/.../serve returned 404 "already
+    # registered" for every legacy-migrated adapter.
+    pool = FakePool()
+    migrated = registry.register("canary", adapter_path, "base")
+    entry = await registry.mount(pool, "canary", adapter_path, "base")
+    assert entry is migrated
+    assert pool.mounts == [("base", adapter_path)]
+    assert registry.get("canary") is migrated
+
+
+async def test_mount_still_rejects_conflicting_duplicate(registry, adapter_path):
+    # A same-id entry pointing elsewhere stays a hard error — the operator
+    # asked to mount a different adapter under a taken id.
+    other = tmp_subdir(adapter_path)
+    registry.register("canary", other, "base")
+    with pytest.raises(ValueError, match="already registered"):
+        await registry.mount(FakePool(), "canary", adapter_path, "base")
+
+
+def tmp_subdir(adapter_path: str) -> str:
+    from pathlib import Path
+
+    sibling = Path(adapter_path).parent / "other"
+    sibling.mkdir()
+    (sibling / "adapters.safetensors").write_bytes(b"weights")
+    return str(sibling)
