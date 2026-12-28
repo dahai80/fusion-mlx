@@ -298,8 +298,23 @@ class MultiLoRARegistry:
                 raise ValueError(f"adapter path or weights missing: {adapter_path}")
             if pool.get_entry(base_model) is None:
                 raise ValueError(f"base model not loaded: {base_model}")
-            if adapter_id in self._entries:
-                raise ValueError(f"adapter {adapter_id} already registered")
+            existing = self._entries.get(adapter_id)
+            if existing is not None:
+                if (
+                    existing.state == AdapterState.RETIRED
+                    or existing.base_model != base_model
+                    or existing.adapter_path != real_path
+                ):
+                    raise ValueError(f"adapter {adapter_id} already registered")
+                # #2162: _migrate_legacy_adapters pre-registers on-disk
+                # adapters at registry init; re-mounting the identical
+                # (base_model, adapter_path) is an idempotent no-op that
+                # still ensures the engine — raising here made POST
+                # .../serve return 404 for every legacy-migrated adapter.
+                # A RETIRED entry still needs explicit re-registration.
+                await pool.get_engine(base_model, adapter_path=real_path)
+                logger.info("multi-lora-registry: mount idempotent for %s", adapter_id)
+                return existing
             entry = LoRAEntry(adapter_id, real_path, base_model)
             self._entries[adapter_id] = entry
             try:
