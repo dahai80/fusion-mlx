@@ -312,10 +312,25 @@ def _patch_gated_delta_net(q35: Any) -> None:
         if self.sharding_group is not None:
             inputs = sum_gradients(self.sharding_group)(inputs)
 
-        qkv = self.in_proj_qkv(inputs)
-        z = self.in_proj_z(inputs).reshape(B, S, self.num_v_heads, self.head_v_dim)
-        b = self.in_proj_b(inputs)
-        a = self.in_proj_a(inputs)
+        # GDN in-proj fusion (#2141) may have replaced the four stock
+        # projections with a single fused quantized matmul and deleted the
+        # stock attributes. Handle both layouts so the MTP class patch and
+        # the fusion patch can coexist regardless of activation order.
+        fused = getattr(self, "in_proj_fused", None)
+        if fused is not None:
+            qkvzba = fused(inputs)
+            k2 = self.key_dim * 2
+            qkv = qkvzba[..., :k2]
+            z = qkvzba[..., k2 : k2 + self.value_dim].reshape(
+                B, S, self.num_v_heads, self.head_v_dim
+            )
+            b = qkvzba[..., k2 + self.value_dim : -self.num_v_heads]
+            a = qkvzba[..., -self.num_v_heads :]
+        else:
+            qkv = self.in_proj_qkv(inputs)
+            z = self.in_proj_z(inputs).reshape(B, S, self.num_v_heads, self.head_v_dim)
+            b = self.in_proj_b(inputs)
+            a = self.in_proj_a(inputs)
 
         if cache is not None and cache[0] is not None:
             conv_state = cache[0]
