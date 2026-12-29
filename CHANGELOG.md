@@ -16,6 +16,8 @@ source_of_truth:
 
 ## Unreleased
 
+- Count the first scheduler step against the decode burst budget so a slow prefill no longer gets a fresh budget to delay active streams (#2174).
+
 - Batched text chat accepts an optional versioned `kv_branch` eviction hint for private memory-only full KV caches. Set `FUSION_MLX_BRANCH_RETENTION=0` to restore LRU; omit the hint to restore response caching. Non-streaming batched generation now passes the resolved tenant to the core as streaming already does.
 - `FUSION_MLX_BATCH_BF16_STORE=1` batches storage views for plain BF16 KV pairs in memory-only hot stores. Unset it to restore per-tensor extraction.
 

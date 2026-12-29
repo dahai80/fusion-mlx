@@ -1810,6 +1810,8 @@ class EngineCore:
         # G2: heartbeat so the watchdog knows the worker is alive.
         self._touch_heartbeat()
         max_steps = self.config.decode_burst_max_steps
+        # A single prefill step can already consume the entire burst budget.
+        started = time.monotonic()
         # macOS P-core scheduling hint (W5 4-conc load-sensitivity axis):
         # rapid-mlx measured this as the main defense of per-step latency
         # against machine load; scheduling-only, outputs unaffected.
@@ -1818,7 +1820,7 @@ class EngineCore:
         if max_steps <= 1:
             return outputs
         if not self._burst_ttft_flush_enabled():
-            return self._burst_extend(outputs, max_steps)
+            return self._burst_extend(outputs, max_steps, started)
         # TTFT flush (#1879 first-burst finding): a burst holds its outputs
         # on the executor thread until all max_steps run or the budget
         # elapses, so a request's first token waits (burst-1) extra decode
@@ -1828,7 +1830,7 @@ class EngineCore:
         # throughput.
         if self._burst_has_first_token(outputs[-1]):
             return outputs
-        return self._burst_extend(outputs, max_steps)
+        return self._burst_extend(outputs, max_steps, started)
 
     def _burst_ttft_flush_enabled(self) -> bool:
         return os.environ.get("FUSION_DECODE_BURST_TTFT_FLUSH", "1") not in (
@@ -1846,7 +1848,7 @@ class EngineCore:
                 return True
         return False
 
-    def _burst_extend(self, outputs: list, max_steps: int) -> list:
+    def _burst_extend(self, outputs: list, max_steps: int, started: float) -> list:
         running = getattr(self.scheduler, "running", None)
         single = running is None or len(running) <= 1
         budget = (
@@ -1856,7 +1858,7 @@ class EngineCore:
         )
         if budget <= 0:
             return outputs
-        deadline = time.monotonic() + budget
+        deadline = started + budget
         while len(outputs) < max_steps:
             last = outputs[-1]
             if (

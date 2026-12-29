@@ -1295,6 +1295,39 @@ class TestStepBurst:
         finally:
             engine.close()
 
+    @pytest.mark.parametrize("flush", ["0", "1"])
+    @pytest.mark.parametrize("step_ms, expected", [(712, 1), (100, 1), (30, 4)])
+    def test_first_step_consumes_burst_budget(
+        self, mock_model, mock_tokenizer, monkeypatch, flush, step_ms, expected
+    ):
+        monkeypatch.setenv("FUSION_DECODE_BURST_TTFT_FLUSH", flush)
+        engine = self._make_engine(mock_model, mock_tokenizer, max_steps=16, budget=0.1)
+        try:
+            engine.config.decode_burst_budget_single_s = 0.5
+            engine.scheduler.running = {"a": object(), "b": object()}
+            engine.scheduler.has_requests = MagicMock(return_value=True)
+            elapsed_ms = 0
+
+            def step():
+                nonlocal elapsed_ms
+                elapsed_ms += step_ms
+                return _make_step_output(
+                    outputs=[
+                        RequestOutput(
+                            request_id="a", completion_tokens=3, new_token_ids=[1]
+                        )
+                    ]
+                )
+
+            engine.scheduler.step = step
+            with patch("fusion_mlx.engine_core.time") as clock:
+                clock.monotonic.side_effect = lambda: elapsed_ms / 1000
+                outputs = engine._step_burst()
+            assert len(outputs) == expected
+            assert elapsed_ms == expected * step_ms
+        finally:
+            engine.close()
+
     def test_budget_zero_disables_bursting(self, mock_model, mock_tokenizer):
         engine = self._make_engine(mock_model, mock_tokenizer, max_steps=8, budget=0.0)
         try:
