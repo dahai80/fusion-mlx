@@ -516,6 +516,18 @@ def _serve_from_model_dir(args):
         if _blk_tier > 0:
             _sched.paged_cache_block_size = _blk_tier
             _sched.paged_cache_block_size_override = _blk_tier
+        # #2169: resident KV byte budget; env wins over settings.json
+        _kv_budget_raw = os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "").strip()
+        if not _kv_budget_raw:
+            _kv_budget_raw = str(cache_sj.get("resident_kv_budget_bytes") or "").strip()
+        if _kv_budget_raw:
+            try:
+                _sched.resident_kv_budget_bytes = int(float(_kv_budget_raw))
+            except ValueError:
+                logger.warning(
+                    "cache settings: ignoring invalid resident_kv_budget_bytes=%r",
+                    _kv_budget_raw,
+                )
         logger.info(
             "cache settings applied from settings.json: ssd_dir=%s "
             "hot_cache_max=%s hot_cache_only=%s initial_blocks=%s "
