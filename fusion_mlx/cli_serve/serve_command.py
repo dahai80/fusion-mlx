@@ -41,6 +41,36 @@ logger = logging.getLogger(__name__)
 
 
 def _apply_settings_cache_section(scheduler_config, settings_dir: str | None) -> bool:
+    # #2169: resident KV byte budget, applied before the section handling so
+    # it works whether or not settings.json has a cache section. env wins.
+    _kv_budget_raw = str(os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "")).strip()
+    if not _kv_budget_raw:
+        try:
+            _kv_budget_raw = str(
+                (_load_settings_cache_section(settings_dir) or {}).get(
+                    "resident_kv_budget_bytes"
+                )
+                or ""
+            ).strip()
+        except Exception:
+            _kv_budget_raw = ""
+    if _kv_budget_raw:
+        try:
+            scheduler_config.resident_kv_budget_bytes = int(float(_kv_budget_raw))
+            logger.info(
+                "cache settings: resident_kv_budget_bytes=%d (source=%s)",
+                scheduler_config.resident_kv_budget_bytes,
+                (
+                    "env"
+                    if str(os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "")).strip()
+                    else "settings"
+                ),
+            )
+        except ValueError:
+            logger.warning(
+                "cache settings: ignoring invalid resident_kv_budget_bytes=%r",
+                _kv_budget_raw,
+            )
     # #1288: the single-model serve path never read the settings.json cache
     # section (only --model-dir did, via config_resolve) — prod booted the
     # 1GiB in-memory LRU (hot_cache_only, no SSD dir) while settings.json

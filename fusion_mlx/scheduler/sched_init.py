@@ -385,6 +385,24 @@ def __init__(
         else:
             max_blocks = self._calculate_max_blocks()
 
+        budget = getattr(self.config, "resident_kv_budget_bytes", 0)
+        if budget > 0:
+            bytes_per_token = _kv_bytes_per_token(model)
+            if bytes_per_token > 0:
+                budget_blocks = max(
+                    1, budget // (bytes_per_token * self.config.paged_cache_block_size)
+                )
+                if max_blocks > budget_blocks:
+                    logger.info(
+                        "resident_kv_budget: clamping max_cache_blocks %d -> %d "
+                        "(budget=%d bytes, bytes_per_token=%d)",
+                        max_blocks,
+                        budget_blocks,
+                        budget,
+                        bytes_per_token,
+                    )
+                    max_blocks = budget_blocks
+
         # Initialize paged cache manager for block metadata
         adapter_cache_identity = getattr(self.config, "adapter_cache_identity", "")
         if adapter_cache_identity:
@@ -788,6 +806,35 @@ def _model_context_length(model: Any) -> int | None:
         if ctx > 0:
             return ctx
     return None
+
+
+def _kv_bytes_per_token(model: Any) -> int:
+    # #2169: per-token KV bytes for the primary text stack, used to clamp
+    # resident prefix-cache capacity to a byte budget. Returns 0 when the
+    # shape cannot be derived (caller falls back to legacy behavior).
+    try:
+        import mlx.core as mx
+
+        holder = getattr(model, "model", model)
+        cfg = getattr(holder, "config", None) or getattr(model, "config", None)
+        text_cfg = getattr(cfg, "text_config", None) or cfg
+        n_layers = int(getattr(text_cfg, "num_hidden_layers", 0) or 0)
+        n_kv = int(
+            getattr(text_cfg, "num_key_value_heads", 0)
+            or getattr(text_cfg, "num_attention_heads", 0)
+            or 0
+        )
+        head_dim = int(
+            getattr(text_cfg, "head_dim", 0)
+            or (getattr(text_cfg, "hidden_size", 0) or 0) // max(1, n_kv)
+        )
+        if not (n_layers and n_kv and head_dim):
+            return 0
+        dtype_size = int(getattr(mx.bfloat16, "size", 2))
+        return 2 * n_kv * head_dim * n_layers * dtype_size
+    except Exception:
+        logger.debug("kv_bytes_per_token derivation failed", exc_info=True)
+        return 0
 
 
 def _effective_max_blocks(configured: int, model: Any, block_size: int) -> int:

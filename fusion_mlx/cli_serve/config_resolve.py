@@ -493,6 +493,28 @@ def _serve_from_model_dir(args):
     # reconstruct it — cache hit logged, then "paged cache reconstruction
     # failed" and a full re-prefill (cached_tokens=0).
     cache_sj = _load_settings_cache_section(getattr(config, "settings_dir", None))
+    # #2169: resident KV byte budget; env wins over settings.json. Read
+    # unconditionally — must work when settings.json has no cache section.
+    _kv_budget_raw = os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "").strip()
+    if not _kv_budget_raw:
+        _kv_budget_raw = str(cache_sj.get("resident_kv_budget_bytes") or "").strip()
+    if _kv_budget_raw:
+        try:
+            _sched.resident_kv_budget_bytes = int(float(_kv_budget_raw))
+            logger.info(
+                "cache settings: resident_kv_budget_bytes=%d (source=%s)",
+                _sched.resident_kv_budget_bytes,
+                (
+                    "env"
+                    if os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "").strip()
+                    else "settings"
+                ),
+            )
+        except ValueError:
+            logger.warning(
+                "cache settings: ignoring invalid resident_kv_budget_bytes=%r",
+                _kv_budget_raw,
+            )
     if cache_sj:
         _ssd_dir = cache_sj.get("paged_ssd_cache_dir") or cache_sj.get("ssd_cache_dir")
         if _ssd_dir:

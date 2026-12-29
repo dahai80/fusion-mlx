@@ -165,6 +165,13 @@ class SchedulerConfig:
     # (#1545 P2-3 downshift: sub-2048 prompts reuse zero 2048-blocks).
     paged_cache_block_size_override: int = 0
     max_cache_blocks: int = 1000
+    # #2169: hard cap on resident prefix-cache KV bytes. 0 = derive from
+    # context coverage (legacy behavior). When set (env
+    # FUSION_MLX_RESIDENT_KV_BUDGET or settings.json
+    # cache.resident_kv_budget_bytes), both the automatic context-coverage
+    # raise and the configured max_cache_blocks are clamped so
+    # blocks * block_size * bytes_per_token stays within budget.
+    resident_kv_budget_bytes: int = 0
 
     # MTP (Multi-Token Prediction)
     enable_mtp: bool = False
