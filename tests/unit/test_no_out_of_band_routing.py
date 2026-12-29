@@ -741,6 +741,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # is the RAM fraction. Pure memory-capacity knobs, never routing.
         "FUSION_MLX_CACHE_LIMIT_MAX_GB",
         "FUSION_MLX_CACHE_LIMIT_MAX_FRACTION",
+        # Resident KV byte budget (scheduler/sched_init.py, #2169). Caps the
+        # paged KV cache above the block-count limit so long-context churn
+        # cannot grow the footprint unboundedly. Pure memory-capacity knob,
+        # never routing.
+        "FUSION_MLX_RESIDENT_KV_BUDGET",
         # AWSD Phase A: MTP chain-of-K depth (patches/mlx_lm_mtp/
         # batch_generator.py). K>=2 extends the MTP verify cycle to draft
         # K tokens serially + verify K+1 in one backbone forward. Pure
