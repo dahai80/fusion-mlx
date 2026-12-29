@@ -9,12 +9,12 @@ class _FakeKV:
     pass
 
 
-def _make_state():
+def _make_state(monkeypatch):
     import mlx_lm.models.cache as lm_cache
 
     # The function's convertible check does isinstance against mlx_lm's
     # KVCache; patch the class so a plain sentinel passes it.
-    lm_cache.KVCache = _FakeKV
+    monkeypatch.setattr(lm_cache, "KVCache", _FakeKV)
     return SimpleNamespace(
         cache=[_FakeKV()],
         request=SimpleNamespace(request_id="r1"),
@@ -58,7 +58,7 @@ def test_early_convert_skipped_at_soft_limit(monkeypatch, caplog):
     s, calls = _make_sched(
         monkeypatch, active_bytes=100, limit_bytes=100, hard_bytes=150
     )
-    state = _make_state()
+    state = _make_state(monkeypatch)
     with caplog.at_level("WARNING"):
         sched_batch._maybe_early_tq_convert(s, state)
     assert state._tq_early_converted is True
@@ -71,7 +71,7 @@ def test_early_convert_proceeds_below_limit(monkeypatch):
     s, calls = _make_sched(
         monkeypatch, active_bytes=50, limit_bytes=100, hard_bytes=150
     )
-    state = _make_state()
+    state = _make_state(monkeypatch)
     sched_batch._maybe_early_tq_convert(s, state)
     assert state._tq_early_converted is True
     assert calls["convert"] == 1
@@ -83,6 +83,6 @@ def test_early_convert_runs_when_no_limit_configured(monkeypatch):
     # memory_limit_bytes=0 means "no limit configured" - the gate must not
     # block conversion for operators who disabled the memory guard.
     s, calls = _make_sched(monkeypatch, active_bytes=0, limit_bytes=0, hard_bytes=0)
-    state = _make_state()
+    state = _make_state(monkeypatch)
     sched_batch._maybe_early_tq_convert(s, state)
     assert calls["convert"] == 1
