@@ -1049,6 +1049,10 @@ class PagedSSDCacheManager:
             "ssd_inline_write_fallbacks": 0,
         }
 
+        self._branch_leases: OrderedDict[
+            tuple, tuple[int, float, tuple[bytes, ...]]
+        ] = OrderedDict()
+        self._branch_protected: set[bytes] = set()
         self._hot_cache: OrderedDict[bytes, dict] = OrderedDict()
         self._hot_cache_lock = threading.RLock()
         self._hot_cache_total_bytes = 0
@@ -1290,6 +1294,30 @@ class PagedSSDCacheManager:
         )
         file_metadata["cache_signature"] = sig
 
+        # Materialize the storage views together; evaluating the BF16 slices
+        # alone still leaves one lazy uint16 conversion per tensor.
+        storage_views = None
+        if (
+            self._hot_cache_only
+            and HAS_MLX
+            and os.getenv("FUSION_MLX_BATCH_BF16_STORE") == "1"
+            and cache_data
+            and layer_cache_types == ["KVCache"] * len(cache_data)
+            and all(
+                isinstance(pair, (tuple, list))
+                and len(pair) == 2
+                and all(
+                    isinstance(x, mx.array) and x.dtype == mx.bfloat16 for x in pair
+                )
+                for pair in cache_data
+            )
+        ):
+            storage_views = [x.view(mx.uint16) for pair in cache_data for x in pair]
+            mx.eval(*storage_views)
+            if not getattr(self, "_logged_bf16_batch", False):
+                logger.info("Batched BF16 hot storage views: %d", len(storage_views))
+                self._logged_bf16_batch = True
+
         for i, layer_data in enumerate(cache_data):
             if isinstance(layer_data, tuple) and len(layer_data) == 2:
                 marker, sub_list = layer_data
@@ -1391,7 +1419,16 @@ class PagedSSDCacheManager:
             if isinstance(layer_data, (list, tuple)):
                 state_items = list(layer_data)
                 for k, item in enumerate(state_items):
-                    tensors_raw[f"layer_{i}_state_{k}"] = _extract_tensor_bytes(item)
+                    key = f"layer_{i}_state_{k}"
+                    if storage_views is None:
+                        tensors_raw[key] = _extract_tensor_bytes(item)
+                    else:
+                        view = storage_views[2 * i + k]
+                        tensors_raw[key] = (
+                            bytes(memoryview(view)),
+                            "BF16",
+                            list(item.shape),
+                        )
                 file_metadata[f"layer_{i}_state_count"] = str(len(state_items))
 
         estimated_file_size = sum(len(r) for r, _, _ in tensors_raw.values())
@@ -2166,6 +2203,8 @@ class PagedSSDCacheManager:
             self._incompatible_index = PagedSSDCacheIndex(max_size_bytes=self._max_size)
         with self._hot_cache_lock:
             self._hot_cache.clear()
+            self._branch_leases.clear()
+            self._branch_protected.clear()
             self._hot_cache_total_bytes = 0
         return count
 
@@ -2173,6 +2212,8 @@ class PagedSSDCacheManager:
         with self._hot_cache_lock:
             count = len(self._hot_cache)
             self._hot_cache.clear()
+            self._branch_leases.clear()
+            self._branch_protected.clear()
             self._hot_cache_total_bytes = 0
         if self._hot_cache_budget is not None:
             self._hot_cache_budget.forget_owner(self)
@@ -2388,6 +2429,8 @@ class PagedSSDCacheManager:
                 size = self._hot_cache_entry_size(evicted)
                 self._hot_cache_total_bytes = max(0, self._hot_cache_total_bytes - size)
                 evicted_entries.append((victim_hash, evicted, size))
+            if evicted_entries and self._branch_protected:
+                self._refresh_branch_protection(time.monotonic())
 
         freed = 0
         for block_hash, evicted, size in evicted_entries:
@@ -2414,6 +2457,125 @@ class PagedSSDCacheManager:
                     self._hot_cache_budget.touch(self, block_hash)
             return entry
 
+    def _refresh_branch_protection(self, now: float) -> None:
+        while (
+            self._branch_leases and next(iter(self._branch_leases.values()))[1] <= now
+        ):
+            self._branch_leases.popitem(last=False)
+        protected = set()
+        remaining = self._hot_cache_max_bytes // 2
+        for _, _, hashes in reversed(self._branch_leases.values()):
+            for key in hashes:
+                if key in protected:
+                    continue
+                entry = self._hot_cache.get(key)
+                if entry is None or entry["_estimated_bytes"] > remaining:
+                    break
+                remaining -= entry["_estimated_bytes"]
+                protected.add(key)
+        self._branch_protected = protected
+
+    def branch_writer(self, paged, key: tuple, version: int):
+        # Reserve before enqueue. A clear, end, rebind or capacity eviction
+        # must invalidate even a worker that has not started yet.
+        ticket = self.update_branch(key, version, [])
+        if ticket is None:
+            return None
+        hashes = []
+        remaining = self._hot_cache_max_bytes // 2
+        finished = False
+
+        def observe(table, final=False):
+            nonlocal remaining, finished
+            if finished:
+                return True
+            try:
+                if not paged.is_current_table(table):
+                    finished = True
+                    return True
+                # Publish once, before a long write can evict its own head.
+                for i in range(len(hashes), min(len(table.block_ids), 256)):
+                    block = paged.allocated_blocks.get(table.block_ids[i])
+                    if (
+                        not paged.validate_table_block_claim(table, i, block)
+                        or not block.block_hash
+                    ):
+                        break
+                    meta = self.get_block_metadata(block.block_hash)
+                    if (
+                        not meta
+                        or not meta.layer_cache_types
+                        or any(t != "KVCache" for t in meta.layer_cache_types)
+                    ):
+                        break
+                    with self._hot_cache_lock:
+                        entry = self._hot_cache.get(meta.block_hash)
+                        if not entry or entry["_estimated_bytes"] > remaining:
+                            break
+                        remaining -= entry["_estimated_bytes"]
+                    hashes.append(meta.block_hash)
+                    # A full KV block cannot fit into the residual allowance.
+                    # Publish before the next write competes with older leases.
+                    if remaining < entry["_estimated_bytes"]:
+                        break
+                else:
+                    if not final and remaining and len(hashes) < 256:
+                        return False
+                with self._hot_cache_lock:
+                    now = time.monotonic()
+                    if self._branch_leases.get(key) is ticket and ticket[1] > now:
+                        self._branch_leases[key] = (version, ticket[1], tuple(hashes))
+                        self._refresh_branch_protection(now)
+                        logger.debug("KV branch stored: blocks=%d", len(hashes))
+            except Exception:
+                logger.warning(
+                    "KV branch update failed; preserving normal cache store",
+                    exc_info=True,
+                )
+            finished = True
+            return True
+
+        return observe
+
+    def update_branch(
+        self, key: tuple, version: int, hashes: list[bytes]
+    ) -> tuple | None:
+        if (
+            not self._hot_cache_only
+            or self._hot_cache_budget is not None
+            or os.getenv("FUSION_MLX_BRANCH_RETENTION") == "0"
+        ):
+            return
+        with self._hot_cache_lock:
+            now = time.monotonic()
+            old = self._branch_leases.get(key)
+            if old and old[1] > now and version <= old[0]:
+                return
+            # Empty updates are short-lived tombstones against delayed writes.
+            self._branch_leases[key] = (version, now + 120.0, tuple(hashes[:256]))
+            self._branch_leases.move_to_end(key)
+            if len(self._branch_leases) > 64:
+                self._branch_leases.popitem(last=False)
+            self._refresh_branch_protection(now)
+            logger.debug(
+                "KV branch update: blocks=%d protected=%d",
+                len(hashes),
+                len(self._branch_protected),
+            )
+            return self._branch_leases[key]
+
+    def _hot_victim(self) -> bytes:
+        oldest = next(iter(self._hot_cache))
+        if not self._branch_leases or os.getenv("FUSION_MLX_BRANCH_RETENTION") == "0":
+            return oldest
+        now = time.monotonic()
+        if next(iter(self._branch_leases.values()))[1] <= now:
+            self._refresh_branch_protection(now)
+        return next(
+            (key for key in self._hot_cache if key not in self._branch_protected),
+            oldest,
+        )
+
     def _hot_cache_put(self, block_hash: bytes, entry: dict):
         with self._hot_cache_lock:
             old = self._hot_cache.pop(block_hash, None)
@@ -2425,6 +2587,8 @@ class PagedSSDCacheManager:
             entry["_estimated_bytes"] = est_bytes
             self._hot_cache[block_hash] = entry
             self._hot_cache_total_bytes += est_bytes
+            if block_hash in self._branch_protected and old and est != est_bytes:
+                self._refresh_branch_protection(time.monotonic())
 
             if self._hot_cache_budget is not None:
                 victims = self._hot_cache_budget.put(self, block_hash, est_bytes)
@@ -2441,7 +2605,8 @@ class PagedSSDCacheManager:
                 and self._hot_cache_total_bytes > self._hot_cache_max_bytes
                 and len(self._hot_cache) > 1
             ):
-                evict_hash, evict_entry = self._hot_cache.popitem(last=False)
+                evict_hash = self._hot_victim()
+                evict_entry = self._hot_cache.pop(evict_hash)
                 self._hot_cache_total_bytes = max(
                     0,
                     self._hot_cache_total_bytes
@@ -2468,6 +2633,8 @@ class PagedSSDCacheManager:
     ) -> dict | None:
         with self._hot_cache_lock:
             entry = self._hot_cache.pop(block_hash, None)
+            if block_hash in self._branch_protected:
+                self._refresh_branch_protection(time.monotonic())
             if entry is not None:
                 self._hot_cache_total_bytes = max(
                     0, self._hot_cache_total_bytes - entry.get("_estimated_bytes", 0)

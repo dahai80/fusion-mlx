@@ -29,6 +29,62 @@ def _hot_cache_get(manager, block_hash):
 
 
 @pytest.mark.skipif(not HAS_MLX, reason="MLX not available")
+@pytest.mark.parametrize("mode", ["batch", "off", "mixed", "hybrid", "ssd"])
+def test_bf16_storage_views(tmp_path, monkeypatch, mode):
+    from fusion_mlx.cache import paged_ssd_cache as ssd
+
+    monkeypatch.setenv("FUSION_MLX_BATCH_BF16_STORE", "0" if mode == "off" else "1")
+    mgr = PagedSSDCacheManager(
+        cache_dir=tmp_path / "cache",
+        max_size_bytes=1024**2,
+        hot_cache_max_bytes=1024**2,
+        hot_cache_only=mode != "ssd",
+    )
+
+    def slices():
+        base = mx.arange(192).reshape(1, 2, 12, 8).astype(mx.bfloat16)
+        k, v = base[:, :, :4], base[:, :, 4:8]
+        return [(k, v), (v, k.astype(mx.float16) if mode == "mixed" else k)]
+
+    def serialize(pairs):
+        return {
+            f"layer_{i}_state_{j}": ssd._extract_tensor_bytes(x)
+            for i, pair in enumerate(pairs)
+            for j, x in enumerate(pair)
+        }
+
+    try:
+        types = ["KVCache", "RotatingKVCache" if mode == "hybrid" else "KVCache"]
+        raw = serialize(slices())
+        key = b"bf16-strided-view"
+        with patch.object(mx, "eval", wraps=mx.eval) as evaluate:
+            assert mgr.save_block(key, slices(), 4, "model", types)
+        assert _hot_cache_get(mgr, key)["tensors_raw"] == raw
+        assert mgr.get_block_metadata(key).content_hash == ssd._content_signature(raw)
+        batches = [call.args for call in evaluate.call_args_list if len(call.args) == 4]
+        assert len(batches) == int(mode == "batch")
+        if batches:
+            assert all(x.dtype == mx.uint16 for x in batches[0])
+    finally:
+        mgr.close()
+
+    if mode == "ssd":
+        reader = PagedSSDCacheManager(
+            cache_dir=tmp_path / "cache",
+            expected_model_name="model",
+            expected_num_layers=2,
+            expected_block_size=4,
+            expected_layer_cache_types=types,
+        )
+        try:
+            loaded = reader.load_block(key)
+            assert loaded is not None
+            assert serialize(loaded) == raw
+        finally:
+            reader.close()
+
+
+@pytest.mark.skipif(not HAS_MLX, reason="MLX not available")
 class TestHotCacheDisabled:
     """Verify that hot_cache_max_bytes=0 preserves existing behaviour."""
 

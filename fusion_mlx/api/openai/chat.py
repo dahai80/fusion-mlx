@@ -526,6 +526,7 @@ async def _run_chat(
             # globally-shared cache behavior.
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
             prefix_tokens=request.prefix_tokens,
+            **({"kv_branch": request.kv_branch} if request.kv_branch else {}),
         )
         gen = None
         # #1756 logprobs contract: per-token logprobs need the streaming
@@ -1060,6 +1061,54 @@ async def chat_completions(
         prompt_preview = str(c)[:120] if c else ""
     _log_chat_entry(request, prompt_preview)
 
+    # Response cache — check before engine dispatch (non-streaming only)
+    _cache_status = "MISS"
+    _cache_key = None
+    _cache_policy = None
+    # #2018: identity-pinned or adapter-bearing requests bypass the
+    # response cache entirely — a cached body carries no proof of which
+    # engine/adapter bytes produced it. only-if-cached + pinned fails
+    # explicitly rather than executing fresh generation.
+    _identity_pinned = bool(getattr(request, "adapters", None)) or any(
+        getattr(request, f, None)
+        for f in (
+            "expected_model_path",
+            "expected_snapshot_revision",
+            "expected_engine_generation",
+            "expected_adapter_sha256",
+        )
+    )
+    # A cached response would skip branch creation, rebinding or release.
+    _requires_execution = _identity_pinned or request.kv_branch is not None
+    if _requires_execution and not request.stream:
+        from ...cache.response_cache import CachePolicy, get_response_cache
+
+        _pin_cache = get_response_cache()
+        _pin_policy = _pin_cache.resolve_policy(
+            request.temperature, dict(http_request.headers)
+        )
+        if _pin_policy == CachePolicy.ONLY_IF_CACHED:
+            return JSONResponse(
+                content={
+                    "error": {
+                        "message": (
+                            "only-if-cached cannot update KV branch state"
+                            if request.kv_branch is not None
+                            else "only-if-cached policy cannot be satisfied for an "
+                            "identity-pinned or adapter-bearing request"
+                        ),
+                        "type": "cache_miss",
+                        "code": (
+                            "kv_branch_uncacheable"
+                            if request.kv_branch is not None
+                            else "execution_identity_uncacheable"
+                        ),
+                    }
+                },
+                status_code=504,
+                headers={"X-Cache": "BYPASS"},
+            )
+
     # OpenAI n>1 multi-choice (declared late — see ChatCompletionRequest.n).
     # Fan-out into n independent samplings before cache/dispatch; streaming
     # with n>1 is rejected rather than silently degraded to one choice.
@@ -1085,46 +1134,7 @@ async def chat_completions(
             tenant_id=_tenant_for_request(http_request),
         )
 
-    # Response cache — check before engine dispatch (non-streaming only)
-    _cache_status = "MISS"
-    _cache_key = None
-    _cache_policy = None
-    # #2018: identity-pinned or adapter-bearing requests bypass the
-    # response cache entirely — a cached body carries no proof of which
-    # engine/adapter bytes produced it. only-if-cached + pinned fails
-    # explicitly rather than executing fresh generation.
-    _identity_pinned = bool(getattr(request, "adapters", None)) or any(
-        getattr(request, f, None)
-        for f in (
-            "expected_model_path",
-            "expected_snapshot_revision",
-            "expected_engine_generation",
-            "expected_adapter_sha256",
-        )
-    )
-    if _identity_pinned and not request.stream:
-        from ...cache.response_cache import CachePolicy, get_response_cache
-
-        _pin_cache = get_response_cache()
-        _pin_policy = _pin_cache.resolve_policy(
-            request.temperature, dict(http_request.headers)
-        )
-        if _pin_policy == CachePolicy.ONLY_IF_CACHED:
-            return JSONResponse(
-                content={
-                    "error": {
-                        "message": (
-                            "only-if-cached policy cannot be satisfied for an "
-                            "identity-pinned or adapter-bearing request"
-                        ),
-                        "type": "cache_miss",
-                        "code": "execution_identity_uncacheable",
-                    }
-                },
-                status_code=504,
-                headers={"X-Cache": "BYPASS"},
-            )
-    if not request.stream and not _identity_pinned:
+    if not request.stream and not _requires_execution:
         from ...admin.cache_namespaces import REGISTRY
         from ...cache.model_fingerprint import adapter_model_cache_identity
         from ...cache.response_cache import CachePolicy, get_response_cache

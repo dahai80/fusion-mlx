@@ -219,20 +219,22 @@ class TestEngineCoreStartStop:
                     return_value=SchedulerOutput(has_work=False)
                 )
                 await engine.start()
-                for _ in range(20):
-                    if engine.scheduler.step.call_count >= 1:
-                        break
-                    await asyncio.sleep(0.01)
-                calls_before = engine.scheduler.step.call_count
-                assert calls_before == 1
-                await asyncio.sleep(0.05)
-                assert engine.scheduler.step.call_count == calls_before
-                engine._wake_engine_loop()
-                for _ in range(20):
-                    if engine.scheduler.step.call_count > calls_before:
-                        break
-                    await asyncio.sleep(0.01)
-                assert engine.scheduler.step.call_count > calls_before
+                sleeping = asyncio.Event()
+                wait = engine._wake_event.wait
+
+                async def observe_sleep():
+                    sleeping.set()
+                    return await wait()
+
+                with patch.object(engine._wake_event, "wait", observe_sleep):
+                    await asyncio.wait_for(sleeping.wait(), timeout=5)
+                    assert engine.scheduler.step.call_count == 1
+                    await asyncio.sleep(0.05)
+                    assert engine.scheduler.step.call_count == 1
+                    sleeping.clear()
+                    engine._wake_engine_loop()
+                    await asyncio.wait_for(sleeping.wait(), timeout=5)
+                    assert engine.scheduler.step.call_count == 2
             finally:
                 await engine.stop()
                 engine.close()

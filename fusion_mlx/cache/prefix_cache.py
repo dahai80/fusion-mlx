@@ -914,6 +914,7 @@ class BlockAwarePrefixCache(CacheManager):
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
         cache_namespace: str = "default",
+        on_store_progress=None,
     ) -> BlockTable | None:
         """
         Store computed cache for future reuse.
@@ -960,6 +961,7 @@ class BlockAwarePrefixCache(CacheManager):
                 extra_key_token_start,
                 extra_key_ranges,
                 cache_namespace,
+                on_store_progress,
             )
         finally:
             self._cache_lock.release()
@@ -975,6 +977,7 @@ class BlockAwarePrefixCache(CacheManager):
         extra_key_token_start: int | None = None,
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
         cache_namespace: str = "default",
+        on_store_progress=None,
     ) -> BlockTable | None:
         # Check if cache_data contains extracted tensor states
         is_tensor_data = (
@@ -1071,6 +1074,8 @@ class BlockAwarePrefixCache(CacheManager):
         blocks_saved_to_ssd = 0
 
         for i in range(total_new_blocks):
+            if on_store_progress is not None and on_store_progress(block_table):
+                on_store_progress = None
             start_idx = i * self.block_size
             end_idx = min(start_idx + self.block_size, len(new_tokens))
             block_tokens = new_tokens[start_idx:end_idx]

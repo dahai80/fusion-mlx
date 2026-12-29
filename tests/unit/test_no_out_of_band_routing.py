@@ -136,6 +136,11 @@ ALLOWED_FUSION_MLX_ENV_VARS: frozenset[str] = frozenset(
         # logging toggle only — which model loads or which parser fires never
         # depends on it.
         "FUSION_MLX_PREFILL_PROF",
+        # Local eviction priority within an already loaded
+        # engine. These never select a model, parser or backend.
+        "FUSION_MLX_BRANCH_RETENTION",
+        # Local tensor serialization, independent of model selection.
+        "FUSION_MLX_BATCH_BF16_STORE",
         # #1607: static model catalog directory override (fusion-models-hub
         # catalog/models). Metadata source path only — no routing: model
         # selection, parser, and tier decisions never depend on it. Read by

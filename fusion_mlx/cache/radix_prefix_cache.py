@@ -661,6 +661,7 @@ class RadixPrefixCache:
         extra_key_ranges: list[tuple[int, tuple[Any, ...]]] | None = None,
         cache_namespace: str = "default",
         tenant_id: str | None = None,
+        on_store_progress=None,
     ) -> BlockTable | None:
         if not tokens:
             return None
@@ -685,6 +686,11 @@ class RadixPrefixCache:
                 extra_key_token_start=extra_key_token_start,
                 extra_key_ranges=extra_key_ranges,
                 cache_namespace=cache_namespace,
+                **(
+                    {"on_store_progress": on_store_progress}
+                    if on_store_progress
+                    else {}
+                ),
             )
             if block_table is None or not block_table.block_ids:
                 return block_table

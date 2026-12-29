@@ -1783,8 +1783,14 @@ class BatchedEngine(BaseEngine):
             priority=int(kwargs.pop("priority", 0) or 0),
             cache_namespace=request_namespace,
             adapter_cache_identity=self._adapter_cache_identity,
+            tenant_id=kwargs.pop("tenant_id", None),
             prefix_id=kwargs.pop("prefix_id", None),
             prefix_tokens=kwargs.pop("prefix_tokens", None),
+            **(
+                {"kv_branch": kwargs.pop("kv_branch")}
+                if kwargs.get("kv_branch")
+                else {}
+            ),
             # #2101 Gap 2: steer-in-place epoch cancellation keys.
             session_id=kwargs.pop("session_id", None),
             epoch_id=kwargs.pop("epoch_id", None),
@@ -1934,6 +1940,11 @@ class BatchedEngine(BaseEngine):
             adapter_cache_identity=self._adapter_cache_identity,
             tenant_id=kwargs.pop("tenant_id", None),
             prefix_tokens=kwargs.pop("prefix_tokens", None),
+            **(
+                {"kv_branch": kwargs.pop("kv_branch")}
+                if kwargs.get("kv_branch")
+                else {}
+            ),
         )
         finished_normally = False
         _t0 = time.perf_counter()

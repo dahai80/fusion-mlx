@@ -332,6 +332,11 @@ def test_pinned_only_if_cached_fails_explicitly(monkeypatch):
     monkeypatch.setattr(cache_mod, "get_response_cache", lambda: _OnlyIfCached())
     response = _post(client, expected_engine_generation="gen-1")
     assert response.status_code == 504
+    response = _post(client, n=2, kv_branch={"id": "a", "version": 2, "end": True})
+    assert response.status_code == 504
+    response = _post(client, kv_branch={"id": "a", "version": 1})
+    assert response.status_code == 504
+    assert response.json()["error"]["code"] == "kv_branch_uncacheable"
     assert engine.chat_calls == 0
 
 
