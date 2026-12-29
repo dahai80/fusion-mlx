@@ -14,6 +14,11 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## Unreleased
+
+- Batched text chat accepts an optional versioned `kv_branch` eviction hint for private memory-only full KV caches. Set `FUSION_MLX_BRANCH_RETENTION=0` to restore LRU; omit the hint to restore response caching. Non-streaming batched generation now passes the resolved tenant to the core as streaming already does.
+- `FUSION_MLX_BATCH_BF16_STORE=1` batches storage views for plain BF16 KV pairs in memory-only hot stores. Unset it to restore per-tensor extraction.
+
 ## [0.10.102] - 2026-12-28 — single-instance lock, memory-aware TurboQuant, batch-decode sync removal
 
 ### Behavior changes this release

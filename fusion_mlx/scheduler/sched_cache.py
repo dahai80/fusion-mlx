@@ -126,6 +126,7 @@ def _async_store_cache_worker(
     prefix_role: str = "system",
     tenant_id: str | None = None,
     prefix_tokens: int | None = None,
+    writer=None,
 ) -> None:
     """Run store_cache + paged_cache cleanup off the inference thread.
 
@@ -171,6 +172,9 @@ def _async_store_cache_worker(
         with _mx_buffer_access_lock:
             with self._phase_timer("store_cache_worker_sync"):
                 _safe_sync_stream(self._stream)
+        options = _tenant_cache_kwargs_for(self.block_aware_cache, tenant_id)
+        if writer is not None:
+            options["on_store_progress"] = writer
         block_table = self.block_aware_cache.store_cache(
             request_id,
             token_sequence_to_store,
@@ -181,8 +185,10 @@ def _async_store_cache_worker(
             extra_key_token_start=extra_key_token_start,
             extra_key_ranges=extra_key_ranges,
             cache_namespace=cache_namespace,
-            **_tenant_cache_kwargs_for(self.block_aware_cache, tenant_id),
+            **options,
         )
+        if writer is not None and block_table is not None:
+            writer(block_table, final=True)
         if block_table is None and self.paged_cache_manager is not None:
             block_table = self.paged_cache_manager.get_block_table(request_id)
         original_block_ids = None

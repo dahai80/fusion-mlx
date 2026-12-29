@@ -2455,6 +2455,7 @@ class EngineCore:
         prefix_tokens: int | None = None,
         session_id: str | None = None,
         epoch_id: int | None = None,
+        kv_branch: Any | None = None,
     ) -> str:
         # P1-7: reject new requests once stop() has torn the engine down.
         # Without this guard add_request enqueues into the scheduler after the
@@ -2492,6 +2493,7 @@ class EngineCore:
             # #2101 Gap 2: steer-in-place epoch cancellation keys.
             session_id=session_id,
             epoch_id=epoch_id,
+            kv_branch=kv_branch,
         )
         # Disconnect KV resume: seed externally-loaded KV (from a disk
         # checkpoint written on a prior disconnect) so add_request's

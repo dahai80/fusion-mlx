@@ -312,6 +312,14 @@ class SpeculativeParams(BaseModel):
     draft_tokens: int = Field(ge=1, le=4)
 
 
+class KVBranchHint(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    id: str = Field(min_length=1, max_length=128, pattern=r"\S")
+    version: int = Field(ge=0, le=2**63 - 1)
+    end: bool = False
+
+
 class ChatCompletionRequest(BaseModel):
     """Request for chat completion.
 
@@ -430,6 +438,7 @@ class ChatCompletionRequest(BaseModel):
     prefix_id: str | None = Field(default=None, min_length=1, max_length=256)
     # Token count of the shared prompt prefix; must align to a complete cache block.
     prefix_tokens: int | None = Field(default=None, gt=0)
+    kv_branch: KVBranchHint | None = None
     # Issue #226: optional client-supplied session id for per-session usage stats.
     session_id: str | None = None
     # #2018: identity-pinned execution expectations. Any supplied field

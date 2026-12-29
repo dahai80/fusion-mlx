@@ -410,8 +410,15 @@ class TestBatchedEngineNamespacePropagation:
         engine._loaded = True
         engine._engine = core
 
-        output = await engine.generate("hello", cache_namespace="canary")
+        from fusion_mlx.api.openai_models import KVBranchHint
 
+        for tenant in ("one", "two"):
+            hint = KVBranchHint(id="same", version=1)
+            output = await engine.generate(
+                "hello", cache_namespace="canary", tenant_id=tenant, kv_branch=hint
+            )
+            assert core.generate_kwargs["tenant_id"] == tenant
+            assert core.generate_kwargs["kv_branch"] == hint
         assert core.generate_kwargs["cache_namespace"] == "canary"
         assert output.cache_namespace == "canary"
 
@@ -433,10 +440,17 @@ class TestBatchedEngineNamespacePropagation:
         engine._loaded = True
         engine._engine = core
 
-        stream = engine.stream_generate("hello", cache_namespace="canary")
-        output = await stream.__anext__()
-        await stream.aclose()
+        from fusion_mlx.api.openai_models import KVBranchHint
 
+        for tenant in ("one", "two"):
+            hint = KVBranchHint(id="same", version=2, end=True)
+            stream = engine.stream_generate(
+                "hello", cache_namespace="canary", tenant_id=tenant, kv_branch=hint
+            )
+            output = await stream.__anext__()
+            await stream.aclose()
+            assert core.add_kwargs["tenant_id"] == tenant
+            assert core.add_kwargs["kv_branch"] == hint
         assert core.add_kwargs["cache_namespace"] == "canary"
         assert output.cache_namespace == "canary"
 

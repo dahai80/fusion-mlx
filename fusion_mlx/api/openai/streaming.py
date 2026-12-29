@@ -530,6 +530,7 @@ async def _stream_chat_generator(
             # the legacy globally-shared cache behavior.
             tenant_id=tenant_id if tenant_isolation_enabled() else None,
             prefix_tokens=request.prefix_tokens,
+            **({"kv_branch": request.kv_branch} if request.kv_branch else {}),
         )
         # Prefill-phase keepalive: engine yields nothing before first token,
         # so long prefills left the stream silent past client idle timeouts.

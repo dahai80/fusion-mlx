@@ -324,13 +324,14 @@ class TestBatchingPerformance:
                 await asyncio.sleep(0.05)
                 await _warmup_engine(engine, params)
 
+                start = time.perf_counter()
                 for prompt in prompts:
                     rid = await engine.add_request(prompt, params)
                     async for out in engine.stream_outputs(rid, timeout=30):
                         if out.finished:
                             total_tokens += out.completion_tokens
                             break
-            return total_tokens
+                return total_tokens, time.perf_counter() - start
 
         async def run_batched():
             """Run requests concurrently (after warmup)."""
@@ -340,6 +341,7 @@ class TestBatchingPerformance:
                 await asyncio.sleep(0.05)
                 await _warmup_engine(engine, params)
 
+                start = time.perf_counter()
                 request_ids = []
                 for prompt in prompts:
                     rid = await engine.add_request(prompt, params)
@@ -352,17 +354,10 @@ class TestBatchingPerformance:
                     return 0
 
                 tokens = await asyncio.gather(*[get_output(r) for r in request_ids])
-                return sum(tokens)
+                return sum(tokens), time.perf_counter() - start
 
-        # Time sequential
-        start = time.perf_counter()
-        seq_tokens = await run_sequential()
-        seq_time = time.perf_counter() - start
-
-        # Time batched
-        start = time.perf_counter()
-        batch_tokens = await run_batched()
-        batch_time = time.perf_counter() - start
+        seq_tokens, seq_time = await run_sequential()
+        batch_tokens, batch_time = await run_batched()
 
         seq_throughput = seq_tokens / seq_time
         batch_throughput = batch_tokens / batch_time

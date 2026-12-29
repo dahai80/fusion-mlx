@@ -603,6 +603,28 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
             )
             continue
 
+        # Even a completion without a usable KV store fences older workers.
+        hint = getattr(request, "kv_branch", None)
+        branch_options = {}
+        if hint is not None and self.paged_ssd_cache_manager is not None:
+            try:
+                key = (
+                    request.tenant_id,
+                    request.cache_namespace,
+                    request.adapter_cache_identity,
+                    hint.id,
+                )
+                if hint.end:
+                    self.paged_ssd_cache_manager.update_branch(key, hint.version, [])
+                else:
+                    branch_options["writer"] = (
+                        self.paged_ssd_cache_manager.branch_writer(
+                            self.paged_cache_manager, key, hint.version
+                        )
+                    )
+            except Exception:
+                logger.warning("KV branch reservation failed", exc_info=True)
+
         # P1-5 (catch-up G6): request.completed event for webhooks/SSE.
         # Best-effort — notification failures must never break cleanup.
         try:
@@ -760,6 +782,7 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                     prefix_tokens=getattr(
                                         request, "prefix_tokens", None
                                     ),
+                                    **branch_options,
                                 )
                             except BaseException:
                                 if gate is not None:
@@ -787,6 +810,7 @@ def _cleanup_finished(self, finished_ids: set[str]) -> None:
                                 ),
                                 tenant_id=getattr(request, "tenant_id", None),
                                 prefix_tokens=getattr(request, "prefix_tokens", None),
+                                **branch_options,
                             )
                         logger.debug(
                             f"Submitted async store_cache for {request_id} "

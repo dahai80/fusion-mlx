@@ -2127,6 +2127,56 @@ FUSION_MLX_BOUNDARY_PREFIX_MAX_BYTES=53687091200 fusion-mlx serve --model <model
 > recovered N tokens in M blocks`. Config fields `boundary_prefix_persist` /
 > `boundary_prefix_max_bytes` live on `SchedulerConfig`.
 
+#### Short-lived branch retention for batched text chat
+
+When the caller expects to resume a branch after a tool call, include
+`"kv_branch": {"id": "review-42", "version": 1}` in the JSON body of
+`POST /v1/chat/completions`. Use a fresh opaque ID per branch and increasing
+nonnegative integer versions. Rebind after compaction or include `"end": true`
+with a higher version on the final turn to drop the preference. Release is not
+cache deletion. A hint is neither an authorization token nor a cache lookup key.
+Only use in a trusted cache domain; it does not enable tenant isolation.
+
+This affects **eviction order only** for full KVCache blocks in an unshared,
+memory-only hot cache. No SSD tier or shared budget is reserved. Up to 64
+records including release markers expire after 120 seconds. The newest records
+share a soft budget of half the hot cache and at most 256 leading blocks per
+branch. There is no durability or late-event guarantee after record expiry or
+displacement. Retaining one prefix can displace others. Compare the returning
+request's `usage.prompt_tokens_details.cached_tokens` and first visible content
+latency against an identical unhinted sequence, including unrelated callers.
+
+Hinted non-streaming requests bypass the response cache; `only-if-cached`
+returns 504. Stop sending hints for ordinary response caching. For server-side
+rollback set `FUSION_MLX_BRANCH_RETENTION=0` on the replacement instance to
+restore LRU eviction; hinted requests still bypass the response cache. No
+change to prefill scheduling is required.
+
+For latency-sensitive Qwen3-8B-4bit branch replay, the tested **isolated**
+profile sets `FUSION_MLX_KV_TQ_DISABLE=1` in the engine environment and adds
+`--continuous-batching --prefix-cache --prefill-step-size 512 --chunked-prefill-tokens 512 --stream-interval 1 --spec-decode none --kv-cache-turboquant none`
+to the existing authenticated launch. The CLI `none` setting alone did not
+prevent post-load conversion checks on the tested revision. Verify full KVCache
+and the actual chunk sizes in engine logs. This profile is not a global default:
+full KV may need more memory, and shorter chunks can slow long prompts.
+Revert these launch settings separately from the retention switch. Compare
+against the same profile with retention disabled before enabling for callers.
+
+An isolated staggered replay also tested `FUSION_MLX_MIXED_PREFILL_DECODE=0`.
+This reduced visible stalls in that workload, but the combined profile failed
+ordinary TTFT gates. Do not deploy it as a default. Unset this variable on
+restart to restore normal mixed-forward eligibility.
+
+`FUSION_MLX_BATCH_BF16_STORE=1` is an independent experimental switch for
+memory-only hot stores. For blocks of plain `KVCache` BF16 pairs it evaluates
+all uint16 storage views together before copying bytes. Other formats and SSD
+stores keep their existing path. Check for `Batched BF16 hot storage views` in
+the engine log. Unset the switch and restart to roll back. No format migration
+is required. On the previous baseline, combining this switch with branch
+retention and serial prefill passed one isolated release window but failed
+its reverse-order repeat. Identical-build controls also exceeded 5% TTFT
+variation. Do not enable this profile fleet-wide on that evidence.
+
 #### Named cross-role prefix pins (#1983)
 
 Pass `prefix_id` and `prefix_tokens` together on `/v1/chat/completions` to
