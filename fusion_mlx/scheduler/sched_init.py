@@ -389,7 +389,9 @@ def __init__(
         if budget > 0:
             bytes_per_token = _kv_bytes_per_token(model)
             if bytes_per_token > 0:
-                budget_blocks = max(1, budget // (bytes_per_token * self.config.paged_cache_block_size))
+                budget_blocks = max(
+                    1, budget // (bytes_per_token * self.config.paged_cache_block_size)
+                )
                 if max_blocks > budget_blocks:
                     logger.info(
                         "resident_kv_budget: clamping max_cache_blocks %d -> %d "

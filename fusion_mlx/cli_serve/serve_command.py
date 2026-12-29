@@ -60,9 +60,11 @@ def _apply_settings_cache_section(scheduler_config, settings_dir: str | None) ->
             logger.info(
                 "cache settings: resident_kv_budget_bytes=%d (source=%s)",
                 scheduler_config.resident_kv_budget_bytes,
-                "env"
-                if str(os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "")).strip()
-                else "settings",
+                (
+                    "env"
+                    if str(os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "")).strip()
+                    else "settings"
+                ),
             )
         except ValueError:
             logger.warning(

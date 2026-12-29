@@ -504,9 +504,11 @@ def _serve_from_model_dir(args):
             logger.info(
                 "cache settings: resident_kv_budget_bytes=%d (source=%s)",
                 _sched.resident_kv_budget_bytes,
-                "env"
-                if os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "").strip()
-                else "settings",
+                (
+                    "env"
+                    if os.environ.get("FUSION_MLX_RESIDENT_KV_BUDGET", "").strip()
+                    else "settings"
+                ),
             )
         except ValueError:
             logger.warning(
