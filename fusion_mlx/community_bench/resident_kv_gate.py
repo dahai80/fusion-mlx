@@ -135,7 +135,7 @@ class Gate:
         res["ttft_cold_5k_p50"] = _median(t5k)
         # gate 3: warm repeat then suffix-extended
         base_words = " ".join(rng.choice(VOCAB.split()) for _ in range(64))
-        repeat = f"W. " + base_words * 16 + " List 1 to 10."
+        repeat = "W. " + base_words * 16 + " List 1 to 10."
         for _ in range(2):
             self.chat(repeat, 16)
         wt = [self.chat(repeat, 16, want_ttft=True)["ttft"] for _ in range(3)]
