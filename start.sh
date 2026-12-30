@@ -79,6 +79,7 @@ resolve_hf_mirror() {
 # process) is internal sidecar transport so --model-dir launches keep the
 # bearer out of argv/ps.
 resolve_api_key() {
+    API_KEY_SOURCE="none"
     if [[ -f "${SETTINGS}" ]]; then
         local key
         # #2034: json null (Keychain-migrated settings) used to print the
@@ -86,18 +87,24 @@ resolve_api_key() {
         key=$(python3 -c "import json; d=json.load(open('${SETTINGS}')); v=d.get('auth',{}).get('api_key') or d.get('api_key') or ''; print(v if isinstance(v,str) else '')" 2>/dev/null || echo "")
         if [[ -n "${key}" ]]; then
             API_KEY="${key}"
+            API_KEY_SOURCE="settings"
             return 0
         fi
     fi
-    # #2034: after the #770 Keychain migration clears plaintext, resolve
-    # from the Keychain so ./start.sh start does not silently boot the
-    # server with auth disabled. Same service/account as
-    # fusion_mlx.admin.keychain. Credential never logged (only "set/none").
-    if [[ "${FUSION_KEYCHAIN:-}" == "on" ]] && command -v security >/dev/null 2>&1; then
+    # #2176: Keychain lookup is now the DEFAULT, not a FUSION_KEYCHAIN=on
+    # opt-in. The old `== "on"` gate was dead code — no start.sh path ever
+    # sets FUSION_KEYCHAIN, so after #770 clears plaintext from settings.json
+    # every restart regenerated a first-run key instead of reusing the stored
+    # one (observed as ~5k gateway 401s/day, fusion-gateway#1008). Opt out
+    # explicitly with FUSION_KEYCHAIN=off. Same service/account as
+    # fusion_mlx.admin.keychain. The credential is never logged (only
+    # API_KEY_SOURCE: settings/keychain/none).
+    if [[ "${FUSION_KEYCHAIN:-}" != "off" ]] && command -v security >/dev/null 2>&1; then
         local kc
         kc=$(security find-generic-password -s fusion-mlx.api-key -a fusion-mlx -w 2>/dev/null || echo "")
         if [[ -n "${kc}" ]]; then
             API_KEY="${kc}"
+            API_KEY_SOURCE="keychain"
             return 0
         fi
     fi
@@ -367,7 +374,7 @@ preflight() {
         log_info "Standalone mode: FUSION_ROUTE_WARN_ONLY=true (no gateway; override with =false if behind a gateway)"
     fi
 
-    log_info "Preflight OK (port=${PORT}, HF mirror=${HF_MIRROR}, api_key=$([ -n "${API_KEY}" ] && echo "set" || echo "none"))"
+    log_info "Preflight OK (port=${PORT}, HF mirror=${HF_MIRROR}, api_key=$([ -n "${API_KEY}" ] && echo "set" || echo "none"), api_key_source=${API_KEY_SOURCE:-none})"
 }
 
 # ── Parse start args ─────────────────────────────────────────────────
@@ -1207,7 +1214,7 @@ key_auth_check() {
     # at boot (never log the key itself).
     resolve_api_key
     if [[ -z "${API_KEY:-}" ]]; then
-        log_warn "doctor: no API key configured (settings.json auth.api_key empty, Keychain off)"
+        log_warn "doctor: no API key configured (settings.json auth.api_key empty; Keychain empty/unavailable; FUSION_KEYCHAIN=off disables lookup) (#2176)"
         return 0
     fi
     local code

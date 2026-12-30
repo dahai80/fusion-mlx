@@ -16,6 +16,8 @@
 # Strategy: extract resolve_api_key() from start.sh via awk (same
 # pattern as test_issue_398_standalone_route_warn_only.py), stub a fake
 # `security` CLI on PATH, and assert API_KEY resolution per mode.
+# #2176: the Keychain lookup is now the DEFAULT (FUSION_KEYCHAIN=off opts
+# out) so restarts resolve the migrated credential without an env var.
 
 import os
 import subprocess
@@ -99,11 +101,21 @@ def test_keychain_fallback_when_plaintext_cleared():
     assert key == "kc-key"
 
 
-def test_no_keychain_lookup_when_disabled():
+def test_keychain_lookup_by_default():
     key = _run_resolve(
         settings_json='{"auth": {"api_key": null}}',
         keychain_out="kc-key",
         fusion_keychain=None,
+    )
+    assert key == "kc-key"
+
+
+def test_keychain_opt_out_when_disabled():
+    key = _run_resolve(
+        settings_json='{"auth": {"api_key": null}}',
+        keychain_out="kc-key",
+        fusion_keychain="off",
+        stub_security=True,
     )
     assert key == ""
 
