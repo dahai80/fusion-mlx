@@ -17,6 +17,7 @@ import logging
 import os
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -194,9 +195,19 @@ def _percentile(values: list, fraction: float):
     return ordered[min(len(ordered) - 1, int(len(ordered) * fraction))]
 
 
+def _reserve_ephemeral_port() -> int:
+    # #2178: reserve a free port up-front so the probe never claims a fixed
+    # business port from the port registry. Bind-and-close has a theoretical
+    # TOCTOU race, acceptable for an isolated benchmark probe.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
 async def _run(args, output_dir: Path) -> dict:
     api_key = secrets.token_urlsafe(24)
-    base = f"http://127.0.0.1:{args.port}"
+    port = args.port if args.port > 0 else _reserve_ephemeral_port()
+    base = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
     env.update(
         {
@@ -227,7 +238,7 @@ async def _run(args, output_dir: Path) -> dict:
         "--host",
         "127.0.0.1",
         "--port",
-        str(args.port),
+        str(port),
         "--log-level",
         "INFO",
         "--no-prefix-cache",
@@ -254,13 +265,14 @@ async def _run(args, output_dir: Path) -> dict:
         api_key,
     ]
     log_path = output_dir / "server.log"
-    logger.info("starting isolated server log=%s port=%d", log_path, args.port)
+    logger.info("starting isolated server log=%s port=%d", log_path, port)
     report = {
         "issue": 2037,
         "purpose": "merge-path live probe (gate-passing workload)",
         "started_at_unix": time.time(),
         "model": args.model,
         "args": vars(args),
+        "port": port,
     }
     proc = subprocess.Popen(
         cmd,
@@ -387,7 +399,9 @@ async def _run(args, output_dir: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument("--port", type=int, default=12436)
+    # #2178: 0 = reserve an ephemeral port (default); an explicit port is
+    # still honored for repeatable runs.
+    parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--decode-rows", type=int, default=4)
     parser.add_argument("--prefill-requests", type=int, default=2)
     parser.add_argument("--decode-tokens", type=int, default=400)
