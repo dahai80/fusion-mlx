@@ -875,10 +875,6 @@ def _mount_cors_middleware(env_path: bool = False):
     )
 
 
-def register_audio_routes_if_enabled(*args, **kwargs):
-    pass
-
-
 def _runtime_base_info(pool) -> dict[str, Any]:
     # Issue #104: base-binding runtime info for Fusion-Model-Hub. Exposes MLX
     # capabilities (Metal, quant formats, GPU) so ecosystem components verify

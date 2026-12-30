@@ -11,8 +11,9 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, WebSocket
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.exceptions import WebSocketException
 
 logger = logging.getLogger(__name__)
 
@@ -371,6 +372,27 @@ async def verify_api_key_or_x_api_key(
     return _verify_api_key_values(
         bearer_key, request.headers.get("x-api-key"), request=request
     )
+
+
+async def verify_api_key_ws(websocket: WebSocket):
+    # WebSocket-native sibling of verify_api_key: browsers cannot set an
+    # Authorization header on the WS handshake, so the key travels as a
+    # ``?token=`` query param or the ``sec-websocket-protocol`` prefix
+    # (same conventions as /v1/responses/ws). No key configured -> allow
+    # (single-machine UX, matches the in-handler gate this replaces).
+    from ..config import get_config
+
+    cfg = get_config()
+    api_key = getattr(cfg, "api_key", None) or ""
+    if not api_key:
+        return True
+    token = websocket.query_params.get("token") or ""
+    sub = websocket.headers.get("sec-websocket-protocol", "")
+    token_ok = secrets.compare_digest(token.encode("utf-8"), api_key.encode("utf-8"))
+    if token_ok or sub.startswith(api_key):
+        return True
+    _log_auth_rejection(websocket, "invalid websocket token", token or None)
+    raise WebSocketException(code=4401, reason="unauthorized")
 
 
 _SCOPED_KEY_PREFIXES = {

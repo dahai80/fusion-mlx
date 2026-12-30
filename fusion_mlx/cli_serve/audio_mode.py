@@ -141,18 +141,6 @@ def _serve_audio_mode(args, entry) -> None:
     # accept unauthenticated /v1/audio/* requests. Codex r1 HIGH #1.
     server._sync_config()
 
-    # Task #292: register ``/v1/audio/*`` routes. ``cfg.model_alias``
-    # / ``cfg.model_name`` were just stamped with the registry-known
-    # audio alias above, so the registry-driven branch of
-    # :func:`register_audio_routes_if_enabled` is what fires here — the
-    # ``--enable-audio`` flag is for the text-mode-with-audio escape
-    # hatch, not the audio-mode boot path. Skipping the call would leave
-    # text-only behaviour on an audio server, with /v1/audio/* returning
-    # 404 (the exact symmetric mistake the unconditional pre-fix made on
-    # text-only servers). Idempotent — safe even if a future refactor
-    # adds a second call site.
-    server.register_audio_routes_if_enabled()
-
     # ACE-Step1.5 music (issue #988): discovery can't classify it from the
     # non-standard repo layout (turbo config at acestep-v15-turbo/config.json,
     # not snapshot root). The /v1/audio/music route registers a lazy

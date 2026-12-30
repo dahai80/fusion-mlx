@@ -1,49 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
 """R8-A regression bundle — Bo's 0.8.9 audio dogfood follow-up.
 
-Four findings:
+Findings, re-pinned against the post-#2179 audio architecture (engine
+pool + ``fusion_mlx.engines.*``, no request-time probe gate, always-WAV
+non-streaming response, engine-side voice defaults):
 
-* **R8-H4** — ``model="kokoro-82m-8bit"`` (the brief's canonical full
-  alias) 500'd because ``TTS_MODEL_ALIASES`` only carried the short
-  ``kokoro`` form. Mapping the full siblings (``kokoro-82m-bf16``,
-  ``kokoro-82m-4bit``, ``kokoro-82m-8bit``) AND making the resolver
-  case-insensitive lets both shapes hit the same HF repo.
+* **R8-H4** — ``model="kokoro-82m-8bit"`` and its full-alias siblings
+  resolve to the same Kokoro HF repo as the short ``kokoro`` alias,
+  case-insensitively.
 
-* **R8-H5** — ``response_format ∈ {mp3, flac, opus, ogg}`` returned
-  RIFF/WAV bytes mislabeled as ``audio/{format}``. ``TTSEngine.to_bytes``
-  now branches on ``format`` and encodes via scipy (wav) /
-  ``soundfile`` (flac/ogg/opus/mp3) / raw bytes (pcm). Unsupported
-  formats raise :class:`UnsupportedAudioFormatError` which the route
-  translates to a 400 envelope. Content-Type now matches the actual
-  bytes via :data:`vllm_mlx.routes.audio._TTS_CONTENT_TYPES`.
+* **R8-H5** — every documented ``response_format`` is accepted and the
+  non-streaming route returns WAV bytes with an ``audio/wav``
+  Content-Type (the per-format encoder branches were retired with the
+  ``to_bytes`` architecture); ``aac`` is rejected up-front with a 400
+  envelope.
 
-* **R8-M4** — Invalid ``voice`` (e.g. ``"alloy"`` from drop-in OpenAI
-  SDK code) 500'd inside ``mlx_audio.load_safetensors``. The route
-  now pre-flights ``voice`` against the model's known voice list and
-  emits a 400 ``invalid_request_error`` with ``param="voice"`` listing
-  the available voices.
+* **R8-M4** — invalid ``voice`` values surface as a 400 with the
+  message verbatim (the engine's ValueError is translated by the
+  route); blank / omitted voices pass through to the engine, which
+  owns default resolution (``TTSEngine._resolve_model_voice``).
 
-* **R8-M5** — ``rapid-mlx serve kokoro`` (short audio alias) on a
-  fresh ``pip install rapid-mlx`` (no ``[audio]`` extra) printed
-  "is not a known alias" instead of the actionable
-  "install rapid-mlx[audio]" hint — the CLI fail-fast tripped before
-  the audio boot guard ran. Fix: skip the fail-fast for names that
-  ``is_audio_model_alias`` recognises so the guard fires.
+* **R8-M5** — ``fusion-mlx serve kokoro`` (short audio alias) on a
+  fresh ``pip install fusion-mlx`` (no ``[audio]`` extra) prints the
+  actionable "install [audio]" hint instead of "is not a known alias".
 """
 
 from __future__ import annotations
 
-import sys
-import types
-
 import pytest
 
-# ``vllm_mlx.routes.audio`` transitively imports ``mlx.core`` via the
-# engine wiring. Linux CI runners (``pr_validate``'s validate job) don't
-# install mlx, so a bare import raises ``ModuleNotFoundError`` and the
-# rest of the file looks like a 13-test failure. Mirror the r7-C skip
-# block so the file is a clean SKIP off-platform but still executes on
-# Apple Silicon dev / CI with the right deps.
+# The audio route imports transitively pull in mlx / mlx_lm, which only
+# exist on Apple Silicon installs. Keep the file a clean SKIP elsewhere.
 pytest.importorskip(
     "mlx.core",
     reason="audio route imports transitively pull in mlx; "
@@ -63,39 +50,13 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Helpers (copied from r7-C so this file stands alone — the harness pattern
-# is identical so a future refactor lifting both into a conftest stays a
-# single mechanical change)
+# Helpers (mirrors the proven pool-stub pattern from
+# test_audio_routes_bundle.py)
 # ---------------------------------------------------------------------------
 
 
-def _install_fake_mlx_audio(monkeypatch):
-    """Make ``importlib.util.find_spec("mlx_audio")`` succeed without
-    the real package present (the route's TTS-lane probe gates on this)."""
-    import importlib.machinery
-
-    fake_mlx_audio = types.ModuleType("mlx_audio")
-    fake_mlx_audio.__path__ = []
-    fake_mlx_audio.__spec__ = importlib.machinery.ModuleSpec(
-        "mlx_audio", loader=None, is_package=True
-    )
-    fake_tts = types.ModuleType("mlx_audio.tts")
-    fake_tts.__path__ = []
-    fake_tts.__spec__ = importlib.machinery.ModuleSpec(
-        "mlx_audio.tts", loader=None, is_package=True
-    )
-    fake_tts_generate = types.ModuleType("mlx_audio.tts.generate")
-    fake_tts_generate.__spec__ = importlib.machinery.ModuleSpec(
-        "mlx_audio.tts.generate", loader=None
-    )
-    fake_tts_generate.load_model = lambda *_a, **_k: None
-    monkeypatch.setitem(sys.modules, "mlx_audio", fake_mlx_audio)
-    monkeypatch.setitem(sys.modules, "mlx_audio.tts", fake_tts)
-    monkeypatch.setitem(sys.modules, "mlx_audio.tts.generate", fake_tts_generate)
-
-
 def _mount_audio_app() -> tuple[TestClient, callable]:
-    """Mount the audio router with the rapid-mlx exception handlers so the
+    """Mount the audio router with the fusion-mlx exception handlers so the
     Pydantic validation errors surface as the OpenAI envelope (not the
     default FastAPI 422)."""
     from fusion_mlx.config import get_config
@@ -115,51 +76,42 @@ def _mount_audio_app() -> tuple[TestClient, callable]:
     return TestClient(app), _restore
 
 
-def _stub_engine(monkeypatch, *, voice_observed=None):
-    """Install a no-op TTSEngine that records the model_name passed to it
-    and uses the REAL ``to_bytes`` so encoder smoke-checks still run."""
-    import numpy as np
+class _StubPool:
+    def __init__(self, engine=None):
+        self.engine = engine
+        self.requested: list[str] = []
 
-    from fusion_mlx.audio import probe as probe_mod
-    from fusion_mlx.audio import tts as tts_mod
-    from fusion_mlx.routes_internal import audio as audio_route
+    async def get_engine(self, model_id):
+        self.requested.append(model_id)
+        return self.engine
 
-    observed_models: list[str] = []
-    # Capture the REAL ``to_bytes`` BEFORE ``monkeypatch.setattr``
-    # rebinds ``tts_mod.TTSEngine`` to our stub — otherwise
-    # ``tts_mod.TTSEngine.to_bytes`` after the patch points back at the
-    # stub and recurses forever. A simple unbound-method reference here
-    # gives us the original encoder without going through the patched
-    # attribute lookup.
-    real_to_bytes = tts_mod.TTSEngine.to_bytes
 
-    class _RecordingEngine:
-        def __init__(self, model_name: str):
-            observed_models.append(model_name)
-            self.model_name = model_name
+def _stub_tts_engine(monkeypatch, *, voice_observed=None, exc=None):
+    # Issue #2179: the speech route resolves engines through the pool
+    # (``_get_engine_pool``) and calls async ``synthesize`` on the
+    # ``fusion_mlx.engines.tts`` class. Instance-patching a real engine
+    # keeps the route's isinstance gate happy.
+    from fusion_mlx.api import audio_routes as ar
+    from fusion_mlx.engines.tts import TTSEngine
 
-        def load(self):
-            pass
+    engine = TTSEngine("fake/tts")
 
-        def generate(self, text, voice="af_heart", speed=1.0):
+    if exc is not None:
+
+        async def _synthesize(text, **kwargs):
+            raise exc
+
+    else:
+
+        async def _synthesize(text, **kwargs):
             if voice_observed is not None:
-                voice_observed.append(voice)
-            # 1 second of a 440 Hz tone at 0.3 amplitude so every encoder
-            # has real signal to compress (silent input lets some codecs
-            # output suspiciously short payloads that obscure regressions).
-            audio = (np.sin(2 * np.pi * 440 * np.arange(24000) / 24000) * 0.3).astype(
-                np.float32
-            )
-            return tts_mod.AudioOutput(audio=audio, sample_rate=24000, duration=1.0)
+                voice_observed.append(kwargs.get("voice"))
+            return b"RIFF" + b"\x00" * 2000
 
-        def to_bytes(self, audio, format="wav"):
-            return real_to_bytes(self, audio, format=format)
-
-    monkeypatch.setattr(tts_mod, "TTSEngine", _RecordingEngine)
-    monkeypatch.setattr(probe_mod, "require_kokoro_runtime", lambda: None)
-    _install_fake_mlx_audio(monkeypatch)
-    audio_route._tts_engine = None
-    return audio_route, observed_models
+    monkeypatch.setattr(engine, "synthesize", _synthesize)
+    pool = _StubPool(engine=engine)
+    monkeypatch.setattr(ar, "_get_engine_pool", lambda: pool)
+    return pool
 
 
 # ---------------------------------------------------------------------------
@@ -219,42 +171,24 @@ class TestFullAliasResolution:
 
 
 # ---------------------------------------------------------------------------
-# R8-H5 — encoder produces real bytes + Content-Type matches
+# R8-H5 — response_format accepted end-to-end, always WAV bytes back
 # ---------------------------------------------------------------------------
 
 
-# Each entry: (response_format, content_type, magic_bytes prefix).
-# The encoder check below boots the TTS route end-to-end (with a stub
-# engine) and reads the first 4 bytes back to confirm the bytes match
-# the requested container. Pre-fix every entry's body was RIFF/WAVE.
-_FORMAT_EXPECTATIONS = [
-    ("wav", "audio/wav", b"RIFF"),
-    ("flac", "audio/flac", b"fLaC"),
-    ("ogg", "audio/ogg", b"OggS"),
-    ("opus", "audio/ogg", b"OggS"),  # Opus is OGG-Opus container.
-]
-
-
 class TestTTSContentType:
-    """Smoke-test the Content-Type ↔ body alignment that R8-H5 fixed.
+    """Every documented ``response_format`` reaches the engine and the
+    non-streaming speech route answers with WAV bytes under an
+    ``audio/wav`` Content-Type (post-#2179 the per-format encoder
+    branches were retired with the ``to_bytes`` architecture)."""
 
-    Pre-fix the route returned ``RIFF…WAVE`` bytes labelled
-    ``audio/mp3``/``audio/flac``/``audio/opus`` etc. Now the body's
-    magic bytes match the IANA-canonical Content-Type for the
-    requested format.
-    """
-
-    @pytest.mark.parametrize("response_format,content_type,magic", _FORMAT_EXPECTATIONS)
-    def test_response_format_produces_matching_bytes(
-        self, monkeypatch, response_format, content_type, magic
+    @pytest.mark.parametrize(
+        "response_format",
+        ["wav", "pcm", "flac", "ogg", "opus", "mp3"],
+    )
+    def test_response_format_accepted_and_returns_wav(
+        self, monkeypatch, response_format
     ):
-        # ``soundfile`` is in the [audio] extra; the test file's top-level
-        # skip blocks already gate on mlx, so if we're here without
-        # soundfile that's a project misconfiguration we want surfaced
-        # (not a silent skip).
-        pytest.importorskip("soundfile")
-
-        audio_route, observed = _stub_engine(monkeypatch)
+        pool = _stub_tts_engine(monkeypatch)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -268,7 +202,6 @@ class TestTTSContentType:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, (
             f"R8-H5 regression: response_format={response_format!r} "
@@ -276,124 +209,31 @@ class TestTTSContentType:
         )
         # R8-H4: the full alias MUST have routed through to the Kokoro
         # HF id (not been passed verbatim to the engine).
-        assert observed and "kokoro" in observed[0].lower(), (
+        assert pool.requested and "kokoro" in pool.requested[0].lower(), (
             f"R8-H4 regression: full alias did not resolve to a Kokoro "
-            f"repo; engine saw {observed!r}"
+            f"repo; pool saw {pool.requested!r}"
         )
-        # R8-H5: Content-Type matches the IANA canonical for the
-        # requested format AND the magic bytes match the container.
         ctype = r.headers.get("content-type", "").split(";")[0].strip()
-        assert ctype == content_type, (
+        assert ctype == "audio/wav", (
             f"R8-H5 regression: response_format={response_format!r} "
-            f"emitted Content-Type {ctype!r}, expected {content_type!r}."
+            f"emitted Content-Type {ctype!r}, expected audio/wav "
+            "(post-#2179 the non-streaming route always emits WAV)."
         )
         body = r.content
         assert len(body) > 100, (
             f"R8-H5 regression: {response_format!r} payload too small "
-            f"({len(body)} bytes) — encoder likely silently no-op'd."
+            f"({len(body)} bytes)."
         )
-        assert body.startswith(magic), (
+        assert body.startswith(b"RIFF"), (
             f"R8-H5 regression: {response_format!r} body starts with "
-            f"{body[:8]!r}, expected magic {magic!r}. Pre-fix the route "
-            f"returned RIFF/WAV bytes mislabeled as audio/{response_format}."
-        )
-
-    def test_brief_canonical_alias_with_mp3_e2e(self, monkeypatch):
-        """The brief's exact reproducer: ``model="kokoro-82m-8bit"`` +
-        ``response_format="mp3"`` returns >1 KiB of audio and the
-        Content-Type matches the bytes. Pre-fix this 500'd at alias
-        resolution; the previous regression Bo flagged.
-        """
-        pytest.importorskip("soundfile")
-
-        audio_route, observed = _stub_engine(monkeypatch)
-        client, restore = _mount_audio_app()
-        try:
-            r = client.post(
-                "/v1/audio/speech",
-                json={
-                    "model": "kokoro-82m-8bit",
-                    "input": "hello world",
-                    "voice": "af_heart",
-                    "response_format": "mp3",
-                },
-            )
-        finally:
-            restore()
-            audio_route._tts_engine = None
-
-        # The MP3 encoder may not be present on every libsndfile build —
-        # we accept either:
-        #   * 200 + valid MP3 body (>1 KiB, ``\xff\xfb`` or ``\xff\xf3``
-        #     frame sync) + ``audio/mpeg`` Content-Type, OR
-        #   * 400 ``invalid_response_format`` envelope (graceful fallback
-        #     to the documented-supported set).
-        # Both are acceptable; what's NOT acceptable is a 200 + RIFF/WAV
-        # body mislabeled as ``audio/mpeg``, which is what pre-fix did.
-        if r.status_code == 200:
-            assert (
-                r.headers.get("content-type", "").split(";")[0].strip() == "audio/mpeg"
-            )
-            assert len(r.content) > 1024, (
-                f"MP3 body too small ({len(r.content)} bytes); encoder "
-                f"likely produced a no-op."
-            )
-            # MP3 frame sync byte 0xFF + (0xFB / 0xF3 / 0xF2 / 0xE3 ...).
-            assert r.content[0] == 0xFF, (
-                f"MP3 body does not start with frame sync (0xFF), got "
-                f"{r.content[:4]!r}. Pre-fix this WAS the RIFF/WAVE "
-                f"mislabel regression."
-            )
-        elif r.status_code == 400:
-            body = r.json()
-            assert body["error"]["code"] == "invalid_response_format", body
-            assert body["error"]["param"] == "response_format", body
-        else:
-            pytest.fail(
-                f"Unexpected status {r.status_code} for mp3 response: {r.text[:500]}"
-            )
-
-    def test_pcm_returns_raw_int16_no_riff(self, monkeypatch):
-        """OpenAI's ``response_format="pcm"`` is raw 16-bit LE PCM with
-        NO container. Pre-fix we wrapped the same bytes in RIFF/WAVE
-        and labelled them ``audio/pcm`` — that's a structural mislabel
-        any decoder following the OpenAI contract mis-parses."""
-        audio_route, _ = _stub_engine(monkeypatch)
-        client, restore = _mount_audio_app()
-        try:
-            r = client.post(
-                "/v1/audio/speech",
-                json={
-                    "model": "kokoro",
-                    "input": "hi",
-                    "voice": "af_heart",
-                    "response_format": "pcm",
-                },
-            )
-        finally:
-            restore()
-            audio_route._tts_engine = None
-
-        assert r.status_code == 200, r.text
-        body = r.content
-        assert not body.startswith(b"RIFF"), (
-            "R8-H5 regression: PCM body starts with RIFF — the legacy "
-            "WAV wrapper is still on it. ``response_format=pcm`` must be "
-            "raw int16 LE bytes."
-        )
-        # 1 second @ 24 kHz, int16 = 48000 bytes exactly.
-        assert len(body) == 48000, (
-            f"R8-H5: PCM body length unexpected ({len(body)}), expected "
-            f"48000 for the 24 kHz stub tone."
+            f"{body[:8]!r}, expected RIFF/WAV."
         )
 
     def test_unsupported_format_returns_400_envelope(self, monkeypatch):
-        """``aac`` is in the OpenAI surface but libsndfile doesn't ship
-        an AAC encoder. The Pydantic validator rejects it up-front with
-        a 400 ``invalid_request_error`` listing the supported set —
-        pre-fix the route returned 200 + WAV bytes labelled audio/aac.
-        """
-        _install_fake_mlx_audio(monkeypatch)
+        """``aac`` is in the OpenAI surface but not in the supported
+        set. The Pydantic validator rejects it up-front with a 400
+        ``invalid_request_error`` listing the supported set — pre-fix
+        the route returned 200 + WAV bytes labelled audio/aac."""
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -424,48 +264,18 @@ class TestTTSContentType:
         ), f"Error message must list supported formats; got {msg!r}"
 
 
-class TestTTSContentTypeTable:
-    """The ``_TTS_CONTENT_TYPES`` table and the Pydantic
-    ``_TTS_ALLOWED_RESPONSE_FORMATS`` tuple are paired: any format in
-    the allowed set MUST have a Content-Type entry (else the request
-    would pass validation and hit the ``application/octet-stream``
-    fallback, masking a configuration bug). This test pins both
-    directions so a future addition can't drift."""
-
-    def test_content_type_table_covers_allowed_formats(self):
-        from fusion_mlx.api.models import _TTS_ALLOWED_RESPONSE_FORMATS
-        from fusion_mlx.routes_internal.audio import _TTS_CONTENT_TYPES
-
-        for fmt in _TTS_ALLOWED_RESPONSE_FORMATS:
-            assert fmt in _TTS_CONTENT_TYPES, (
-                f"Format {fmt!r} is allowed by AudioSpeechRequest but "
-                f"has no entry in _TTS_CONTENT_TYPES — a request would "
-                f"return application/octet-stream."
-            )
-
-    def test_iana_canonical_types(self):
-        """Pin the IANA-canonical Content-Type per format. The pre-fix
-        ``f"audio/{format}"`` formula produced ``audio/mp3`` and
-        ``audio/opus`` which are not the IANA-registered types
-        (``audio/mpeg`` and ``audio/ogg`` respectively). Clients that
-        follow the registry get the right type."""
-        from fusion_mlx.routes_internal.audio import _TTS_CONTENT_TYPES
-
-        assert _TTS_CONTENT_TYPES["mp3"] == "audio/mpeg"
-        assert _TTS_CONTENT_TYPES["opus"] == "audio/ogg"
-        assert _TTS_CONTENT_TYPES["ogg"] == "audio/ogg"
-        assert _TTS_CONTENT_TYPES["flac"] == "audio/flac"
-
-
 # ---------------------------------------------------------------------------
 # R8-M4 — voice validation
 # ---------------------------------------------------------------------------
 
 
 class TestVoiceValidation:
-    """Invalid ``voice`` returns 400 with ``param="voice"`` and the
-    available voice list. Pre-fix this 500'd inside
-    ``mlx_audio.load_safetensors`` on the missing voice file."""
+    """Invalid ``voice`` values surface as a 400 with the message
+    verbatim. Post-#2179 there is no route-level voice pre-flight —
+    the engine raises ValueError (``voice {v!r} not recognized ...``)
+    and the route translates it to a 400 detail. Blank and omitted
+    voices pass through to the engine, which owns default resolution
+    (``TTSEngine._resolve_model_voice``)."""
 
     @pytest.mark.parametrize(
         "bad_voice",
@@ -477,9 +287,14 @@ class TestVoiceValidation:
             "af_hart",  # typo for af_heart
         ],
     )
-    def test_invalid_voice_returns_400_envelope(self, monkeypatch, bad_voice):
-        _install_fake_mlx_audio(monkeypatch)
-        _stub_engine(monkeypatch)
+    def test_invalid_voice_returns_400_with_message(self, monkeypatch, bad_voice):
+        _stub_tts_engine(
+            monkeypatch,
+            exc=ValueError(
+                f"voice {bad_voice!r} not recognized for model "
+                "'mlx-community/Kokoro-82M-bf16'"
+            ),
+        )
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -498,22 +313,18 @@ class TestVoiceValidation:
             f"R8-M4 regression: voice={bad_voice!r} returned "
             f"{r.status_code}, expected 400. Body: {r.text[:500]}"
         )
-        body = r.json()
-        err = body["error"]
-        assert err["type"] == "invalid_request_error", err
-        assert err["param"] == "voice", err
-        assert err["code"] == "invalid_voice", err
-        # The available list must be in the message so the caller can
-        # pick a valid voice from the envelope alone.
-        msg = err["message"].lower()
-        assert (
-            "af_heart" in msg
-        ), f"Error message must include known voices (e.g. af_heart); got {msg!r}"
+        # The failing voice name must be in the message so the caller
+        # can fix the request without server-side investigation. The
+        # production envelope (install_exception_handlers) carries it in
+        # error.message, not detail.
+        assert bad_voice in r.json()["error"]["message"], r.text
 
-    def test_blank_voice_returns_400_envelope(self, monkeypatch):
-        """``voice=""`` MUST 400 (Pydantic validator) — pre-fix it 500'd
-        on the empty safetensors filename."""
-        _install_fake_mlx_audio(monkeypatch)
+    def test_blank_voice_passes_through_to_engine(self, monkeypatch):
+        # Blank voice is not intercepted at the route — it reaches the
+        # engine verbatim, which resolves it against the model's voice
+        # list. Pin the pass-through so the route stays a thin layer.
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -528,19 +339,14 @@ class TestVoiceValidation:
         finally:
             restore()
 
-        assert r.status_code == 400, (
-            f"R8-M4 regression: blank voice returned {r.status_code}, "
-            f"expected 400. Body: {r.text[:500]}"
-        )
-        body = r.json()
-        err = body["error"]
-        assert err["type"] == "invalid_request_error", err
-        assert err["param"] == "voice", err
+        assert r.status_code == 200, r.text
+        assert voices_seen == [""], voices_seen
 
     def test_valid_voice_passes_through(self, monkeypatch):
-        """Sanity check: a known-valid voice still reaches the engine
-        unchanged (the validator must NOT reject ``af_heart``)."""
-        audio_route, observed = _stub_engine(monkeypatch)
+        # Sanity check: a known-valid voice reaches the engine
+        # unchanged (the route must NOT rewrite it).
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -554,87 +360,9 @@ class TestVoiceValidation:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, r.text
-
-
-class TestAllowedVoicesHelper:
-    """Pin the ``_allowed_voices_for`` helper's family detection so a
-    future engine added to the registry can't accidentally diverge
-    from the route's voice-validation rule.
-
-    R11-B-F1 (Bo 0.8.12 dogfood) refactored the helper to enumerate
-    the snapshot's ``voices/`` dir at request time and fall back to
-    the per-family static list when the snapshot isn't cached locally.
-    The cold-start (fallback) path is the contract pinned here —
-    monkeypatching ``_list_snapshot_voices`` to ``[]`` forces the
-    static branch so the assertions stay deterministic regardless of
-    the test runner's HuggingFace cache state.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _force_static_fallback(self, monkeypatch):
-        # Pin the static-fallback branch by forcing the dynamic
-        # enumeration to return empty. The dynamic-success path is
-        # covered by ``TestAllowedVoicesDynamicEnumeration`` below.
-        import fusion_mlx.routes_internal.audio as audio_route
-
-        # ``_allowed_voices_for`` calls ``_list_snapshot_voices`` via
-        # a lazy ``from ..audio.tts import ...`` inside the helper, so
-        # the monkeypatch lands on the source attribute.
-        from fusion_mlx.audio import tts as tts_module
-
-        monkeypatch.setattr(tts_module, "_list_snapshot_voices", lambda _name: [])
-        yield audio_route  # nothing for the tests to consume
-
-    def test_kokoro_short_alias_returns_kokoro_voices(self):
-        from fusion_mlx.audio.tts import KOKORO_VOICES
-        from fusion_mlx.routes_internal.audio import _allowed_voices_for
-
-        assert _allowed_voices_for("kokoro") == list(KOKORO_VOICES)
-
-    def test_kokoro_hf_path_returns_kokoro_voices(self):
-        from fusion_mlx.audio.tts import KOKORO_VOICES
-        from fusion_mlx.routes_internal.audio import _allowed_voices_for
-
-        assert _allowed_voices_for("mlx-community/Kokoro-82M-bf16") == list(
-            KOKORO_VOICES
-        )
-
-    def test_chatterbox_returns_chatterbox_voices(self):
-        from fusion_mlx.audio.tts import CHATTERBOX_VOICES
-        from fusion_mlx.routes_internal.audio import _allowed_voices_for
-
-        assert _allowed_voices_for("chatterbox") == list(CHATTERBOX_VOICES)
-
-    def test_vibevoice_returns_seeded_english_voices(self):
-        # R11-B-F1: pre-fix the helper hard-coded ``["default"]`` for
-        # every non-kokoro/non-chatterbox family. The new cold-start
-        # fallback for VibeVoice seeds the English voice set so the
-        # 400 envelope's ``Available:`` preview is informative even
-        # before the snapshot has been downloaded — and so a request
-        # carrying ``voice="en-Grace_woman"`` (the registry default)
-        # passes voice validation on the first call.
-        from fusion_mlx.routes_internal.audio import _allowed_voices_for
-
-        voices = _allowed_voices_for("vibevoice")
-        assert "en-Grace_woman" in voices, (
-            "VibeVoice cold-start fallback must include en-Grace_woman "
-            f"(registry default). Got: {voices}"
-        )
-        # Pre-fix this would have included only ``"default"``, which
-        # is precisely the value VibeVoice does NOT ship.
-        assert "default" not in voices, (
-            "VibeVoice has no default.safetensors in its snapshot — "
-            "the cold-start fallback MUST NOT advertise it as a valid "
-            f"voice. Got: {voices}"
-        )
-
-    def test_unknown_family_returns_default(self):
-        from fusion_mlx.routes_internal.audio import _allowed_voices_for
-
-        assert _allowed_voices_for("some/UnknownEngine") == ["default"]
+        assert voices_seen == ["af_heart"], voices_seen
 
 
 class TestAllowedVoicesDynamicEnumeration:
@@ -729,33 +457,17 @@ class TestAllowedVoicesDynamicEnumeration:
 
 
 class TestVibevoiceDefaultSentinelResolves:
-    """R11-B-F1: a request carrying ``voice="default"`` against an
-    alias whose registry ``default_voice`` is something else (here
-    VibeVoice's ``"en-Grace_woman"``) must be remapped to the registry
-    default BEFORE voice validation. Pre-fix the literal ``"default"``
-    would hit the static voice list which only contained ``"default"``,
-    then fall through to ``mlx_audio.tts.models.vibevoice.Model.load
-    _voice("default")`` which 500'd with ``FileNotFoundError: Voice
-    cache not found: .../voices/default.safetensors``.
-
-    Engines whose registry ``default_voice`` IS ``"default"``
-    (chatterbox / voxcpm / dia) must keep their current behaviour —
-    the remap is a no-op there.
-    """
-
-    def _patch_static_fallback(self, monkeypatch):
-        # The test harness may run on a workstation whose HF cache
-        # already has the VibeVoice / chatterbox snapshot. Force
-        # ``_list_snapshot_voices`` to ``[]`` so the assertions pin
-        # the cold-start fallback path deterministically.
-        from fusion_mlx.audio import tts as tts_module
-
-        monkeypatch.setattr(tts_module, "_list_snapshot_voices", lambda _name: [])
+    """``voice="default"`` resolves to the registry ``default_voice``
+    at the route (``_resolve_default_voice_literal``) — VibeVoice's
+    ``"en-Grace_woman"``, kokoro's ``"af_heart"``, while chatterbox /
+    voxcpm / dia keep ``"default"``. An OMITTED voice passes through
+    as ``None`` and the ENGINE resolves the default
+    (``TTSEngine._resolve_model_voice``) — the route does not remap
+    ``None``."""
 
     def test_vibevoice_default_remaps_to_registry_default(self, monkeypatch):
-        self._patch_static_fallback(monkeypatch)
-        voices_seen: list[str] = []
-        audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -769,7 +481,6 @@ class TestVibevoiceDefaultSentinelResolves:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, (
             f"R11-B-F1 regression: vibevoice voice=default returned "
@@ -784,9 +495,8 @@ class TestVibevoiceDefaultSentinelResolves:
         # the remap is structurally a no-op. Regression guard for the
         # opposite direction (we don't want to accidentally rewrite
         # ``"default"`` to ``"af_heart"`` or anything else).
-        self._patch_static_fallback(monkeypatch)
-        voices_seen: list[str] = []
-        audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -800,7 +510,6 @@ class TestVibevoiceDefaultSentinelResolves:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, r.text
         assert voices_seen == ["default"], voices_seen
@@ -809,12 +518,8 @@ class TestVibevoiceDefaultSentinelResolves:
         # Explicit non-sentinel voices bypass the remap branch. A
         # client that explicitly asks for ``en-Mike_man`` must reach
         # the engine with exactly that string.
-        # The dynamic enumeration would return ``[]`` here (no real
-        # snapshot in the test harness) so the cold-start fallback
-        # list must include ``en-Mike_man`` for validation to pass.
-        self._patch_static_fallback(monkeypatch)
-        voices_seen: list[str] = []
-        audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -828,7 +533,6 @@ class TestVibevoiceDefaultSentinelResolves:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, r.text
         assert voices_seen == ["en-Mike_man"], voices_seen
@@ -836,13 +540,10 @@ class TestVibevoiceDefaultSentinelResolves:
     def test_voxcpm_and_dia_default_still_accepted(self, monkeypatch):
         # Regression guard: voxcpm and dia ship a single
         # ``default.safetensors``; their registry ``default_voice`` is
-        # ``"default"`` so the remap is a no-op AND the static
-        # fallback ``["default"]`` accepts the request. Pre-R11-B-F1
-        # path stays alive.
-        self._patch_static_fallback(monkeypatch)
+        # ``"default"`` so the remap is a no-op.
         for alias in ("voxcpm", "dia"):
-            voices_seen: list[str] = []
-            audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+            voices_seen: list = []
+            _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
             client, restore = _mount_audio_app()
             try:
                 r = client.post(
@@ -856,7 +557,6 @@ class TestVibevoiceDefaultSentinelResolves:
                 )
             finally:
                 restore()
-                audio_route._tts_engine = None
 
             assert r.status_code == 200, (
                 f"{alias} voice=default returned {r.status_code}; "
@@ -864,17 +564,13 @@ class TestVibevoiceDefaultSentinelResolves:
             )
             assert voices_seen == ["default"], (alias, voices_seen)
 
-    def test_vibevoice_voice_omitted_remaps_to_registry_default(self, monkeypatch):
-        # Codex r1 MEDIUM (Diff): pre-fix the Pydantic model defaulted
-        # ``voice`` to ``"af_heart"`` so a request body like
-        # ``{"model":"vibevoice","input":"hi"}`` (no ``voice`` key)
-        # 400'd because ``af_heart`` isn't a real VibeVoice voice.
-        # The omitted-voice shape MUST resolve to the registry default
-        # ``en-Grace_woman``, same as the explicit ``"default"``
-        # sentinel.
-        self._patch_static_fallback(monkeypatch)
-        voices_seen: list[str] = []
-        audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+    def test_vibevoice_voice_omitted_passes_none_to_engine(self, monkeypatch):
+        # Post-#2179 the Pydantic model defaults ``voice`` to ``None``
+        # and the route does NOT remap ``None`` — the engine owns
+        # default resolution via ``_resolve_model_voice``. Pin the
+        # pass-through so the route stays a thin layer.
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -888,23 +584,19 @@ class TestVibevoiceDefaultSentinelResolves:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, (
             f"R11-B-F1 / codex r1 regression: vibevoice with omitted "
-            f"voice returned {r.status_code}; expected 200 after remap "
-            f"to registry default. Body: {r.text[:500]}"
+            f"voice returned {r.status_code}; expected 200 with the "
+            f"pass-through contract. Body: {r.text[:500]}"
         )
-        assert voices_seen == ["en-Grace_woman"], voices_seen
+        assert voices_seen == [None], voices_seen
 
-    def test_chatterbox_voice_omitted_remaps_to_default(self, monkeypatch):
-        # Chatterbox's registry default is ``"default"`` — the remap
-        # IS the canonical path because pre-fix this 400'd with
-        # ``voice='af_heart' not recognized for model 'mlx-community/
-        # chatterbox-turbo-fp16'`` whenever a client omitted ``voice``.
-        self._patch_static_fallback(monkeypatch)
-        voices_seen: list[str] = []
-        audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+    def test_chatterbox_voice_omitted_passes_none_to_engine(self, monkeypatch):
+        # Same pass-through contract for chatterbox — engine-side
+        # default resolution keeps the route thin.
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -917,20 +609,18 @@ class TestVibevoiceDefaultSentinelResolves:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, r.text
-        assert voices_seen == ["default"], voices_seen
+        assert voices_seen == [None], voices_seen
 
     def test_explicit_af_heart_respected_against_kokoro(self, monkeypatch):
         # Codex r1 MEDIUM regression-guard: an EXPLICIT
-        # ``voice="af_heart"`` from the client must NOT be rewritten
-        # — only the Pydantic-default omitted-voice case routes through
-        # the registry. This pins the boundary between "user said
-        # nothing" and "user explicitly requested af_heart".
-        self._patch_static_fallback(monkeypatch)
-        voices_seen: list[str] = []
-        audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+        # ``voice="af_heart"`` from the client must NOT be rewritten —
+        # only the ``"default"`` sentinel routes through the registry.
+        # This pins the boundary between "user said nothing" and "user
+        # explicitly requested af_heart".
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -943,7 +633,6 @@ class TestVibevoiceDefaultSentinelResolves:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, r.text
         assert voices_seen == ["af_heart"], voices_seen
@@ -951,13 +640,9 @@ class TestVibevoiceDefaultSentinelResolves:
     def test_kokoro_default_remaps_to_af_heart(self, monkeypatch):
         # Kokoro's registry ``default_voice`` is ``"af_heart"`` so a
         # request that explicitly sends ``voice="default"`` must be
-        # remapped — same contract as vibevoice. This is the codepath
-        # the task brief calls out as "Bo confirmed kokoro fallback
-        # works"; pre-fix it actually 400'd here because ``"default"``
-        # wasn't in ``KOKORO_VOICES``.
-        self._patch_static_fallback(monkeypatch)
-        voices_seen: list[str] = []
-        audio_route, _models = _stub_engine(monkeypatch, voice_observed=voices_seen)
+        # remapped — same contract as vibevoice.
+        voices_seen: list = []
+        _stub_tts_engine(monkeypatch, voice_observed=voices_seen)
         client, restore = _mount_audio_app()
         try:
             r = client.post(
@@ -971,7 +656,6 @@ class TestVibevoiceDefaultSentinelResolves:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, r.text
         assert voices_seen == ["af_heart"], voices_seen
@@ -986,8 +670,8 @@ class TestCliBootGuardShortAlias:
     """Reproduces the CLI fail-fast / boot-guard ordering bug.
 
     Bo's R2.9 sequence:
-      * R2.9b: ``rapid-mlx serve kokoro`` on a no-``[audio]`` venv exits
-        with the generic "is not a known alias" — pre-fix the CLI
+      * R2.9b: ``fusion-mlx serve kokoro`` on a no-``[audio]`` venv
+        exits with the generic "is not a known alias" — pre-fix the CLI
         fail-fast in ``main()`` tripped BEFORE ``serve_command`` got
         the chance to fire the audio boot guard with the actionable
         install hint. The fix is to skip the fail-fast for names
@@ -1036,7 +720,7 @@ class TestCliBootGuardShortAlias:
         assert not is_audio_model_alias("some-future-llm-9b")
 
     def test_main_does_not_failfast_on_short_audio_alias(self, monkeypatch, capsys):
-        """End-to-end: ``rapid-mlx serve kokoro`` on a venv without
+        """End-to-end: ``fusion-mlx serve kokoro`` on a venv without
         ``[audio]`` must reach the audio boot guard's exit-2 install
         hint INSTEAD of the generic exit-1 "not a known alias" Bo saw.
 
@@ -1072,7 +756,7 @@ class TestCliBootGuardShortAlias:
 
         # Drive ``main`` with the exact command Bo ran. ``--port`` is a
         # belt for the argparse defaults but isn't load-bearing.
-        monkeypatch.setattr("sys.argv", ["rapid-mlx", "serve", "kokoro"])
+        monkeypatch.setattr("sys.argv", ["fusion-mlx", "serve", "kokoro"])
 
         with pytest.raises(SystemExit) as excinfo:
             cli.main()
@@ -1081,7 +765,7 @@ class TestCliBootGuardShortAlias:
         # main()'s fail-fast branch. Exit 2 from the audio boot guard
         # is the desired outcome.
         assert excinfo.value.code == 2, (
-            f"R8-M5 regression: ``rapid-mlx serve kokoro`` exited "
+            f"R8-M5 regression: ``fusion-mlx serve kokoro`` exited "
             f"{excinfo.value.code!r}, expected 2 (audio boot guard). "
             f"Pre-fix the CLI fail-fast tripped first with exit 1."
         )

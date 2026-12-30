@@ -33,7 +33,7 @@ from fastapi import (
 from fastapi.responses import Response, StreamingResponse
 
 from ..engines.audio_utils import wav_bytes_to_pcm_frames, wav_header
-from ..middleware.auth import check_rate_limit, verify_api_key
+from ..middleware.auth import check_rate_limit, verify_api_key, verify_api_key_ws
 from ..pool import EnginePool
 from ..server_metrics import get_server_metrics
 from .audio_models import (
@@ -714,22 +714,19 @@ async def create_transcription(
 # end. Silent windows are never decoded (whisper would emit phantom text on
 # non-speech) and produce at most one empty partial per silence stretch.
 # One utterance per connection; the server closes with 1000 after the
-# final. Auth mirrors /v1/responses/ws: ?token=<api_key> query param or
-# sec-websocket-protocol prefix; rejected handshakes close 4401.
-@router.websocket("/v1/audio/stream/asr")
+# final. Auth: static verify_api_key_ws dependency (bind->auth ordering
+# invariant) — same token conventions as /v1/responses/ws: ?token=<api_key>
+# query param or sec-websocket-protocol prefix; rejected handshakes close
+# 4401 pre-accept.
+@router.websocket(
+    "/v1/audio/stream/asr",
+    dependencies=[Depends(verify_api_key_ws)],
+)
 async def stream_asr_ws(websocket: WebSocket):
     from fusion_mlx.engines.stt import STTEngine
 
     from ..audio.streaming import StreamingSTTSession
-    from ..config import get_config
 
-    cfg = get_config()
-    api_key = getattr(cfg, "api_key", None) or ""
-    token = websocket.query_params.get("token") or ""
-    sub = websocket.headers.get("sec-websocket-protocol", "")
-    if api_key and token != api_key and not sub.startswith(api_key):
-        await websocket.close(code=4401, reason="unauthorized")
-        return
     await websocket.accept()
 
     language = websocket.query_params.get("language") or None

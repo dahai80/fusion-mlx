@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """F-K-* regression tests — Karim's audio routes bundle (0.8.5 dogfood).
 
-Four findings from Karim's r1/r2 probe runs:
+Original findings from Karim's r1/r2 probe runs:
 
 * **F-K-WHISPER-500** — ``/v1/audio/transcriptions`` with
   ``model=whisper-large-v3`` 500'd because the mlx-community Whisper
@@ -11,20 +11,21 @@ Four findings from Karim's r1/r2 probe runs:
   ``ValueError: Processor not found``. The integration-layer fix loads
   the WhisperProcessor from the OpenAI counterpart repo.
 
-* **F-K-KOKORO-MISAKI** — ``/v1/audio/speech`` with Kokoro 503'd
-  because Kokoro's lazy ``misaki`` G2P import fails on installs without
-  the ``[audio]`` extra. The fix gates the missing extra at the route
-  boundary so the 503 fires BEFORE weight load.
-
-* **F-K-TRANSLATIONS-MISSING** — ``/v1/audio/translations`` 404'd
-  because the route was never registered. The fix mirrors the
-  transcriptions route via a shared helper, forcing ``task="translate"``.
+* F-K-KOKORO-MISAKI / F-K-TRANSLATIONS-MISSING (#2179 retirement):
+  the route-level Kokoro/misaki 503 gate and the /v1/audio/translations
+  route no longer exist in this lineage — translations was never
+  ported to the MLX stack, and Kokoro's misaki dependency is gated at
+  the probe layer (``fusion_mlx.audio.probe.require_kokoro_runtime``,
+  covered by test_audio_probe / test_audio_r7_c / test_audio_r8_a).
+  The route-level tests pinning those dead contracts were deleted with
+  them; the Whisper finding is now pinned at the engine layer (where
+  the actionable hint lives) plus route level (pool contract).
 
 * **F-K-CAPABILITIES-OMIT-AUDIO** — the per-lane probe only checked
   that ``mlx_audio`` imports; a torn backend (Whisper without
   processor, Kokoro without misaki) still mounted the route then 5xx'd
   on first use. The fix adds an opt-in deep probe that runs a dry-run
-  inference per lane and surfaces the verdict via ``/v1/models``.
+  inference per lane and surfaces the verdict.
 
 Tests stub mlx_audio at the integration layer so they don't need real
 weights and run fast in CI.
@@ -41,6 +42,7 @@ import wave
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.datastructures import UploadFile
 
 # ---------------------------------------------------------------------------
 # Test fixtures: synthetic WAV + mlx_audio stub
@@ -70,7 +72,7 @@ def _install_fake_mlx_audio(monkeypatch):
     ``sys.modules`` so the shallow probe's ``find_spec("mlx_audio")``
     succeeds without crashing on a missing ``__spec__``. Used by tests
     that need the shallow lane probe to pass while exercising deeper
-    behaviour (Kokoro-misaki gate, deep probe degraded state)."""
+    behaviour."""
     import importlib.machinery
 
     fake_mlx_audio = types.ModuleType("mlx_audio")
@@ -132,29 +134,6 @@ def _mount_audio_app() -> tuple[TestClient, callable]:
     return TestClient(app), _restore
 
 
-def _mount_models_app() -> tuple[TestClient, callable]:
-    """Mount the models router on a bare FastAPI app, bypassing auth."""
-    from fusion_mlx.config import get_config
-    from fusion_mlx.routes_internal import models as models_route
-
-    app = FastAPI()
-    app.include_router(models_route.router)
-    cfg = get_config()
-    saved_api = cfg.api_key
-    saved_name = cfg.model_name
-    saved_alias = cfg.model_alias
-    cfg.api_key = None
-    cfg.model_name = "test-alias"
-    cfg.model_alias = "test-alias"
-
-    def _restore():
-        cfg.api_key = saved_api
-        cfg.model_name = saved_name
-        cfg.model_alias = saved_alias
-
-    return TestClient(app), _restore
-
-
 class _FakeWhisperResult:
     text = "hello world"
     language = "en"
@@ -162,7 +141,8 @@ class _FakeWhisperResult:
 
 
 class _FakeWhisperModel:
-    """Mimics the surface ``vllm_mlx.audio.stt.STTEngine`` touches.
+    """Mimics the surface the legacy ``fusion_mlx.audio.stt.STTEngine``
+    touches.
 
     Pre-fix the real mlx_audio Whisper model had ``_processor=None`` at
     load time (because mlx-community repos lack processor files), so
@@ -334,322 +314,202 @@ class TestWhisperProcessorPatch:
 
 
 # ---------------------------------------------------------------------------
-# F-K-WHISPER-500 — transcriptions route degrades cleanly when patch fails
+# F-K-WHISPER-500 (#2179 rewrite) — engine-layer processor hint contract
 # ---------------------------------------------------------------------------
 
 
-class TestTranscriptionsCleanEnvelopeOnProcessorFailure:
-    """When the Whisper backend can't find a processor (e.g. the
-    OpenAI fallback fetch failed too), the route must return a 503
-    ``backend_unavailable`` envelope instead of a generic 500
-    ``transcription_failed``.
+class TestSTTProcessorHint:
+    # The actionable missing-processor hint lives in the ENGINE layer
+    # (fusion_mlx.engines.stt), not the route: the route maps engine
+    # failures to a generic 500 while the wrapped RuntimeError carries
+    # the hint that lands in the server log. The old route-level 503
+    # backend_unavailable envelope was removed with the task-#292
+    # predicate gate; these tests pin the contract that replaced it.
 
-    Pre-fix the user saw 500 with a vague body — same envelope as a
-    genuinely-broken audio file — and couldn't tell whether to retry
-    with a different model or re-encode the audio.
-    """
+    def test_missing_processor_hint_mentions_preprocessor_config(self):
+        from fusion_mlx.engines.stt import _missing_processor_hint
 
-    def test_processor_not_found_returns_clean_503(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        from fusion_mlx.routes_internal import audio as audio_route
+        hint = _missing_processor_hint("mlx-community/whisper-large-v3-mlx")
+        assert "preprocessor_config.json" in hint
+        assert "whisper-large-v3-mlx" in hint
 
-        # Force a Whisper model with _processor=None to slip past the
-        # integration-layer patch (e.g. the OpenAI fetch failed).
-        fake_model = _FakeWhisperModel()
+    def test_wrap_stt_load_error_wraps_processor_errors(self):
+        from fusion_mlx.engines.stt import _wrap_stt_load_error
 
-        def _fake_load_model(model_path, **kwargs):
-            return fake_model
-
-        fake_mlx_audio_stt_utils = types.SimpleNamespace(load_model=_fake_load_model)
-        monkeypatch.setitem(
-            sys.modules, "mlx_audio.stt.utils", fake_mlx_audio_stt_utils
+        wrapped = _wrap_stt_load_error(
+            "mlx-community/whisper-large-v3-mlx",
+            ValueError("Processor not found: missing preprocessor_config.json"),
         )
+        assert isinstance(wrapped, RuntimeError)
+        assert "preprocessor_config.json" in str(wrapped)
 
-        # Make the WhisperProcessor fetch fail so _processor stays None.
-        class _BrokenProcessor:
-            @staticmethod
-            def from_pretrained(name):
-                raise OSError("simulated network failure to openai/whisper-large-v3")
+    def test_wrap_stt_load_error_passes_unrelated_errors_through(self):
+        from fusion_mlx.engines.stt import _wrap_stt_load_error
 
-        fake_transformers = types.SimpleNamespace(WhisperProcessor=_BrokenProcessor)
-        monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+        original = ValueError("totally unrelated")
+        assert _wrap_stt_load_error("m", original) is original
 
-        # Force-clear any module-level _stt_engine cached from a prior test.
-        audio_route._stt_engine = None
+    def test_validate_stt_processor_raises_for_broken_whisper(self):
+        from fusion_mlx.engines.stt import _validate_stt_processor
 
-        client, restore = _mount_audio_app()
-        try:
-            r = client.post(
-                "/v1/audio/transcriptions",
-                data={"model": "whisper-large-v3"},
-                files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
+        class _BrokenWhisper:
+            _processor = None
+
+        # The gate keys on type(model).__module__ containing "whisper".
+        _BrokenWhisper.__module__ = "mlx_audio.stt.models.whisper"
+        with pytest.raises(RuntimeError) as exc:
+            _validate_stt_processor(
+                "mlx-community/whisper-large-v3-mlx", _BrokenWhisper()
             )
-        finally:
-            restore()
-            audio_route._stt_engine = None
+        assert "preprocessor_config.json" in str(exc.value)
 
-        assert r.status_code == 503, (
-            f"Expected 503 backend_unavailable envelope when Whisper "
-            f"processor is missing, got {r.status_code}: {r.text}"
-        )
-        body = r.json()
-        assert "error" in body.get("detail", {}), body
-        err = body["detail"]["error"]
-        assert err["type"] == "backend_unavailable_error", err
-        assert err["code"] == "backend_unavailable", err
-        # Actionable hint mentions parakeet as fallback.
-        assert "parakeet" in err["message"].lower(), err
+    def test_validate_stt_processor_skips_non_whisper(self):
+        from fusion_mlx.engines.stt import _validate_stt_processor
+
+        class _OtherModel:
+            _processor = None
+
+        _OtherModel.__module__ = "mlx_audio.stt.models.parakeet"
+        # Must not raise for a non-Whisper model class.
+        _validate_stt_processor("mlx-community/parakeet-tdt-0.6b-v2", _OtherModel())
 
 
 # ---------------------------------------------------------------------------
-# F-K-WHISPER-500 — transcriptions succeed end-to-end through the route
+# #2179 rewrite — transcriptions route against the engine-pool contract
 # ---------------------------------------------------------------------------
+
+
+class _StubPool:
+    def __init__(self, engine=None, exc=None):
+        self.engine = engine
+        self.exc = exc
+
+    async def get_engine(self, model_id):
+        if self.exc is not None:
+            raise self.exc
+        return self.engine
+
+
+def _patch_pool(monkeypatch, pool):
+    from fusion_mlx.api import audio_routes as ar
+
+    # The handler resolves the pool through this accessor (see the
+    # comment above it: "patched in tests via
+    # fusion_mlx.api.audio_routes._get_engine_pool").
+    monkeypatch.setattr(ar, "_get_engine_pool", lambda: pool)
+
+
+def _fake_stt_engine(monkeypatch, result):
+    from fusion_mlx.engines.stt import STTEngine
+
+    # The route does isinstance(engine, STTEngine) against the engines
+    # module, so the fake must be a real engine instance with only the
+    # transcribe coroutine swapped out.
+    engine = STTEngine("fake/stt")
+
+    async def _transcribe(path, **kwargs):
+        return dict(result)
+
+    monkeypatch.setattr(engine, "transcribe", _transcribe)
+    return engine
+
+
+def _post_transcription(client, model="whisper"):
+    return client.post(
+        "/v1/audio/transcriptions",
+        data={"model": model},
+        files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
+    )
 
 
 class TestTranscriptionsRouteEndToEnd:
-    """Happy-path: a Whisper model with a patched processor produces
-    a 200 ``{"text": ..., "language": ..., "duration": ...}`` from
-    ``/v1/audio/transcriptions``."""
+    # Route-level contract against a stubbed engine pool: the handler
+    # resolves the alias offline ("whisper" -> registry HF id), pulls
+    # the engine from the pool, and maps pool/engine failures to
+    # 503/404/500/400. No real weights, no network.
 
-    def test_transcriptions_returns_200_with_text(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        fake_model = _FakeWhisperModel()
-        sentinel = object()
-
-        def _fake_load_model(model_path, **kwargs):
-            return fake_model
-
-        class _FakeProcessor:
-            @staticmethod
-            def from_pretrained(name):
-                return sentinel
-
-        fake_mlx_audio_stt_utils = types.SimpleNamespace(load_model=_fake_load_model)
-        monkeypatch.setitem(
-            sys.modules, "mlx_audio.stt.utils", fake_mlx_audio_stt_utils
+    def test_transcriptions_returns_200_with_text(self, monkeypatch):
+        engine = _fake_stt_engine(
+            monkeypatch,
+            {
+                "text": "hello world",
+                "language": "en",
+                "duration": 0.25,
+                "segments": None,
+            },
         )
-        fake_transformers = types.SimpleNamespace(WhisperProcessor=_FakeProcessor)
-        monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
-
-        audio_route._stt_engine = None
+        _patch_pool(monkeypatch, _StubPool(engine=engine))
 
         client, restore = _mount_audio_app()
         try:
-            r = client.post(
-                "/v1/audio/transcriptions",
-                data={"model": "whisper-large-v3"},
-                files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
-            )
+            r = _post_transcription(client)
         finally:
             restore()
-            audio_route._stt_engine = None
 
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["text"] == "hello world"
         assert body["language"] == "en"
+        assert body["duration"] == 0.25
 
+    def test_pool_not_initialized_returns_503(self, monkeypatch):
+        from fusion_mlx.api import audio_routes as ar
 
-# ---------------------------------------------------------------------------
-# F-K-TRANSLATIONS-MISSING — route is registered + behaves like transcriptions
-# ---------------------------------------------------------------------------
-
-
-class TestTranslationsRoute:
-    """/v1/audio/translations exists and mirrors transcriptions with
-    ``task="translate"``. The wire-level OpenAI contract differs only
-    in that ``language`` is not accepted (output is always English)."""
-
-    def test_translations_route_registered(self):
-        """The OpenAPI/router should advertise the route.
-
-        Pre-fix this 404'd at the FastAPI routing layer because the
-        decorator was never written.
-        """
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        paths = {r.path for r in audio_route.router.routes}
-        assert "/v1/audio/translations" in paths, (
-            "F-K-TRANSLATIONS-MISSING regression: /v1/audio/translations "
-            "is not registered. OpenAI spec requires it for Whisper "
-            "translation-to-English."
-        )
-
-    def test_translations_returns_200_with_text(self, monkeypatch, _reset_audio_probe):
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        fake_model = _FakeWhisperModel()
-
-        def _fake_load_model(model_path, **kwargs):
-            return fake_model
-
-        class _FakeProcessor:
-            @staticmethod
-            def from_pretrained(name):
-                return object()
-
-        # Capture the ``task`` kwarg the engine receives so we can pin
-        # that the translations route forces ``translate``.
-        observed_tasks: list[str] = []
-
-        def _generate(audio_path, **kwargs):
-            observed_tasks.append(kwargs.get("task"))
-            return _FakeWhisperResult()
-
-        fake_model.generate = _generate
-
-        fake_mlx_audio_stt_utils = types.SimpleNamespace(load_model=_fake_load_model)
-        monkeypatch.setitem(
-            sys.modules, "mlx_audio.stt.utils", fake_mlx_audio_stt_utils
-        )
-        fake_transformers = types.SimpleNamespace(WhisperProcessor=_FakeProcessor)
-        monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
-
-        audio_route._stt_engine = None
+        # Force the module-level pool back to None so _get_engine_pool
+        # takes its "Server not initialized" branch.
+        monkeypatch.setattr(ar, "_pool", None)
 
         client, restore = _mount_audio_app()
         try:
-            r = client.post(
-                "/v1/audio/translations",
-                data={"model": "whisper-large-v3"},
-                files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
-            )
+            r = _post_transcription(client)
         finally:
             restore()
-            audio_route._stt_engine = None
 
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert "text" in body, body
-        assert body["text"] == "hello world"
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"] == "Server not initialized"
 
-        # The engine MUST have received task="translate", not "transcribe".
-        assert "translate" in observed_tasks, (
-            "F-K-TRANSLATIONS-MISSING: /v1/audio/translations must pass "
-            f"task='translate' to the STT engine. Saw: {observed_tasks}"
+    def test_unknown_model_returns_404(self, monkeypatch):
+        from fusion_mlx.exceptions import ModelNotFoundError
+
+        _patch_pool(
+            monkeypatch,
+            _StubPool(exc=ModelNotFoundError("fake/model", ["m1", "m2"])),
         )
-
-    def test_translations_returns_404_for_unknown_model(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        """Model validation should fire on translations the same way it
-        fires on transcriptions — unknown alias → clean 404."""
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        audio_route._stt_engine = None
 
         client, restore = _mount_audio_app()
         try:
-            r = client.post(
-                "/v1/audio/translations",
-                data={"model": "no-such-model"},
-                files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
-            )
+            r = _post_transcription(client, model="no-such-model")
         finally:
             restore()
-            audio_route._stt_engine = None
 
         assert r.status_code == 404, r.text
-        body = r.json()
-        err = body["detail"]["error"]
-        assert err["type"] == "model_not_found_error", err
+        assert "not found" in r.json()["detail"].lower()
 
-    def test_translations_rejects_parakeet_with_400(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        """Codex r6 NIT: non-Whisper engines ignore ``task=translate``
-        and silently emit source-language text. /v1/audio/translations
-        promises English output, so non-Whisper aliases must 400 BEFORE
-        the request reaches the STT engine — otherwise the client gets
-        a 200 with non-translated audio and no signal anything went
-        wrong.
-
-        Cover both the alias (``parakeet``) and the resolved HF id
-        (``mlx-community/parakeet-tdt-0.6b-v2``) so a caller that
-        bypasses the alias map by passing the repo path directly still
-        hits the gate.
-        """
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        audio_route._stt_engine = None
-
-        for parakeet_name in (
-            "parakeet",
-            "parakeet-v3",
-            "mlx-community/parakeet-tdt-0.6b-v2",
-        ):
-            client, restore = _mount_audio_app()
-            try:
-                r = client.post(
-                    "/v1/audio/translations",
-                    data={"model": parakeet_name},
-                    files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
-                )
-            finally:
-                restore()
-                audio_route._stt_engine = None
-
-            assert r.status_code == 400, (
-                f"Codex r6 NIT: /v1/audio/translations must reject "
-                f"non-Whisper model `{parakeet_name}` with 400, "
-                f"got {r.status_code}: {r.text}"
-            )
-            err = r.json()["detail"]["error"]
-            assert err["code"] == "invalid_model_for_translation", err
-            assert err["type"] == "invalid_request_error", err
-            assert err["param"] == "model", err
-            # The error message should be actionable — mention Whisper
-            # or transcriptions so the caller knows how to fix the call.
-            msg = err["message"].lower()
-            assert "whisper" in msg or "transcriptions" in msg, err
-
-    def test_transcriptions_still_accepts_parakeet(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        """The Whisper-only gate added for translations must NOT leak
-        into transcriptions. /v1/audio/transcriptions has always
-        accepted Parakeet (English-only source-language output is the
-        contract); a regression here would break F-165."""
-        from fusion_mlx.audio import stt as stt_mod
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        fake_model = _FakeParakeetModel()
-
-        def _fake_load_model(model_path, **kwargs):
-            return fake_model
-
-        fake_mlx_audio_stt_utils = types.SimpleNamespace(load_model=_fake_load_model)
-        monkeypatch.setitem(
-            sys.modules, "mlx_audio.stt.utils", fake_mlx_audio_stt_utils
-        )
-        # No transformers stub — Parakeet path mustn't touch processor.
-
-        audio_route._stt_engine = None
-        # Sanity: confirm the STT engine flags Parakeet correctly so
-        # the test exercises the right code path.
-        eng = stt_mod.STTEngine("mlx-community/parakeet-tdt-0.6b-v2")
-        assert eng._is_parakeet is True
-        assert eng._is_whisper is False
+    def test_engine_load_failure_returns_500(self, monkeypatch):
+        _patch_pool(monkeypatch, _StubPool(exc=RuntimeError("weights corrupt")))
 
         client, restore = _mount_audio_app()
         try:
-            r = client.post(
-                "/v1/audio/transcriptions",
-                data={"model": "parakeet"},
-                files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
-            )
+            r = _post_transcription(client)
         finally:
             restore()
-            audio_route._stt_engine = None
 
-        assert r.status_code == 200, (
-            f"Transcriptions must still accept Parakeet — codex r6 NIT "
-            f"gate is translations-only. Got {r.status_code}: {r.text}"
-        )
+        assert r.status_code == 500, r.text
+        assert r.json()["detail"] == "Internal server error"
+
+    def test_non_stt_engine_returns_400(self, monkeypatch):
+        # A TTS engine fetched from the pool for a transcription
+        # request must 400 with an explicit reason, not 500.
+        _patch_pool(monkeypatch, _StubPool(engine=object()))
+
+        client, restore = _mount_audio_app()
+        try:
+            r = _post_transcription(client, model="kokoro")
+        finally:
+            restore()
+
+        assert r.status_code == 400, r.text
+        assert "not a speech-to-text model" in r.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -726,211 +586,14 @@ class TestWhisperProcessorPatchIsWhisperOnly:
 
 
 # ---------------------------------------------------------------------------
-# F-K-KOKORO-MISAKI — clean 503 when misaki is missing
-# ---------------------------------------------------------------------------
-
-
-class TestKokoroMisakiGate:
-    """When ``misaki`` is missing, /v1/audio/speech with a Kokoro model
-    must return a clean 503 envelope BEFORE the weight load — the
-    existing route's catch-all 503 fired only after the engine
-    constructor raised ``ImportError``, which still pulled the 300 MB
-    weights from HF on every failed attempt.
-    """
-
-    def test_kokoro_request_503s_cleanly_when_misaki_missing(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        # Pretend misaki isn't installed. ``find_spec("mlx_audio")``
-        # may walk the spec of an already-loaded mlx_audio module —
-        # if a previous test imported mlx_audio without preserving its
-        # __spec__, find_spec raises. Filter our fake to only intercept
-        # the misaki probe so the real mlx_audio path keeps working.
-        import importlib.util
-
-        real_find_spec = importlib.util.find_spec
-
-        def _fake_find_spec(name, *args, **kwargs):
-            if name == "misaki":
-                return None
-            try:
-                return real_find_spec(name, *args, **kwargs)
-            except ValueError:
-                # ``mlx_audio.__spec__ is not set`` — happens when a
-                # test stub overwrote sys.modules['mlx_audio'] without
-                # a spec. Return a sentinel spec so the shallow probe
-                # treats mlx_audio as present.
-                if name == "mlx_audio":
-                    return object()
-                raise
-
-        monkeypatch.setattr(importlib.util, "find_spec", _fake_find_spec)
-
-        # Ensure mlx_audio appears available so the TTS-lane probe passes
-        # — we want to exercise the Kokoro-specific gate, not the lane
-        # gate. Stub the sub-module to satisfy the lazy import inside
-        # the probe. ``__spec__`` is set so ``find_spec`` walks cleanly.
-        _install_fake_mlx_audio(monkeypatch)
-
-        client, restore = _mount_audio_app()
-        try:
-            r = client.post(
-                "/v1/audio/speech",
-                json={"model": "kokoro", "input": "hello", "voice": "af_heart"},
-            )
-        finally:
-            restore()
-
-        assert r.status_code == 503, r.text
-        body = r.json()
-        # detail is either a string (legacy envelope shape) or a dict.
-        detail = body.get("detail", "")
-        if isinstance(detail, dict):
-            detail = detail.get("error", {}).get("message", "")
-        detail_lower = detail.lower()
-        assert (
-            "misaki" in detail_lower
-        ), f"503 envelope should mention misaki. Got: {detail}"
-        # Install hint is actionable.
-        assert (
-            "rapid-mlx[audio]" in detail_lower or "pip install" in detail_lower
-        ), f"503 envelope should include an install hint. Got: {detail}"
-
-    def test_non_kokoro_tts_does_not_require_misaki(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        """The Kokoro misaki gate must NOT trip for Chatterbox/etc. —
-        ``misaki`` is Kokoro-specific. Pre-fix there was no per-family
-        gate; making the dep check global would break Chatterbox-only
-        installs.
-
-        Codex r3 NIT #3: drop the source-grep pin (brittle to
-        refactors / formatting). Assert the actual behaviour: with
-        ``misaki`` absent, the Kokoro probe raises but a Chatterbox
-        request must NOT invoke it. We patch ``require_kokoro_runtime``
-        to record invocations and confirm the speech route skips it
-        on non-Kokoro model strings.
-        """
-        import importlib.util
-
-        from fusion_mlx.audio import probe as probe_mod
-        from fusion_mlx.audio.probe import require_kokoro_runtime
-
-        real_find_spec = importlib.util.find_spec
-
-        def _fake_find_spec(name, *args, **kwargs):
-            if name == "misaki":
-                return None
-            try:
-                return real_find_spec(name, *args, **kwargs)
-            except ValueError:
-                if name == "mlx_audio":
-                    return object()
-                raise
-
-        monkeypatch.setattr(importlib.util, "find_spec", _fake_find_spec)
-
-        # 1. The Kokoro gate itself MUST still raise when misaki is missing —
-        # otherwise the test couldn't distinguish "gate-not-called" from
-        # "gate-called-but-passed".
-        from fastapi import HTTPException
-
-        with pytest.raises(HTTPException) as exc:
-            require_kokoro_runtime()
-        assert exc.value.status_code == 503
-
-        # 2. Behavioural assertion: route a NON-Kokoro TTS request and
-        # confirm ``require_kokoro_runtime`` is never invoked. Wrap the
-        # probe so we can observe calls; the wrapper raises if invoked
-        # on the non-Kokoro path so the test fails clearly on
-        # regression.
-        call_count = {"n": 0}
-
-        def _tracking_require_kokoro():
-            call_count["n"] += 1
-
-        monkeypatch.setattr(
-            probe_mod, "require_kokoro_runtime", _tracking_require_kokoro
-        )
-        # The audio route does ``from ..audio.probe import
-        # require_kokoro_runtime`` lazily inside the handler, so the
-        # monkeypatch on the source module IS visible — confirmed by
-        # the assertion below. If a future refactor hoists the import
-        # to module-top, this comment + an additional patch on
-        # ``audio_route.require_kokoro_runtime`` would be required.
-
-        # Provide a fake mlx_audio so the TTS lane probe passes, and a
-        # fake TTSEngine so we don't load real weights. The TTS engine
-        # itself never gets called — the misaki gate would have fired
-        # first if it were going to.
-        _install_fake_mlx_audio(monkeypatch)
-
-        from fusion_mlx.audio import tts as tts_mod
-
-        class _NoopTTSEngine:
-            def __init__(self, model_name):
-                self.model_name = model_name
-
-            def load(self):
-                pass
-
-            def generate(self, *args, **kwargs):
-                return types.SimpleNamespace(
-                    audio=[0.0] * 100,
-                    sample_rate=24000,
-                    duration=0.01,
-                )
-
-            def to_bytes(self, *args, **kwargs):
-                return b"\x00" * 100
-
-        monkeypatch.setattr(tts_mod, "TTSEngine", _NoopTTSEngine)
-
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        audio_route._tts_engine = None
-
-        client, restore = _mount_audio_app()
-        try:
-            # R7-M8: the route now binds a Pydantic Body model
-            # (``AudioSpeechRequest``) so the body MUST be JSON. The
-            # pre-r7-C query-param shape silently lost the body; the
-            # current contract puts ``input`` on the JSON body, which
-            # is the OpenAI-canonical shape and what Bo's dogfood
-            # repro emitted.
-            r = client.post(
-                "/v1/audio/speech",
-                json={"model": "chatterbox", "input": "hi", "voice": "default"},
-            )
-        finally:
-            restore()
-            audio_route._tts_engine = None
-
-        # Behaviour pin: chatterbox MUST not have tripped the Kokoro
-        # misaki gate. A 200 confirms the gate was skipped; a 503 with
-        # ``call_count > 0`` would mean the family check regressed.
-        assert call_count["n"] == 0, (
-            f"Kokoro misaki gate fired on a non-Kokoro request "
-            f"({call_count['n']} calls). Family-scoped gating regression."
-        )
-        # The response itself should be 200 (fake engine returns bytes).
-        assert r.status_code == 200, r.text
-
-
-# ---------------------------------------------------------------------------
 # F-K-CAPABILITIES-OMIT-AUDIO — deep probe surfaces degraded backends
 # ---------------------------------------------------------------------------
 
 
 class TestDeepProbeSurfacesDegradedLane:
     """The deep probe runs a dry-run inference per lane and records
-    ``degraded`` when the dry-run raises. ``/v1/models`` surfaces the
-    verdict via ``audio_lanes``.
-
-    Pre-fix the per-lane probe only checked ``mlx_audio`` importability;
-    a Whisper backend with a missing processor would pass the probe,
-    mount the route, and 500 on every real request. The deep probe
-    catches that shape at boot.
+    ``degraded`` when the dry-run raises, so a torn backend (Whisper
+    without processor) is caught before the first real request 500s.
     """
 
     def test_dry_run_failure_marks_lane_degraded(self, monkeypatch, _reset_audio_probe):
@@ -984,45 +647,6 @@ class TestDeepProbeSurfacesDegradedLane:
         assert status["status"] == "ok", status
         assert status["reason"] is None
 
-    def test_models_endpoint_surfaces_lane_status(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        """/v1/models entries carry ``audio_lanes`` once the deep probe
-        has recorded a verdict — pre-fix this was invisible."""
-        from fusion_mlx.audio import probe
-
-        probe._record_lane_status("stt", "degraded", "simulated")
-        probe._record_lane_status("tts", "ok", None)
-
-        client, restore = _mount_models_app()
-        try:
-            r = client.get("/v1/models")
-        finally:
-            restore()
-
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert body["data"], body
-        entry = body["data"][0]
-        assert "audio_lanes" in entry, entry
-        assert entry["audio_lanes"] == {"stt": "degraded", "tts": "ok"}, entry
-
-    def test_models_endpoint_omits_lane_status_when_probe_never_ran(
-        self, _reset_audio_probe
-    ):
-        """When the deep probe is disabled (default), the field is
-        ``None`` so the wire shape is unchanged for existing clients."""
-        client, restore = _mount_models_app()
-        try:
-            r = client.get("/v1/models")
-        finally:
-            restore()
-
-        assert r.status_code == 200, r.text
-        body = r.json()
-        entry = body["data"][0]
-        assert entry["audio_lanes"] is None, entry
-
     def test_stt_dry_run_defaults_to_whisper_not_parakeet(
         self, monkeypatch, _reset_audio_probe
     ):
@@ -1070,10 +694,7 @@ class TestDeepProbeSurfacesDegradedLane:
         self, monkeypatch, _reset_audio_probe
     ):
         """Codex r2 NIT #3: when ``mlx_audio`` isn't installed,
-        ``deep_probe_audio_lane`` must record ``missing`` status so
-        ``/v1/models`` surfaces the missing-extra state instead of
-        leaving ``audio_lanes`` as ``null``.
-        """
+        ``deep_probe_audio_lane`` must record ``missing`` status."""
         import importlib.util
 
         from fusion_mlx.audio import probe
@@ -1169,17 +790,27 @@ class TestSTTEngineSignatureAcceptsTask:
         assert result.text == "bonjour"
 
 
-class TestAudioBodyLimitCoversTranslations:
-    """The 25 MB upload cap middleware must guard the new translations
-    route — without it, an attacker can send 1 GB to translations and
-    exhaust the worker."""
+class TestAudioUploadLimit:
+    # #2179 rewrite: the audio upload cap lives in _read_upload (413 on
+    # overrun), not a middleware class — the AudioBodyLimitMiddleware
+    # the old test pinned was never in this lineage. Pin the cap
+    # directly against the module constant so a regression that drops
+    # the check resurfaces here.
 
-    def test_translations_in_guarded_paths(self):
-        from fusion_mlx.routes_internal import audio as audio_route
+    async def test_read_upload_under_limit(self):
+        from fusion_mlx.api import audio_routes as ar
 
-        guarded = audio_route.AudioBodyLimitMiddleware._GUARDED_PATHS
-        assert "/v1/audio/translations" in guarded, (
-            "F-K-TRANSLATIONS-MISSING regression: the AudioBodyLimitMiddleware "
-            "must include /v1/audio/translations in _GUARDED_PATHS so the "
-            "25 MB upload cap covers both transcription endpoints."
-        )
+        upload = UploadFile(io.BytesIO(b"abc"))
+        assert await ar._read_upload(upload) == b"abc"
+
+    async def test_read_upload_413_over_limit(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from fusion_mlx.api import audio_routes as ar
+
+        monkeypatch.setattr(ar, "MAX_AUDIO_UPLOAD_BYTES", 16)
+        upload = UploadFile(io.BytesIO(b"x" * 64))
+        with pytest.raises(HTTPException) as exc:
+            await ar._read_upload(upload)
+        assert exc.value.status_code == 413
+        assert "maximum allowed size" in exc.value.detail

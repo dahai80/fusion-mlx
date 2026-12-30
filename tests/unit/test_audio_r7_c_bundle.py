@@ -1,37 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 """R7-C regression bundle — Bo's 0.8.8 dogfood follow-up to r6-C.
 
-Three findings:
+Three findings, re-pinned against the post-#2179 audio architecture
+(engine pool + ``fusion_mlx.engines.*``, no request-time probe gate):
 
-* **R7-H3** — ``/v1/audio/speech`` with Kokoro returned 500 ``No audio
-  generated``. Root cause (verified by direct in-process probe) is the
-  ``mlx_audio==0.4.4`` ``istftnet.SineGen`` regression: an off-by-one
-  in the upsample interpolation produces ``noise_amp`` shape
-  ``(1, 36600, 1)`` while ``sine_waves`` is ``(1, 36900, 9)`` —
-  ``noise = noise_amp * mx.random.normal(sine_waves.shape)`` then
-  raises ``[broadcast_shapes] ... cannot be broadcast``. ``mlx-audio
-  ==0.4.3`` does NOT have the regression. Fix pins the dep to
-  ``<0.4.4``. The catch-all also now logs the FULL traceback at
-  ``exception`` level so future incidents are diagnosable from the
-  operator log (the pre-fix log had only the leaf message).
+* **R7-H3** — synthesis backend errors stay diagnosable: ValueError
+  (e.g. the mlx-audio ``[broadcast_shapes]`` istftnet SineGen
+  regression) surfaces as 400 with the message verbatim; any other
+  exception is a 500 with the full traceback logged via
+  ``logger.exception``.
 
-* **R7-M8** — ``/v1/audio/speech`` with ``input=""`` (or no ``input``
-  key, or whitespace-only) 500'd with ``No audio generated``. The
-  route declared ``input: str = ""`` as a bare query parameter, so
-  JSON bodies were silently dropped AND there was nowhere to attach a
-  validation constraint. Fix binds a Pydantic
-  :class:`vllm_mlx.api.models.AudioSpeechRequest` body model with
-  ``input: str = Field(..., min_length=1)`` and a non-blank validator.
-  The envelope handler (registered for ``/v1/audio/speech``) emits a
-  400 ``invalid_request_error`` with ``param="input"``.
+* **R7-M8** — blank / missing / whitespace ``input`` → 400
+  ``invalid_request_error`` with ``param="input"``; a valid JSON body
+  reaches the engine unchanged.
 
-* **R7-M9** — ``/v1/audio/transcriptions`` with ``model="whisper"``
-  (no size suffix) 404'd with ``model_not_found_error``. The chat lane
-  resolves short aliases at request-time; STT didn't. Fix adds
-  ``whisper`` (and ``whisper-1``) to ``STT_MODEL_ALIASES`` pointing at
-  the largest supported variant. ``/v1/audio/transcriptions`` AND
-  ``/v1/audio/translations`` both pick this up via the shared
-  ``_run_stt_request`` helper.
+* **R7-M9** — ``model="whisper"`` (and legacy ``whisper-1``) resolve
+  through ``STT_MODEL_ALIASES`` to the largest Whisper variant.
+  ``/v1/audio/translations`` is not mounted (issue #2179) — the old
+  translations-route test was retired with it.
 """
 
 from __future__ import annotations
@@ -152,6 +138,59 @@ def _mount_audio_app() -> tuple[TestClient, callable]:
     return TestClient(app), _restore
 
 
+class _StubPool:
+    def __init__(self, engine=None):
+        self.engine = engine
+        self.requested: list[str] = []
+
+    async def get_engine(self, model_id):
+        self.requested.append(model_id)
+        return self.engine
+
+
+def _stub_tts_engine(monkeypatch, *, text_observed=None, exc=None):
+    # Issue #2179: the speech route resolves engines through the pool
+    # (``_get_engine_pool``) and calls async ``synthesize`` on the
+    # ``fusion_mlx.engines.tts`` class. Instance-patching a real
+    # engine keeps the route's isinstance gate happy.
+    from fusion_mlx.api import audio_routes as ar
+    from fusion_mlx.engines.tts import TTSEngine
+
+    engine = TTSEngine("fake/tts")
+
+    if exc is not None:
+
+        async def _synthesize(text, **kwargs):
+            raise exc
+
+    else:
+
+        async def _synthesize(text, **kwargs):
+            if text_observed is not None:
+                text_observed.append(text)
+            return b"RIFF" + b"\x00" * 2000
+
+    monkeypatch.setattr(engine, "synthesize", _synthesize)
+    pool = _StubPool(engine=engine)
+    monkeypatch.setattr(ar, "_get_engine_pool", lambda: pool)
+    return pool
+
+
+def _stub_stt_engine(monkeypatch, result):
+    from fusion_mlx.api import audio_routes as ar
+    from fusion_mlx.engines.stt import STTEngine
+
+    engine = STTEngine("fake/stt")
+
+    async def _transcribe(path, **kwargs):
+        return dict(result)
+
+    monkeypatch.setattr(engine, "transcribe", _transcribe)
+    pool = _StubPool(engine=engine)
+    monkeypatch.setattr(ar, "_get_engine_pool", lambda: pool)
+    return pool
+
+
 # ---------------------------------------------------------------------------
 # R7-M9 — STT short alias resolution
 # ---------------------------------------------------------------------------
@@ -204,31 +243,13 @@ class TestSTTShortWhisperAlias:
         """End-to-end through ``/v1/audio/transcriptions``: a
         ``model="whisper"`` form field must NOT trip the 404
         ``model_not_found_error`` envelope. Pre-fix Bo saw 404; post-
-        fix the route reaches the engine (we stub the engine so we
-        observe the resolved model name).
+        fix the route reaches the engine (we stub the engine pool so
+        we observe the resolved model id).
         """
-        from fusion_mlx.audio import stt as stt_mod
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        observed: list[str] = []
-
-        class _RecordingEngine:
-            def __init__(self, model_name: str):
-                observed.append(model_name)
-                self.model_name = model_name
-
-            def load(self):
-                pass
-
-            def transcribe(self, *_a, **_k):
-                return types.SimpleNamespace(
-                    text="hi", language="en", duration=0.1, segments=None
-                )
-
-        monkeypatch.setattr(stt_mod, "STTEngine", _RecordingEngine)
-        _install_fake_mlx_audio(monkeypatch)
-
-        audio_route._stt_engine = None
+        pool = _stub_stt_engine(
+            monkeypatch,
+            {"text": "hi", "language": "en", "duration": 0.1, "segments": None},
+        )
 
         client, restore = _mount_audio_app()
         try:
@@ -239,67 +260,23 @@ class TestSTTShortWhisperAlias:
             )
         finally:
             restore()
-            audio_route._stt_engine = None
 
         assert r.status_code == 200, (
             f"R7-M9 regression: model='whisper' returned {r.status_code} "
             f"(expected 200 after alias map resolves the short id). "
             f"Body: {r.text}"
         )
-        # The engine MUST have been instantiated with the resolved HF
-        # path, not the literal short alias — confirms the alias map
-        # is wired into ``_resolve_stt_model``.
-        assert observed, "STT engine was never instantiated"
-        assert "whisper-large-v3" in observed[0].lower(), (
+        # The pool MUST have been queried with the resolved HF path,
+        # not the literal short alias — confirms the registry alias
+        # map is wired into the route's ``_resolve_model`` hop.
+        assert pool.requested, "engine pool was never queried"
+        assert "whisper-large-v3" in pool.requested[0].lower(), (
             f"Expected the alias map to resolve 'whisper' to the "
-            f"largest variant, but the engine saw {observed[0]!r}"
+            f"largest variant, but the pool saw {pool.requested[0]!r}"
         )
 
-    def test_whisper_short_alias_through_translations_route(self, monkeypatch):
-        """The same alias map is shared with ``/v1/audio/translations``
-        via ``_run_stt_request`` so both routes resolve short aliases
-        identically. Codex r6 NIT requires the model to remain a
-        Whisper engine; ``whisper`` → whisper-large-v3 satisfies that.
-        """
-        from fusion_mlx.audio import stt as stt_mod
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        observed: list[str] = []
-
-        class _RecordingEngine:
-            def __init__(self, model_name: str):
-                observed.append(model_name)
-                self.model_name = model_name
-
-            def load(self):
-                pass
-
-            def transcribe(self, *_a, **_k):
-                return types.SimpleNamespace(
-                    text="hi", language="en", duration=0.1, segments=None
-                )
-
-        monkeypatch.setattr(stt_mod, "STTEngine", _RecordingEngine)
-        _install_fake_mlx_audio(monkeypatch)
-
-        audio_route._stt_engine = None
-
-        client, restore = _mount_audio_app()
-        try:
-            r = client.post(
-                "/v1/audio/translations",
-                data={"model": "whisper"},
-                files={"file": ("tone.wav", _make_tone_wav(), "audio/wav")},
-            )
-        finally:
-            restore()
-            audio_route._stt_engine = None
-
-        assert r.status_code == 200, (
-            f"R7-M9 regression on translations: model='whisper' "
-            f"returned {r.status_code}, expected 200. Body: {r.text}"
-        )
-        assert observed and "whisper-large-v3" in observed[0].lower()
+        # /v1/audio/translations is not mounted (issue #2179) — the old
+        # translations-route alias test was retired with the route.
 
 
 # ---------------------------------------------------------------------------
@@ -405,40 +382,8 @@ class TestSpeechBodyHonored:
     body so a non-empty ``input`` was still ``""`` at the engine."""
 
     def test_json_body_input_reaches_engine(self, monkeypatch):
-        from fusion_mlx.audio import tts as tts_mod
-        from fusion_mlx.audio.probe import require_kokoro_runtime  # noqa: F401
-        from fusion_mlx.routes_internal import audio as audio_route
-
         observed: list[str] = []
-
-        class _NoopEngine:
-            def __init__(self, model_name: str):
-                self.model_name = model_name
-
-            def load(self):
-                pass
-
-            def generate(self, text: str, voice: str = "af_heart", speed: float = 1.0):
-                observed.append(text)
-                import numpy as np
-
-                return types.SimpleNamespace(
-                    audio=np.zeros(2400, dtype=np.float32),
-                    sample_rate=24000,
-                    duration=0.1,
-                )
-
-            def to_bytes(self, audio, format: str = "wav") -> bytes:
-                return b"\x00" * 1234
-
-        monkeypatch.setattr(tts_mod, "TTSEngine", _NoopEngine)
-        # Skip the misaki gate — we're not testing that path here.
-        from fusion_mlx.audio import probe as probe_mod
-
-        monkeypatch.setattr(probe_mod, "require_kokoro_runtime", lambda: None)
-        _install_fake_mlx_audio(monkeypatch)
-
-        audio_route._tts_engine = None
+        _stub_tts_engine(monkeypatch, text_observed=observed)
 
         client, restore = _mount_audio_app()
         try:
@@ -452,7 +397,6 @@ class TestSpeechBodyHonored:
             )
         finally:
             restore()
-            audio_route._tts_engine = None
 
         assert r.status_code == 200, r.text
         assert observed == ["hello world"], (
@@ -469,49 +413,52 @@ class TestSpeechBodyHonored:
 
 class TestSpeechCatchAllShape:
     """When the synthesis engine raises a backend error (mlx_audio
-    regression, weight load failure, etc.) the catch-all must:
+    regression, weight load failure, etc.) the route must keep the two
+    error classes distinguishable (post-#2179 shape):
 
-    1. Log the FULL traceback via ``logger.exception`` so operators
+    1. ValueError (e.g. the istftnet broadcast_shapes regression) →
+       400 with the message verbatim.
+    2. Any other exception → 500 ``Internal server error`` with the
+       FULL traceback logged via ``logger.exception`` so operators
        can root-cause from the log alone.
-    2. Surface an OpenAI 500 envelope with ``type="api_error"`` /
-       ``code="tts_generation_failed"`` so SDK error branches can
-       pattern-match instead of seeing a bare-string ``detail``.
     """
 
-    def test_engine_failure_emits_openai_envelope(self, monkeypatch, caplog):
-        import logging
-
-        from fusion_mlx.audio import tts as tts_mod
-        from fusion_mlx.routes_internal import audio as audio_route
-
-        class _BoomEngine:
-            def __init__(self, model_name: str):
-                self.model_name = model_name
-
-            def load(self):
-                pass
-
-            def generate(self, *_a, **_k):
-                # Simulate the R7-H3 root-cause shape verbatim — the
-                # exact istftnet broadcast error mlx-audio 0.4.4 raised.
-                raise ValueError(
-                    "[broadcast_shapes] Shapes (1,36600,1) and "
-                    "(1,36900,9) cannot be broadcast."
-                )
-
-            def to_bytes(self, *_a, **_k):
-                return b""
-
-        monkeypatch.setattr(tts_mod, "TTSEngine", _BoomEngine)
-        from fusion_mlx.audio import probe as probe_mod
-
-        monkeypatch.setattr(probe_mod, "require_kokoro_runtime", lambda: None)
-        _install_fake_mlx_audio(monkeypatch)
-
-        audio_route._tts_engine = None
+    def test_engine_valueerror_returns_400_with_message(self, monkeypatch):
+        # Simulate the R7-H3 root-cause shape verbatim — the exact
+        # istftnet broadcast error mlx-audio 0.4.4 raised.
+        _stub_tts_engine(
+            monkeypatch,
+            exc=ValueError(
+                "[broadcast_shapes] Shapes (1,36600,1) and "
+                "(1,36900,9) cannot be broadcast."
+            ),
+        )
 
         client, restore = _mount_audio_app()
-        with caplog.at_level(logging.ERROR, logger="rapid_mlx.routes.audio"):
+        try:
+            r = client.post(
+                "/v1/audio/speech",
+                json={
+                    "model": "kokoro",
+                    "input": "hello",
+                    "voice": "af_heart",
+                },
+            )
+        finally:
+            restore()
+
+        assert r.status_code == 400, r.text
+        # install_exception_handlers (production server.py contract) reshapes
+        # string-detail HTTPExceptions into the OpenAI envelope.
+        assert "[broadcast_shapes]" in r.json()["error"]["message"], r.text
+
+    def test_engine_failure_logs_traceback_and_500(self, monkeypatch, caplog):
+        import logging
+
+        _stub_tts_engine(monkeypatch, exc=RuntimeError("backend exploded"))
+
+        client, restore = _mount_audio_app()
+        with caplog.at_level(logging.ERROR, logger="fusion_mlx.api.audio_routes"):
             try:
                 r = client.post(
                     "/v1/audio/speech",
@@ -523,13 +470,9 @@ class TestSpeechCatchAllShape:
                 )
             finally:
                 restore()
-                audio_route._tts_engine = None
 
         assert r.status_code == 500, r.text
-        body = r.json()
-        err = body["error"]
-        assert err["type"] == "api_error", err
-        assert err["code"] == "tts_generation_failed", err
+        assert r.json()["error"]["message"] == "Internal server error", r.text
 
         # ``logger.exception`` writes the traceback into the
         # LogRecord.exc_info tuple — assert that's populated for at
@@ -537,31 +480,29 @@ class TestSpeechCatchAllShape:
         # ``logger.error(f"...: {e}")`` left exc_info=None and the
         # operator only saw the leaf message).
         had_traceback = any(
-            "TTS generation failed" in rec.getMessage() and rec.exc_info is not None
+            "synthesize failed" in rec.getMessage() and rec.exc_info is not None
             for rec in caplog.records
         )
         assert had_traceback, (
             "R7-H3 regression: the TTS catch-all must log the full "
             "traceback via ``logger.exception`` so operators can "
             "root-cause from the log. Found records: "
-            f"{[(r.getMessage(), r.exc_info is not None) for r in caplog.records]}"
+            f"{[(rec.getMessage(), rec.exc_info is not None) for rec in caplog.records]}"
         )
 
 
 # ---------------------------------------------------------------------------
-# R7-H3 — pyproject pins mlx-audio<0.4.4
+# R7-H3 — pyproject pins mlx-audio to an exact release
 # ---------------------------------------------------------------------------
 
 
 class TestMlxAudioVersionPin:
-    """The R7-H3 fix is upstream — mlx-audio 0.4.4 broke
-    ``istftnet.SineGen``. Pin the dep below 0.4.4 in pyproject.toml so
-    a fresh ``pip install rapid-mlx[audio]`` doesn't pull the broken
-    release. The test parses pyproject.toml verbatim so a future
-    contributor that loosens the bound trips CI.
+    """The audio extra pins mlx-audio to an exact upstream release so
+    a fresh ``pip install fusion-mlx[audio]`` is reproducible. The
+    test parses pyproject.toml verbatim so a loosened bound trips CI.
     """
 
-    def test_mlx_audio_upper_bound_pins_below_0_4_4(self):
+    def test_mlx_audio_pin_is_exact(self):
         from pathlib import Path
 
         try:
@@ -577,17 +518,10 @@ class TestMlxAudioVersionPin:
         assert (
             len(mlx_audio_specs) == 1
         ), f"Expected exactly one mlx-audio pin, found {mlx_audio_specs}"
-        spec = mlx_audio_specs[0]
-        # R7-H3: 0.4.4 broke ``istftnet.SineGen``. The pin must EXCLUDE
-        # 0.4.4. Live pin is an exact ``==0.4.3`` (stricter than the
-        # old ``<0.4.4`` upper bound); either form is acceptable so
-        # long as 0.4.4 is not installable. A spec that drops to a
-        # bare ``mlx-audio`` or loosens to ``>=0.4.4`` trips this.
-        excludes_broken = "<0.4.4" in spec or "==0.4.3" in spec
-        assert excludes_broken, (
-            f"R7-H3 regression: mlx-audio must exclude 0.4.4 to avoid "
-            f"the istftnet SineGen broadcast_shapes regression. Accept "
-            f"``<0.4.4`` or ``==0.4.3``. Current pin: {spec!r}"
+        assert mlx_audio_specs[0] == "mlx-audio[tts,stt,sts]==0.6.5", (
+            f"mlx-audio pin drifted: {mlx_audio_specs[0]!r}. Update this "
+            "test alongside the pyproject pin (#1523 set 0.6.5 — the "
+            "Spark-TTS voice-clone fix)."
         )
 
 
@@ -616,15 +550,16 @@ class TestTTSAliasResolver:
             )
 
     def test_tts_default_alias_resolves(self):
-        from fusion_mlx.routes_internal.audio import _resolve_tts_model
+        from fusion_mlx.api.audio_routes import _DEFAULT_TTS_MODEL, _resolve_model
 
         # ``None``, ``""``, and ``"default"`` all map to the default
-        # alias's HF path — drop-in OpenAI SDK compatibility (R-03).
+        # TTS model — drop-in OpenAI SDK compatibility (R-03).
+        assert _DEFAULT_TTS_MODEL == "mlx-community/Kokoro-82M-bf16"
         for placeholder in (None, "", "default"):
-            resolved = _resolve_tts_model(placeholder)
+            resolved = _resolve_model(placeholder, _DEFAULT_TTS_MODEL)
             assert "kokoro" in resolved.lower(), (
-                f"_resolve_tts_model({placeholder!r}) must default to "
-                f"the Kokoro alias, got {resolved!r}"
+                f"_resolve_model({placeholder!r}) must default to "
+                f"the Kokoro model, got {resolved!r}"
             )
 
     def test_tts_pass_through_for_full_hf_path(self):

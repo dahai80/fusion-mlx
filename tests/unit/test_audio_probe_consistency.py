@@ -1,25 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
-"""F-D05 regression tests — unified ``mlx_audio`` probe.
+"""Audio probe invariants (originally F-D05 regression tests).
 
-Pre-fix the three audio endpoints used DIFFERENT probes:
+History: F-D05 unified the three audio endpoints behind a shared
+``require_mlx_audio`` request-time gate so a broken ``mlx_audio``
+runtime produced one consistent 503 envelope. That contract was
+retired in issue #2179: the routes no longer consult the probe at
+request time. The gate moved to BOOT time — ``config_resolve``
+calls ``require_audio_or_exit`` when the served model is an audio
+alias, so a broken runtime never reaches a listening socket
+(covered by ``test_audio_boot_check.py``). At request time the
+routes fail through the engine pool (503 not initialized / 404
+model not found / 500 load error) and ``/v1/audio/voices`` serves
+the static registry catalog unconditionally (200).
 
-* ``/v1/audio/voices`` never touched ``mlx_audio`` at all and always
-  returned a static voice list (200).
-* ``/v1/audio/speech`` did a lazy ``from mlx_audio.tts.generate
-  import load_model`` inside the request handler — if the runtime
-  import broke, it caught ``ImportError`` and 503'd.
-* ``/v1/audio/transcriptions`` did its own lazy import.
+What this file still pins — probe-level invariants that survive
+the architecture change:
 
-When the runtime import actually broke (e.g. a fresh ``[vision]``
-install where ``mlx-audio`` was pulled in as a transitive but
-something downstream was wonky), the endpoints disagreed: voices
-said yes, speech said no. Diego logged this in dogfood 0.8.3.
-
-Fix: every audio route consults the SAME
-:func:`vllm_mlx.audio.probe.require_mlx_audio` helper. The
-``find_spec`` presence check + cached late-import covers both
-"extra not installed" and "installed-but-runtime-broken" failure
-modes with the same 503 envelope.
+* lane separation: an STT-only breakage must not trip the TTS
+  probe and vice versa;
+* the probe module keeps ``mlx_audio`` out of its top-level import
+  surface (base install must stay importable without [audio]);
+* the probe source lists BOTH lane submodules;
+* verdict caching (one runtime import per process, resettable).
 """
 
 from __future__ import annotations
@@ -85,23 +87,6 @@ class TestProbeAgreesWhenAvailable:
         assert len(body["voices"]) > 0
 
 
-# ---------------------------------------------------------------------------
-# Both routes 503 with the SAME envelope when mlx_audio is broken
-# ---------------------------------------------------------------------------
-
-
-def _install_broken_mlx_audio(monkeypatch, *, reason="simulated breakage"):
-    """Force ``import mlx_audio`` (and sub-modules) to fail."""
-    _orig_import = builtins.__import__
-
-    def _broken(name, *args, **kwargs):
-        if name == "mlx_audio" or name.startswith("mlx_audio."):
-            raise ImportError(reason)
-        return _orig_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", _broken)
-
-
 def _install_missing_mlx_audio(monkeypatch):
     """Force ``find_spec("mlx_audio")`` to return None — simulates the
     extra not being installed."""
@@ -117,129 +102,7 @@ def _install_missing_mlx_audio(monkeypatch):
     monkeypatch.setattr("importlib.util.find_spec", _fake_find_spec)
 
 
-class TestProbeAgreesWhenBroken:
-    """When ``mlx_audio`` fails at runtime, both ``/v1/audio/speech``
-    and ``/v1/audio/voices`` return 503 with the same envelope shape
-    — the cross-endpoint inconsistency Diego logged is gone."""
-
-    def test_both_routes_503_when_runtime_import_fails(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        _install_broken_mlx_audio(monkeypatch, reason="torn install simulated")
-        client, restore = _mount_audio_app()
-        try:
-            r_voices = client.get("/v1/audio/voices")
-            r_speech = client.post(
-                "/v1/audio/speech",
-                json={"model": "kokoro", "input": "hi", "voice": "af_heart"},
-            )
-        finally:
-            restore()
-        assert r_voices.status_code == 503, r_voices.text
-        assert r_speech.status_code == 503, r_speech.text
-        # Same status, same envelope shape.
-        body_v = r_voices.json()
-        body_s = r_speech.json()
-        assert "detail" in body_v
-        assert "detail" in body_s
-        # Both detail strings mention the runtime failure reason and
-        # the actionable install hint.
-        for body in (body_v, body_s):
-            assert "torn install simulated" in body["detail"] or (
-                "import failed" in body["detail"] or "not installed" in body["detail"]
-            )
-            assert "rapid-mlx[audio]" in body["detail"]
-
-    def test_both_routes_503_when_extra_not_installed(
-        self, monkeypatch, _reset_audio_probe
-    ):
-        _install_missing_mlx_audio(monkeypatch)
-        client, restore = _mount_audio_app()
-        try:
-            r_voices = client.get("/v1/audio/voices")
-            r_speech = client.post(
-                "/v1/audio/speech",
-                json={"model": "kokoro", "input": "hi", "voice": "af_heart"},
-            )
-        finally:
-            restore()
-        assert r_voices.status_code == 503
-        assert r_speech.status_code == 503
-        assert "not installed" in r_voices.json()["detail"]
-        assert "not installed" in r_speech.json()["detail"]
-        # Install hint is uniform.
-        assert "rapid-mlx[audio]" in r_voices.json()["detail"]
-        assert "rapid-mlx[audio]" in r_speech.json()["detail"]
-
-
-# ---------------------------------------------------------------------------
-# Both routes use the SAME helper (via static analysis)
-# ---------------------------------------------------------------------------
-
-
-class TestProbeWiredFromOneSource:
-    """Mechanical guard against re-introducing route-local probes.
-
-    A future refactor that hand-rolls a ``try: import mlx_audio`` in
-    a new audio route — or removes the call to ``require_mlx_audio``
-    from an existing route — would recreate the exact cross-endpoint
-    inconsistency F-D05 fixed. Source-grep the audio routes module:
-    every ``POST``/``GET`` audio route must import/call
-    ``require_mlx_audio``.
-    """
-
-    def _route_body(self, path_marker: str) -> str:
-        """Slice the source between a ``@router.<verb>("<path>"...)``
-        decorator and the next ``@router.`` decorator (or EOF). Keeps
-        the assertion off the module-level docstrings that mention
-        the same path strings."""
-        from pathlib import Path
-
-        route_file = (
-            Path(__file__).resolve().parents[1] / "vllm_mlx" / "routes" / "audio.py"
-        )
-        source = route_file.read_text()
-        decorator = "@router."
-        # Find the decorator line whose immediate next argument is the
-        # route path we care about. Scan @router. occurrences.
-        idx = 0
-        while True:
-            idx = source.find(decorator, idx)
-            if idx == -1:
-                raise AssertionError(f"no route decorator for {path_marker}")
-            # Look ahead a few lines for the path string.
-            line_end = source.find("\n", idx)
-            decorator_chunk = source[idx : line_end + 1]
-            if path_marker in decorator_chunk:
-                break
-            idx = line_end + 1
-        next_decorator = source.find(decorator, idx + 1)
-        end = next_decorator if next_decorator != -1 else len(source)
-        return source[idx:end]
-
-    def test_speech_route_calls_require_mlx_audio(self):
-        body = self._route_body("/v1/audio/speech")
-        assert "require_mlx_audio" in body, (
-            "F-D05 regression: /v1/audio/speech no longer calls "
-            "require_mlx_audio(). Every audio route must consult the "
-            "shared probe — see vllm_mlx/audio/probe.py."
-        )
-
-    def test_voices_route_calls_require_mlx_audio(self):
-        body = self._route_body("/v1/audio/voices")
-        assert "require_mlx_audio" in body, (
-            "F-D05 regression: /v1/audio/voices no longer calls "
-            "require_mlx_audio(). The voices and speech routes diverged."
-        )
-
-    def test_transcriptions_route_calls_require_mlx_audio(self):
-        body = self._route_body("/v1/audio/transcriptions")
-        assert "require_mlx_audio" in body, (
-            "F-D05 regression: /v1/audio/transcriptions no longer "
-            "consults the shared probe. Add ``require_mlx_audio()`` "
-            "to the handler."
-        )
-
+class TestProbeModuleLazyImport:
     def test_probe_module_no_top_level_mlx_audio_import(self):
         """The probe itself must not import ``mlx_audio`` at module
         top level — otherwise the base install (no ``[audio]`` extra)
@@ -250,7 +113,7 @@ class TestProbeWiredFromOneSource:
         from pathlib import Path
 
         probe_file = (
-            Path(__file__).resolve().parents[1] / "vllm_mlx" / "audio" / "probe.py"
+            Path(__file__).resolve().parents[2] / "fusion_mlx" / "audio" / "probe.py"
         )
         for lineno, line in enumerate(probe_file.read_text().splitlines(), 1):
             stripped = line.lstrip()
@@ -390,7 +253,7 @@ class TestProbeCoversBothLanes:
         from pathlib import Path
 
         probe_file = (
-            Path(__file__).resolve().parents[1] / "vllm_mlx" / "audio" / "probe.py"
+            Path(__file__).resolve().parents[2] / "fusion_mlx" / "audio" / "probe.py"
         )
         source = probe_file.read_text()
         assert "mlx_audio.tts" in source, "TTS submodule probe missing"

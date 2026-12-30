@@ -203,7 +203,6 @@ _OPT_DEP_SUITES: list[tuple[str, list[str]]] = [
             "test_audio_sts.py",
             "test_audio_stt.py",
             "test_audio_tts.py",
-            "test_audio_upload_size_limit.py",
             "test_audio_utils.py",
             "test_audio_path_shaped_model.py",
             "test_stt_corrupted_file.py",

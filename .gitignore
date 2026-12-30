@@ -6,6 +6,10 @@
 .claude/
 .atomcode/
 
+# Registered git worktrees (git worktree add .worktrees/<name>) — their
+# contents must never be tracked in the parent repo's index.
+.worktrees/
+
 # Python
 __pycache__/
 *.py[cod]

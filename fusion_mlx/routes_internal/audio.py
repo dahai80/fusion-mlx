@@ -26,14 +26,6 @@ _TTS_MODEL_ALIASES_LOWER = {k.lower(): v for k, v in TTS_MODEL_ALIASES.items()}
 # mlx-community/whisper-large-v3-mlx (same family the old default pointed at).
 DEFAULT_STT_ALIAS = "whisper"
 
-_TTS_CONTENT_TYPES = {
-    "wav": "audio/wav",
-    "mp3": "audio/mpeg",
-    "pcm": "audio/pcm;rate=24000",
-}
-
-_allowed_voices_for = {}
-
 from fastapi import HTTPException
 
 # #508 Gap A: HuggingFace repo-id structural validation. The bare
@@ -177,11 +169,3 @@ def _sanitize_decode_reason(text: str) -> str:
 
     text = re.sub(r"<\|[^|]*\|>", "", text)
     return text.strip()
-
-
-def register_audio_routes(app):
-    app.include_router(router)
-
-
-def audio_routes_should_register() -> bool:
-    return True
