@@ -1295,6 +1295,45 @@ class TestStepBurst:
         finally:
             engine.close()
 
+    def test_first_step_counts_against_budget(self, mock_model, mock_tokenizer):
+        # #2174: the burst budget starts BEFORE the first step. A slow first
+        # step (712ms) must leave the burst already over budget instead of
+        # re-baselining the deadline after it.
+        engine = self._make_engine(mock_model, mock_tokenizer, max_steps=8, budget=0.1)
+        try:
+            engine.scheduler.step = MagicMock(
+                return_value=_make_step_output(has_work=True)
+            )
+            engine.scheduler.has_requests = MagicMock(return_value=True)
+            with patch(
+                "fusion_mlx.engine_core.time.monotonic",
+                side_effect=[0.0, 0.0, 0.712],
+            ):
+                outs = engine._step_burst()
+            assert len(outs) == 1
+            assert engine.scheduler.step.call_count == 1
+        finally:
+            engine.close()
+
+    def test_budget_still_extends_fast_steps(self, mock_model, mock_tokenizer):
+        # #2174 guard: deadline from burst_start must not shorten a normal
+        # burst — 4 x 30ms steps fit inside a 0.1s budget.
+        engine = self._make_engine(mock_model, mock_tokenizer, max_steps=8, budget=0.1)
+        try:
+            engine.scheduler.step = MagicMock(
+                return_value=_make_step_output(has_work=True)
+            )
+            engine.scheduler.has_requests = MagicMock(return_value=True)
+            with patch(
+                "fusion_mlx.engine_core.time.monotonic",
+                side_effect=[0.0, 0.0, 0.03, 0.03, 0.06, 0.06, 0.09, 0.09, 0.12],
+            ):
+                outs = engine._step_burst()
+            assert len(outs) == 4
+            assert engine.scheduler.step.call_count == 4
+        finally:
+            engine.close()
+
     def test_budget_zero_disables_bursting(self, mock_model, mock_tokenizer):
         engine = self._make_engine(mock_model, mock_tokenizer, max_steps=8, budget=0.0)
         try:
