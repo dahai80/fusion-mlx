@@ -400,6 +400,24 @@ Convert speech to text (STT). Accepts audio file upload.
 }
 ```
 
+### `WS /v1/audio/stream/asr`
+
+Incremental ASR for duplex voice clients (issue #2177). One utterance per connection.
+
+**Connect:** `ws://host:port/v1/audio/stream/asr?token=<api_key>&model=<stt-model>&language=<code>` — `model`/`language` optional (defaults to the whisper default model). Auth also accepts the `sec-websocket-protocol` prefix as on `/v1/responses/ws`; rejected handshakes close with 4401.
+
+**Client → server frames:**
+- Binary — raw 16 kHz mono s16le PCM chunks
+- Text `{"type": "end"}` — close the utterance
+
+**Server → client frames (text JSON):**
+- `{"type": "ready", "model": "..."}` — engine loaded, safe to stream
+- `{"type": "asr.partial", "text": "...", "revision": N, "stable_prefix": "..."}` — emitted per ~640 ms rolling window with new speech; `revision` is monotonic, `stable_prefix` is the longest unchanged prefix vs. the previous partial
+- `{"type": "asr.final", "text": "...", "language": ..., "duration": ..., "segments": [...], "revision": N}` — full-session decode through the same batch path as `POST /v1/audio/transcriptions` (accuracy parity); the server then closes with 1000
+- `{"type": "error", "error": "..."}` — followed by close: 1008 config error, 1009 session over `FUSION_ASR_STREAM_MAX_SECONDS` (default 300 s), 1013 retryable (audio executor poisoned, restart), 1011 internal
+
+**Silence behavior:** windows below the RMS speech floor (same threshold as the batch VAD pre-trim) are never decoded, so whisper cannot emit phantom text on non-speech. At most one empty `asr.partial` is emitted per silence stretch; continued silence emits nothing. The final always decodes the full session audio, so speech at the tail is never lost.
+
 ### `POST /v1/audio/speech`
 
 Convert text to speech (TTS). Returns WAV audio.

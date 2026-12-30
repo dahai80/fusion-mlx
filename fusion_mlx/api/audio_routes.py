@@ -4,12 +4,14 @@ Audio API routes for FusionMLX.
 
 This module provides OpenAI-compatible audio endpoints:
 - POST /v1/audio/transcriptions  - Speech-to-Text
+- WS  /v1/audio/stream/asr       - Incremental ASR partials (#2177)
 - POST /v1/audio/speech          - Text-to-Speech
 - POST /v1/audio/process         - Speech-to-Speech / audio processing
 """
 
 import asyncio
 import base64
+import json
 import logging
 import math
 import os
@@ -18,7 +20,16 @@ import tempfile
 from collections.abc import AsyncIterator
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import Response, StreamingResponse
 
 from ..engines.audio_utils import wav_bytes_to_pcm_frames, wav_header
@@ -692,6 +703,152 @@ async def create_transcription(
         duration=result.get("duration"),
         segments=segments,
     )
+
+
+# Issue #2177: incremental ASR over WebSocket for the fusion-speech duplex
+# voice channel. Contract: the client streams 16 kHz mono s16le PCM as
+# binary frames; a text frame {"type": "end"} closes the utterance. The
+# server emits text frames: {"type": "ready", "model"} once the engine is
+# loaded, {"type": "asr.partial", "text", "revision", "stable_prefix"} per
+# ~640 ms window with new speech, and {"type": "asr.final", ...} once at
+# end. Silent windows are never decoded (whisper would emit phantom text on
+# non-speech) and produce at most one empty partial per silence stretch.
+# One utterance per connection; the server closes with 1000 after the
+# final. Auth mirrors /v1/responses/ws: ?token=<api_key> query param or
+# sec-websocket-protocol prefix; rejected handshakes close 4401.
+@router.websocket("/v1/audio/stream/asr")
+async def stream_asr_ws(websocket: WebSocket):
+    from fusion_mlx.engines.stt import STTEngine
+
+    from ..audio.streaming import StreamingSTTSession
+    from ..config import get_config
+
+    cfg = get_config()
+    api_key = getattr(cfg, "api_key", None) or ""
+    token = websocket.query_params.get("token") or ""
+    sub = websocket.headers.get("sec-websocket-protocol", "")
+    if api_key and token != api_key and not sub.startswith(api_key):
+        await websocket.close(code=4401, reason="unauthorized")
+        return
+    await websocket.accept()
+
+    language = websocket.query_params.get("language") or None
+    model_param = websocket.query_params.get("model") or "default"
+
+    async def _fail(reason: str, code: int) -> None:
+        try:
+            await websocket.send_json({"type": "error", "error": reason})
+            await websocket.close(code=code)
+        except Exception:
+            logger.debug("streaming ASR: client already gone (%s)", reason)
+
+    try:
+        _ensure_audio_executor_healthy()
+        resolved_model = _resolve_model(model_param, _DEFAULT_STT_MODEL)
+        pool = _get_engine_pool()
+        engine = await pool.get_engine(resolved_model)
+        if not isinstance(engine, STTEngine):
+            await _fail(f"Model '{resolved_model}' is not a speech-to-text model", 1008)
+            return
+    except HTTPException as exc:
+        # 5xx (e.g. #1189 poisoned audio executor) is retryable -> 1013.
+        code = 1013 if exc.status_code >= 500 else 1008
+        detail = exc.detail
+        reason = detail if isinstance(detail, str) else json.dumps(detail, default=str)
+        await _fail(reason, code)
+        return
+    except Exception as exc:
+        logger.exception(
+            "streaming ASR engine load failed for %s: %s", model_param, exc
+        )
+        await _fail("Internal server error", 1011)
+        return
+
+    # Same effective max_tokens precedence as the batch endpoint so the
+    # final matches batch accuracy (#2177): per-model settings.json value.
+    transcribe_kwargs: dict = {"language": language}
+    sm = _get_settings_manager()
+    if sm is not None:
+        try:
+            ms = sm.get_settings(resolved_model)
+            if ms is not None and getattr(ms, "max_tokens", None) is not None:
+                transcribe_kwargs["max_tokens"] = ms.max_tokens
+        except Exception:
+            pass
+
+    async def _decode(wav_path: str) -> dict:
+        return await engine.transcribe(wav_path, **transcribe_kwargs)
+
+    session = StreamingSTTSession(_decode, language=language)
+    logger.info("streaming ASR session ready model=%s", resolved_model)
+    try:
+        await websocket.send_json({"type": "ready", "model": resolved_model})
+    except Exception:
+        logger.info("streaming ASR: client left before ready frame")
+        return
+
+    try:
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                logger.info("streaming ASR: client disconnected before end frame")
+                return
+            data = msg.get("bytes")
+            if data:
+                session.feed(data)
+                partial = await session.maybe_partial()
+                if partial is not None:
+                    await websocket.send_json(
+                        {
+                            "type": "asr.partial",
+                            "text": partial.text,
+                            "revision": partial.revision,
+                            "stable_prefix": partial.stable_prefix,
+                        }
+                    )
+                continue
+            raw = msg.get("text")
+            if not raw:
+                continue
+            try:
+                control = json.loads(raw)
+            except Exception:
+                await websocket.send_json(
+                    {"type": "error", "error": "invalid JSON control frame"}
+                )
+                continue
+            ctype = control.get("type") if isinstance(control, dict) else None
+            if ctype != "end":
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "error": f"unsupported control frame type {ctype!r}",
+                    }
+                )
+                continue
+            final = await session.finish()
+            _record_audio_request(resolved_model)
+            await websocket.send_json(
+                {
+                    "type": "asr.final",
+                    "text": final.get("text", ""),
+                    "language": final.get("language"),
+                    "duration": final.get("duration"),
+                    "segments": final.get("segments") or [],
+                    "revision": final.get("revision"),
+                }
+            )
+            await websocket.close(code=1000)
+            return
+    except ValueError as exc:
+        # feed() over the FUSION_ASR_STREAM_MAX_SECONDS budget -> 1009
+        # (message too big); the client must finalize and reconnect.
+        await _fail(str(exc), 1009)
+    except WebSocketDisconnect:
+        logger.info("streaming ASR: client disconnected")
+    except Exception as exc:
+        logger.exception("streaming ASR session failed: %s", exc)
+        await _fail("Internal server error", 1011)
 
 
 @router.get(
