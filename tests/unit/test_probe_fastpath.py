@@ -203,12 +203,12 @@ class TestFastPathFallThrough:
         # to GET routes; older supported versions return 405 here.
         originals = _patch_config(engine=None, model_name="test", ready=True)
         try:
-            app = _make_minimal_app(with_fastpath=True)
-            from fusion_mlx.routes_internal.health import probe_router
-
-            route = next(r for r in probe_router.routes if r.path == "/healthz")
-            expected = 200 if "HEAD" in route.methods else 405
-            client = TestClient(app)
+            expected = (
+                TestClient(_make_minimal_app(with_fastpath=False))
+                .head("/healthz")
+                .status_code
+            )
+            client = TestClient(_make_minimal_app(with_fastpath=True))
             r = client.head("/healthz")
             assert r.status_code == expected
             # HEAD must never carry a body, regardless of which path
