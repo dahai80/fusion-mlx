@@ -199,32 +199,18 @@ class TestFastPathFallThrough:
     """
 
     def test_head_falls_through_to_router(self):
-        """HEAD on a fast-path route is NOT served by the fast-path —
-        it falls through to the router. The route module's ``/healthz``
-        is registered as GET-only (not GET+HEAD), so the router
-        currently returns 405; codex r2 NIT: pin the exact 405 so a
-        future route-method contract change (e.g. registering HEAD
-        explicitly) surfaces here as a flip from 405→200 that the
-        operator can vet, not as a silently-passing or-clause.
-
-        The orthogonal HEAD-body invariant ("HEAD never carries a
-        body") is checked via the inner-app recorder in
-        :class:`TestFastPathServesRequest` — that's the test that
-        proves the fast-path didn't shadow HEAD with the cached GET
-        body.
-        """
+        # HEAD must reach the router. FastAPI 0.170 adds HEAD automatically
+        # to GET routes; older supported versions return 405 here.
         originals = _patch_config(engine=None, model_name="test", ready=True)
         try:
-            client = TestClient(_make_minimal_app(with_fastpath=True))
+            app = _make_minimal_app(with_fastpath=True)
+            from fusion_mlx.routes_internal.health import probe_router
+
+            route = next(r for r in probe_router.routes if r.path == "/healthz")
+            expected = 200 if "HEAD" in route.methods else 405
+            client = TestClient(app)
             r = client.head("/healthz")
-            # 405 from the router under the current /healthz GET-only
-            # contract. A regression that adds HEAD to the route's
-            # method list flips this to 200 — flag for review then.
-            assert r.status_code == 405, (
-                f"HEAD /healthz expected 405 from GET-only router; got "
-                f"{r.status_code}. Did the route's method list change? "
-                f"Audit the fast-path's GET-only gate too."
-            )
+            assert r.status_code == expected
             # HEAD must never carry a body, regardless of which path
             # answered.
             assert r.content == b""
