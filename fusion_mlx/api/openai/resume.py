@@ -222,6 +222,23 @@ async def resume_completion(
 
     loaded = load_resumable_kv(body.previous_request_id, model_name=body.model)
     if loaded is None:
+        from ._common import _release_engine, _resolve_engine
+
+        engine = await _resolve_engine(body.model)
+        if engine is not None:
+            try:
+                resolved_name = getattr(engine, "model_name", None)
+                if (
+                    isinstance(resolved_name, str)
+                    and resolved_name
+                    and resolved_name != body.model
+                ):
+                    loaded = load_resumable_kv(
+                        body.previous_request_id, model_name=resolved_name
+                    )
+            finally:
+                await _release_engine(body.model)
+    if loaded is None:
         raise HTTPException(
             status_code=409,
             detail=(

@@ -351,3 +351,45 @@ class TestNeverRaises:
             "fusion_mlx.runtime.disk_kv_checkpoint.cleanup_request", _boom
         )
         kv_resume.cleanup_resumable_kv("req-1", model_name="m")
+
+
+async def test_resume_route_resolves_path_backed_checkpoint(monkeypatch):
+    from types import SimpleNamespace
+
+    from fusion_mlx.api.openai import resume as resume_route
+
+    loaded = SimpleNamespace(cache=_fake_cache(2), token_offset=128)
+    lookups = []
+    releases = []
+    streamed = {}
+
+    def fake_load(request_id, model_name):
+        lookups.append((request_id, model_name))
+        return loaded if model_name == "/models/qwen" else None
+
+    async def fake_resolve(model_name):
+        assert model_name == "qwen"
+        return SimpleNamespace(model_name="/models/qwen")
+
+    async def fake_release(model_name):
+        releases.append(model_name)
+
+    async def fake_stream(request, **kwargs):
+        streamed.update(kwargs)
+        return "resumed"
+
+    monkeypatch.setattr(kv_resume, "load_resumable_kv", fake_load)
+    monkeypatch.setattr("fusion_mlx.api.openai._common._resolve_engine", fake_resolve)
+    monkeypatch.setattr("fusion_mlx.api.openai._common._release_engine", fake_release)
+    monkeypatch.setattr(resume_route, "_stream_chat", fake_stream)
+    request = resume_route.ResumeRequest(
+        previous_request_id="req-alias",
+        model="qwen",
+        messages=[{"role": "user", "content": "continue"}],
+        temperature=0,
+    )
+    assert await resume_route.resume_completion(request) == "resumed"
+    assert lookups == [("req-alias", "qwen"), ("req-alias", "/models/qwen")]
+    assert releases == ["qwen"]
+    assert streamed["resume_cached_tokens"] == 128
+    assert len(streamed["resume_prompt_cache"]) == 2
