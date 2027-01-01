@@ -113,6 +113,15 @@ class SeqLockShmWriter:
         self._fd = -1
         self._map: mmap.mmap | None = None
         self._seq = 0
+        # Issue #2189: an idle server collects identical scalars every
+        # interval; re-writing them re-dirties the MAP_SHARED page 20x/s,
+        # which the kernel writeback counts as file-backed dirty traffic.
+        # Skip the write (and the seq bump) when the field payload is
+        # unchanged — torn-read detection only needs seq to change when
+        # data changes. No in-tree reader gates on monotonic_ns freshness.
+        self._last_fields: tuple | None = None
+        self.skipped_writes = 0
+        self.published_writes = 0
         self._open()
 
     def _open(self) -> None:
@@ -122,10 +131,29 @@ class SeqLockShmWriter:
         self._fd = fd
         self._map = mmap.mmap(fd, _SNAPSHOT_SIZE)
 
+    _FIELD_KEYS = (
+        "pressure_level",
+        "headroom_bytes",
+        "prefix_cache_hit_ratio",
+        "kv_hot_blocks_free",
+        "kv_cold_tier_bytes",
+        "running_batch",
+        "max_batch",
+        "waiting_queue_len",
+        "queued_prompt_tokens",
+        "hol_wait_p50_ms",
+        "hol_wait_p95_ms",
+    )
+
     def write(self, fields: dict[str, Any]) -> None:
         mmap_buf = self._map
         if mmap_buf is None:
             return
+        payload = tuple(fields[k] for k in self._FIELD_KEYS)
+        if payload == self._last_fields:
+            self.skipped_writes += 1
+            return
+        self._last_fields = payload
         self._seq += 2
         seq_now = self._seq
         _STRUCT.pack_into(
@@ -147,6 +175,7 @@ class SeqLockShmWriter:
             fields["hol_wait_p50_ms"],
             fields["hol_wait_p95_ms"],
         )
+        self.published_writes += 1
         # No flush() here: MAP_SHARED mmap coherence to other processes on
         # the same host is immediate; flush() only forces msync to disk and
         # would blow the <1us write budget. Torn reads are detected by the
@@ -542,6 +571,11 @@ class RouteSnapshotPublisher:
             self._events.stop()
             self._events = None
         if self._writer is not None:
+            logger.info(
+                "route snapshot stopped: published=%d skipped_unchanged=%d",
+                self._writer.published_writes,
+                self._writer.skipped_writes,
+            )
             self._writer.close()
             self._writer = None
 
