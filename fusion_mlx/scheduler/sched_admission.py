@@ -134,6 +134,26 @@ def _settle_tagged_prefix(self, request: Request, tagged_candidate: int = 0) -> 
     request.cached_prefix_tokens = min(
         tagged_candidate, getattr(request, "cached_tokens", 0)
     )
+    # EvolvingInfra P0 loss ledger: stamp admission once and account the
+    # recovery this request actually needed. Observation only.
+    now = time.monotonic()
+    if getattr(request, "admitted_at", None) is None:
+        request.admitted_at = now
+    recovery_t0 = getattr(request, "_cache_recovery_started_at", None)
+    if recovery_t0 is not None:
+        request.cache_recovery_ms = (now - recovery_t0) * 1000.0
+    if not getattr(request, "cache_recovery_source", ""):
+        if getattr(request, "_cow_donated", False):
+            request.cache_recovery_source = "cow_donate"
+        else:
+            request.cache_recovery_source = getattr(request, "cache_source", "") or (
+                "prefix_cache" if request.cached_prefix_tokens > 0 else "recompute"
+            )
+    request.tokens_recomputed = max(
+        0,
+        int(getattr(request, "num_prompt_tokens", 0))
+        - int(request.cached_prefix_tokens),
+    )
     if not prefix_id or cache is None:
         request.cached_prefix_tokens = 0
         return
@@ -145,10 +165,15 @@ def _settle_tagged_prefix(self, request: Request, tagged_candidate: int = 0) -> 
     else:
         cache.tagged_misses = getattr(cache, "tagged_misses", 0) + 1
     logger.info(
-        "prefix cache tagged result: request=%s prefix_id=%s tokens=%d",
+        "prefix cache tagged result: request=%s prefix_id=%s tokens=%d "
+        "queue_ms=%.1f recovery=%s/%.1fms recomputed=%d",
         request.request_id,
         prefix_id,
         request.cached_prefix_tokens,
+        (now - getattr(request, "arrival_time", now)) * 1000.0,
+        getattr(request, "cache_recovery_source", ""),
+        getattr(request, "cache_recovery_ms", 0.0),
+        getattr(request, "tokens_recomputed", 0),
     )
 
 
@@ -165,6 +190,7 @@ def _try_cow_donate(self, request: Request) -> bool:
         return False
     bs = pool.block_size
     bac_name = getattr(self.block_aware_cache, "model_name", None)
+    _cow_t0 = time.monotonic()
     try:
         from ..custom_kernels.fusion_paged_kv import try_donate_prefix
 
@@ -182,6 +208,8 @@ def _try_cow_donate(self, request: Request) -> bool:
     if result is None:
         return False
     handles, n_donated = result
+    request._cow_donated = True
+    request.cache_recovery_ms = (time.monotonic() - _cow_t0) * 1000.0
     request.prompt_cache = handles
     if handles:
         request._fusion_pool_id = getattr(handles[0], "request_id", None)
@@ -309,6 +337,7 @@ def add_request(self, request: Request) -> None:
     # by prompt content instead. Seeds request.prompt_cache so the branch
     # below treats it like an externally-seeded resume.
     if request.prompt_cache is None and request.prompt_token_ids:
+        _reseed_t0 = time.monotonic()
         try:
             from ..service.kv_resume import find_resumable_kv_for_prompt
 
@@ -328,6 +357,10 @@ def add_request(self, request: Request) -> None:
             request.kv_resume_seeded = True
             # RFC-012 stage 1a (#1915): per-request cache provenance.
             request.cache_source = "kv_resume_disk"
+            request.cache_recovery_ms = (
+                getattr(request, "cache_recovery_ms", 0.0)
+                + (time.monotonic() - _reseed_t0) * 1000.0
+            )
             if request.remaining_tokens is None:
                 request.remaining_tokens = request.prompt_token_ids[
                     request.cached_tokens :
@@ -518,6 +551,7 @@ def add_request(self, request: Request) -> None:
                     _discard_fetched_prefix(self, request, block_table)
                     request.remaining_tokens = request.prompt_token_ids
                 else:
+                    _reconstruct_t0 = time.monotonic()
                     original_tokens = block_table.num_tokens
                     if bypass_hot_cache:
                         reconstructed = self.block_aware_cache.reconstruct_cache(
@@ -533,6 +567,10 @@ def add_request(self, request: Request) -> None:
                         request.block_table = block_table
                         request.cached_tokens = block_table.num_tokens
                         request.cache_source = "paged_prefix"
+                        request.cache_recovery_ms = (
+                            getattr(request, "cache_recovery_ms", 0.0)
+                            + (time.monotonic() - _reconstruct_t0) * 1000.0
+                        )
                         request.shared_prefix_blocks = len(block_table.block_ids)
                         # Recalculate remaining_tokens in case block_table was truncated
                         request.remaining_tokens = request.prompt_token_ids[

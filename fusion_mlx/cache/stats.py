@@ -86,6 +86,11 @@ class PagedCacheStats(BaseCacheStats):
     # #1035: touch() calls where the block was not in the free queue and the
     # ref increment was skipped to avoid creating a ghost block.
     touch_ghost_skips: int = 0
+    # EvolvingInfra P0 loss ledger: pressure-evicted prefixes that were
+    # requested again, with the wait they cost. Observation only.
+    evicted_refetch_count: int = 0
+    evicted_refetch_tokens: int = 0
+    evicted_refetch_latency_ms_sum: float = 0.0
 
     @property
     def utilization(self) -> float:
@@ -97,6 +102,9 @@ class PagedCacheStats(BaseCacheStats):
         super().reset()
         self.cow_copies = 0
         self.touch_ghost_skips = 0
+        self.evicted_refetch_count = 0
+        self.evicted_refetch_tokens = 0
+        self.evicted_refetch_latency_ms_sum = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         d = super().to_dict()
