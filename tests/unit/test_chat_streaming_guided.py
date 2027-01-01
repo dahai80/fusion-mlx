@@ -49,6 +49,10 @@ class _GuidedEngine:
     is_mllm = False
     supports_guided_generation = True
     tokenizer = None
+    # #2191: with llguidance installed locally, the compile path reads
+    # engine._tokenizer directly; the fake must carry the private attr too.
+    _tokenizer = None
+    _model = None
 
     def __init__(
         self, *, guided_text: str = '{"k": "v"}', raise_in_guided: bool = False

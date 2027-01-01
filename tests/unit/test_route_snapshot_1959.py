@@ -55,10 +55,13 @@ def test_seqlock_writer_fresh_timestamp_per_write():
     try:
         w.write(_fake_snapshot())
         time.sleep(0.002)
-        w.write(_fake_snapshot())
+        # Issue #2189: an identical payload must NOT re-publish (no seq
+        # bump, no page re-dirty). Only a changed payload bumps seq.
+        w.write(_fake_snapshot(queued_prompt_tokens=99))
         snap = rs.read_snapshot(path)
         assert snap is not None
         assert snap["monotonic_ns"] > 0
+        assert snap["queued_prompt_tokens"] == 99
         assert snap["seq"] == 4
     finally:
         w.close()
