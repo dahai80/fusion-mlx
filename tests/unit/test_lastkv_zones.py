@@ -1,7 +1,11 @@
 import mlx.core as mx
 import numpy as np
 
-from fusion_mlx.patches.qwen4.lastkv_blend import LastKVBlendParams, combine_donor_out
+from fusion_mlx.patches.qwen4.lastkv_blend import (
+    LastKVBlendParams,
+    combine_donor_out,
+    donor_queries,
+)
 from fusion_mlx.patches.qwen4.lastkv_zones import (
     joint_two_zone_attention,
     zone_masks,
@@ -206,3 +210,94 @@ class TestJointTwoZoneAttention:
             D**-0.5,
         )
         assert out.shape == (1, H, D)
+
+
+class TestRoutedAttention:
+    def _routed_ref(self, q1, own_k, own_v, don_k, don_v, own, don, p):
+        q1 = q1.astype(np.float64)
+        hi0 = np.asarray(donor_queries(mx.array(q1.astype(np.float32)), p)).astype(
+            np.float64
+        )[0]
+        hi1 = np.asarray(donor_queries(mx.array(q1.astype(np.float32)), p)).astype(
+            np.float64
+        )[1]
+        return joint_ref(
+            q1[None],
+            own_k,
+            own_v,
+            hi0[None],
+            hi1[None],
+            don_k,
+            don_v,
+            own,
+            don,
+            p,
+            D**-0.5,
+        )[0]
+
+    def test_decode_routes_selection_by_zone(self):
+        from fusion_mlx.patches.qwen4.lastkv_zones import routed_attention
+
+        rng = np.random.default_rng(7)
+        p = identity_params()
+        T = 5000
+        tok = np.array([0, 500, 1023, 1024, 3000, 4000, 4999])
+        q1 = rng.standard_normal((H, D)).astype(np.float32)
+        own_k = rng.standard_normal((T, HKV, D)).astype(np.float32)
+        own_v = rng.standard_normal((T, HKV, D)).astype(np.float32)
+        don_k = rng.standard_normal((T, HKV, D)).astype(np.float32)
+        don_v = rng.standard_normal((T, HKV, D)).astype(np.float32)
+        out = routed_attention(
+            mx.array(q1)[None, None],
+            mx.array(own_k),
+            mx.array(own_v),
+            mx.array(don_k),
+            mx.array(don_v),
+            mx.array(tok)[None],
+            mx.array(np.ones((1, 1, 7), bool)),
+            mx.array([[4999]]),
+            p,
+            C,
+            S,
+        )
+        k_own_sel = own_k[[0, 500, 1023, 3000, 4000, 4999]]
+        v_own_sel = own_v[[0, 500, 1023, 3000, 4000, 4999]]
+        k_don_sel = don_k[[1024]]
+        v_don_sel = don_v[[1024]]
+        own = np.array([[1, 1, 1, 1, 1, 1, 0]], dtype=bool)
+        don = np.array([[0, 0, 0, 0, 0, 0, 1]], dtype=bool)
+        ref = self._routed_ref(
+            q1, k_own_sel, v_own_sel, k_don_sel, v_don_sel, own, don, p
+        )
+        np.testing.assert_allclose(np.array(out)[0, 0], ref, atol=2e-2, rtol=1e-2)
+
+    def test_inflight_guard_routes_to_own(self):
+        from fusion_mlx.patches.qwen4.lastkv_zones import routed_attention
+
+        rng = np.random.default_rng(11)
+        p = identity_params()
+        q1 = rng.standard_normal((H, D)).astype(np.float32)
+        own_k = rng.standard_normal((6000, HKV, D)).astype(np.float32)
+        own_v = rng.standard_normal((6000, HKV, D)).astype(np.float32)
+        don_k = rng.standard_normal((1500, HKV, D)).astype(np.float32)
+        don_v = rng.standard_normal((1500, HKV, D)).astype(np.float32)
+        out = routed_attention(
+            mx.array(q1)[None, None],
+            mx.array(own_k),
+            mx.array(own_v),
+            mx.array(don_k),
+            mx.array(don_v),
+            mx.array([[1024, 2000]]),
+            mx.array(np.ones((1, 1, 2), bool)),
+            mx.array([[5999]]),
+            p,
+            C,
+            S,
+            donor_avail=1500,
+        )
+        own = np.array([[1, 0]], dtype=bool)
+        don = np.array([[0, 1]], dtype=bool)
+        ref = self._routed_ref(
+            q1, own_k[[2000]], own_v[[2000]], don_k[[1024]], don_v[[1024]], own, don, p
+        )
+        np.testing.assert_allclose(np.array(out)[0, 0], ref, atol=2e-2, rtol=1e-2)

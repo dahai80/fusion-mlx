@@ -2,7 +2,7 @@ import logging
 
 import mlx.core as mx
 
-from .lastkv_blend import combine_donor_out
+from .lastkv_blend import combine_donor_out, donor_queries
 
 logger = logging.getLogger(__name__)
 
@@ -79,3 +79,65 @@ def joint_two_zone_attention(
     qn = q32[..., 64:]
     comb = combine_donor_out(acc0, acc1, out_own, qn, params)
     return comb.astype(q.dtype).reshape(in_shape)
+
+
+def routed_attention(
+    q: mx.array,
+    own_k: mx.array,
+    own_v: mx.array,
+    don_k: mx.array,
+    don_v: mx.array,
+    tok: mx.array,
+    valid: mx.array,
+    q_pos: mx.array,
+    params,
+    chunk: int,
+    sink: int,
+    donor_avail: int | None = None,
+    scale: float | None = None,
+) -> mx.array:
+    logger.debug(
+        "routed_attention: q=%s tok=%s own=%s don=%s donor_avail=%s",
+        q.shape,
+        tok.shape,
+        own_k.shape,
+        don_k.shape,
+        donor_avail,
+    )
+    n = q.shape[0] * q.shape[1]
+    d = q.shape[-1]
+    t_own = own_k.shape[0]
+    t_don = don_k.shape[0]
+    if donor_avail is None:
+        donor_avail = t_don
+    tok_f = tok.reshape(n, -1)
+    valid_f = mx.array(valid).reshape(n, -1).astype(mx.bool_)
+    sel = mx.zeros((n, t_own + t_don), dtype=mx.bool_)
+    sel = mx.put_along_axis(sel, tok_f, valid_f, axis=1)
+    sel = mx.put_along_axis(sel, tok_f + t_own, valid_f, axis=1)
+    sel_own = sel[:, :t_own]
+    sel_don = sel[:, t_own:]
+    pos_own = mx.arange(t_own)
+    pos_don = mx.arange(t_don)
+    own_zo, don_zo = zone_masks(q_pos.reshape(-1), pos_own, chunk, sink)
+    own_zd, don_zd = zone_masks(q_pos.reshape(-1), pos_don, chunk, sink)
+    spill = sel_own & don_zo & (pos_own >= donor_avail)[None, :]
+    own_m = sel_own & own_zo | spill
+    don_m = sel_don & don_zd & (pos_don < donor_avail)[None, :]
+    mask = mx.concatenate([own_m, don_m], axis=1)
+    q_hi0, q_hi1 = donor_queries(q.reshape(n, *q.shape[-2:]), params)
+    if scale is None:
+        scale = d**-0.5
+    return joint_two_zone_attention(
+        q,
+        own_k,
+        own_v,
+        q_hi0,
+        q_hi1,
+        don_k,
+        don_v,
+        mask,
+        mask,
+        params,
+        scale,
+    )
