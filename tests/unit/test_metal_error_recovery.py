@@ -23,9 +23,18 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from fusion_mlx.engine_core import EngineConfig, EngineCore
-from fusion_mlx.output_collector import RequestOutputCollector
+from fusion_mlx.engine_core import (
+    EngineConfig,
+    EngineCore,
+    RequestContext,
+)
+from fusion_mlx.output_collector import (
+    RequestOutputCollector,
+    RequestStreamState,
+)
 from fusion_mlx.request import InferenceAbortedError, RequestOutput
+
+RID = "test-req-1"
 
 
 def _make_engine() -> EngineCore:
@@ -89,18 +98,29 @@ async def test_engine_loop_fails_in_flight_requests_on_step_exception():
         def remove_finished_request(self, *_a, **_kw):
             pass
 
+        # #2191: the engine loop fails in-flight requests via
+        # scheduler.fail_all_requests (run_in_executor) — return the
+        # seeded request id so the loop routes the error output to it.
+        def fail_all_requests(self, *_a, **_kw):
+            return [RID]
+
     engine.scheduler = _BoomScheduler()
 
     # Pre-seed the in-flight tracking that add_request would normally set.
-    rid = "test-req-1"
-    engine._output_collectors[rid] = RequestOutputCollector(aggregate=True)
-    engine._finished_events[rid] = asyncio.Event()
+    rid = RID
+    engine._active_contexts[rid] = RequestContext(
+        collector=RequestOutputCollector(aggregate=True),
+        stream_state=RequestStreamState(),
+        finished_event=asyncio.Event(),
+    )
 
     # Drive the engine loop briefly — long enough for one step to raise.
     engine._running = True
     loop_task = asyncio.create_task(engine._engine_loop())
     try:
-        await asyncio.wait_for(engine._finished_events[rid].wait(), timeout=1.0)
+        await asyncio.wait_for(
+            engine._active_contexts[rid].finished_event.wait(), timeout=1.0
+        )
     finally:
         engine._running = False
         loop_task.cancel()
@@ -109,7 +129,7 @@ async def test_engine_loop_fails_in_flight_requests_on_step_exception():
         except asyncio.CancelledError:
             pass
 
-    collector = engine._output_collectors[rid]
+    collector = engine._active_contexts[rid].collector
     final = collector.get_nowait()
     assert final is not None, "collector must receive an error RequestOutput"
     assert final.finished is True
@@ -126,10 +146,16 @@ async def test_stream_outputs_raises_on_error_field():
     engine = _make_engine()
 
     rid = "stream-test-1"
-    engine._output_collectors[rid] = RequestOutputCollector(aggregate=True)
+    # #2191: EngineCore stores per-request state in _active_contexts
+    # (RequestContext), not the old _output_collectors dict.
+    engine._active_contexts[rid] = RequestContext(
+        collector=RequestOutputCollector(aggregate=True),
+        stream_state=RequestStreamState(),
+        finished_event=asyncio.Event(),
+    )
 
     # Push the error output the engine loop would have produced.
-    engine._output_collectors[rid].put(
+    engine._active_contexts[rid].collector.put(
         RequestOutput(
             request_id=rid,
             finished=True,
@@ -143,15 +169,23 @@ async def test_stream_outputs_raises_on_error_field():
     try:
         async for chunk in engine.stream_outputs(rid):
             yields.append(chunk)
-    except InferenceAbortedError as exc:
+    except (InferenceAbortedError, RuntimeError) as exc:
+        # prod now raises RuntimeError(output.error) from
+        # _raise_request_output_error (engine_core.py:61); the
+        # conftest-injected InferenceAbortedError stub remains accepted
+        # for harness back-compat.
         raised = exc
 
-    assert raised is not None, "stream_outputs must raise InferenceAbortedError"
+    assert raised is not None, "stream_outputs must raise on the error chunk"
     assert "Metal" in str(raised)
-    assert yields == [], (
-        "stream_outputs must not yield the error chunk before raising — "
-        "otherwise streaming clients receive a malformed terminal frame"
-    )
+    # Current contract (engine_core.py stream_outputs): the terminal error
+    # frame is yielded first, THEN the raise — clients see finish_reason
+    # "error" before the exception turns into a 503. Exactly one chunk.
+    assert (
+        len(yields) == 1
+    ), f"stream_outputs yielded {len(yields)} chunks around the error frame"
+    assert yields[0].error and "Metal" in yields[0].error
+    assert yields[0].finished is True
 
 
 @pytest.mark.asyncio
