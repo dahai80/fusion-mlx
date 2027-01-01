@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.10.102
-updated: 2026-12-28
+version: 0.10.103
+updated: 2027-01-01
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,33 @@ source_of_truth:
 
 - Batched text chat accepts an optional versioned `kv_branch` eviction hint for private memory-only full KV caches. Set `FUSION_MLX_BRANCH_RETENTION=0` to restore LRU; omit the hint to restore response caching. Non-streaming batched generation now passes the resolved tenant to the core as streaming already does.
 - `FUSION_MLX_BATCH_BF16_STORE=1` batches storage views for plain BF16 KV pairs in memory-only hot stores. Unset it to restore per-tensor extraction.
+
+## [0.10.103] - 2027-01-01 — idle-page-churn fix, prefix-reuse observability, two-zone attention
+
+### Behavior changes this release
+
+| Change | Default | Rollback |
+|---|---|---|
+| Route-snapshot SeqLock writes are skipped when the routing scalars are unchanged (#2189): an idle server no longer re-dirties the shared mmap page 20x/s; readers may observe a stable `seq`/`monotonic_ns` while the payload is unchanged | on | `FUSION_MLX_ROUTE_SNAPSHOT=off` disables the publisher entirely |
+| Prefix-reuse loss under a small `hot_cache_max_size` is now loud (#2188): rate-limited INFO on hot-cache eviction naming the cap, WARNING when a prefix match has zero resident block data, startup estimate of resident blocks/tokens per prefix chain. Eviction order (plain LRU) is unchanged | on | n/a (observability only) |
+| `start.sh` resolves the API key from the Keychain by default (#2176): after #770 cleared plaintext from `settings.json`, every restart regenerated a first-run key instead of reusing the stored one (observed as ~5k gateway 401s/day) | on | `FUSION_KEYCHAIN=off` |
+
+### Added
+- Two-zone attention with chunked online softmax (#2184).
+- EvolvingInfra P0 loss ledger (#2185): per-request admission accounting and evicted-prefix refetch accounting; the evicted-refetch ledger is exposed over `/metrics` and `/admin/api/stats` (#2186).
+- Resident KV byte budget for the paged prefix cache (#2171) with a `resident_kv_budget` gate bench script (#2173).
+- Bounded branch-prefix retention for private full-KV hot caches behind the optional `kv_branch` request hint (#2165); batched BF16 store-view batching under `FUSION_MLX_BATCH_BF16_STORE=1`.
+- Training-manifest verification at verified adapter load (provenance).
+- Incremental ASR partials over WebSocket for voice clients (#2177).
+
+### Fixed
+- The route-snapshot publisher no longer dirties the shared mmap page when no routing scalar changed (#2189): an idle server previously re-wrote the SeqLock snapshot every 50ms, which kernel writeback counted as ~137GB of file-backed dirty traffic over 8h and caused system-wide IO stalls.
+- Prefix hits under a small hot-cache cap silently degraded to full re-prefill (#2188): `fetch_cache` counted hits while `reconstruct_cache` found no resident block data and truncated to zero; the path is now observable and an undersized cap announces itself at startup and on every eviction.
+- Resume checkpoints referenced by path are resolved (#2181) and load on the engine executor thread instead of blocking the event loop.
+- The decode burst budget starts before the first step (#2174) — the first-step burst was previously unaccounted.
+- The audio request-time gate fallout is retired (Option B, #2179); the benchmark probe defaults to an ephemeral port (#2178).
+- Boundary capture is deferred under concurrency with idempotent mounting (#2162); headroom checks restore the real KVCache (#2168).
+- Qwen4 QSA index is packed as a single full-width lane, halving index storage while retaining partial-block rewind (#2180); existing prefixes are cold on the first run under the new cache identity.
 
 ## [0.10.102] - 2026-12-28 — single-instance lock, memory-aware TurboQuant, batch-decode sync removal
 
