@@ -34,6 +34,9 @@ from fusion_mlx.cache.paged_ssd_cache import (
     _write_safetensors_no_mx,
     parse_size,
 )
+from fusion_mlx.cache.paged_ssd_cache import (
+    _layout_scoped_block_hash as _phys_hash,
+)
 
 
 def _has_mlx() -> bool:
@@ -5411,3 +5414,73 @@ class TestEngineCloseOwnership:
         engine = self._bare_engine(sched)
         engine.close()
         assert sched.calls == ["mark_closing", "shutdown", "deep_reset"]
+
+
+class TestHotCacheEvictionVisibility:
+    """#2188: hot-cache LRU eviction under a small cap silently destroys
+    prefix reuse (chain-head blocks evicted first, reconstruct truncates to
+    zero). Behavior stays plain LRU everywhere; the fix is observability:
+    evictions log at INFO (rate-limited) naming the cap."""
+
+    @pytest.fixture
+    def mx(self):
+        try:
+            import mlx.core as mx
+
+            return mx
+        except ImportError:
+            pytest.skip("MLX not available")
+
+    def _save_chain(self, manager, mx, count=4, layers=2):
+        hashes = []
+        for i in range(count):
+            block_hash = f"hot_vis_chain_{i:04d}".encode()
+            cache_data = [
+                (mx.zeros((1, 4, 64, 64)), mx.zeros((1, 4, 64, 64)))
+                for _ in range(layers)
+            ]
+            assert manager.save_block(
+                block_hash=block_hash,
+                cache_data=cache_data,
+                token_count=64,
+                model_name="test-model",
+                layer_cache_types=["KVCache"] * layers,
+            )
+            hashes.append(block_hash)
+        return hashes
+
+    def test_hot_cache_only_eviction_logs_info(self, tmp_path, mx, caplog):
+        entry_size = 2 * 2 * 1 * 4 * 64 * 64 * 4
+        manager = PagedSSDCacheManager(
+            cache_dir=tmp_path / "hot_only_evict_log",
+            max_size_bytes=1024**3,
+            hot_cache_max_bytes=entry_size,
+            hot_cache_only=True,
+        )
+        try:
+            with caplog.at_level(logging.INFO):
+                self._save_chain(manager, mx, count=2)
+            assert "hot cache" in caplog.text.lower()
+            assert "evict" in caplog.text.lower()
+        finally:
+            manager.close()
+
+    def test_ssd_backed_mode_keeps_lru_order(self, tmp_path, mx):
+        """Both modes evict oldest-inserted first (plain LRU)."""
+        for hot_cache_only in (True, False):
+            entry_size = 2 * 2 * 1 * 4 * 64 * 64 * 4
+            manager = PagedSSDCacheManager(
+                cache_dir=tmp_path / f"lru_order_{hot_cache_only}",
+                max_size_bytes=1024**3,
+                hot_cache_max_bytes=2 * entry_size,
+                hot_cache_only=hot_cache_only,
+            )
+            try:
+                hashes = self._save_chain(manager, mx, count=4)
+                phys = [_phys_hash(h, "test-model", ["KVCache"] * 2) for h in hashes]
+                assert manager._hot_cache_get(phys[0]) is None
+                assert manager._hot_cache_get(phys[1]) is None
+                assert manager._hot_cache_get(phys[2]) is not None
+                assert manager._hot_cache_get(phys[3]) is not None
+            finally:
+                manager.close()
