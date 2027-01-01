@@ -141,6 +141,14 @@ class Request:
     cached_prefix_tokens: int = 0
     remaining_tokens: list[int] | None = None
 
+    # EvolvingInfra P0 loss ledger: per-request admission observation only.
+    # Never gates admission or routing; no prompt content is recorded.
+    admitted_at: float | None = None
+    cache_recovery_source: str = ""
+    cache_recovery_ms: float = 0.0
+    tokens_recomputed: int = 0
+    admission_fallback_reason: str = ""
+
     # #2000: gateway-stamped tenant namespace (X-Fusion-Tenant). Set only
     # when FUSION_TENANT_ISOLATION is enabled; namespaces the radix prefix
     # cache so one tenant can never hit or evict another tenant's KV prefix.

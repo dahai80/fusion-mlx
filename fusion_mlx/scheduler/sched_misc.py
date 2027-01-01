@@ -686,6 +686,16 @@ def _collect_cache_counters(self) -> dict[str, int] | None:
         "evictions": prefix_stats.evictions,
     }
 
+    paged_stats = getattr(self.paged_cache_manager, "stats", None)
+    if paged_stats is not None:
+        # EvolvingInfra P0 loss ledger: how often pressure-evicted prefixes
+        # came back, in tokens and accumulated wait.
+        counters["evicted_refetch_count"] = paged_stats.evicted_refetch_count
+        counters["evicted_refetch_tokens"] = paged_stats.evicted_refetch_tokens
+        counters["evicted_refetch_latency_ms_sum"] = (
+            paged_stats.evicted_refetch_latency_ms_sum
+        )
+
     if self.paged_ssd_cache_manager is not None:
         ssd = self.paged_ssd_cache_manager.get_stats()
         hot_hits = ssd.hot_cache_hits

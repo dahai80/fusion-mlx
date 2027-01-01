@@ -28,6 +28,7 @@ import hashlib
 import logging
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, NewType
@@ -625,6 +626,11 @@ class PagedCacheManager(CacheManager):
             free_blocks=initial_count - 1,
         )
 
+        # EvolvingInfra P0 loss ledger: hashes of pressure-evicted prefixes,
+        # capped ring of (tokens, eviction_time). A later hit on the same
+        # hash records how long a re-request had to wait. Observation only.
+        self._init_eviction_ledger()
+
         # Thread safety — RLock allows reentrant acquisition from the same
         # thread (e.g. delete_block_table holds all 3 locks then calls
         # free_block which also acquires them).  Lock order (when multiple
@@ -867,6 +873,7 @@ class PagedCacheManager(CacheManager):
         )
 
         if evicted_id is not None:
+            self._record_evicted_prefix(block.block_hash, block.token_count)
             block.reset_hash()
             self._notify_block_content_invalidated(block.block_id)
             self.stats.evictions += 1
@@ -1219,6 +1226,7 @@ class PagedCacheManager(CacheManager):
             block = self.cached_block_hash_to_block.get_block(block_hash)
             if block:
                 self.stats.hits += 1
+                self.record_prefix_refetch(block_hash)
             else:
                 self.stats.misses += 1
             return block
@@ -1578,6 +1586,7 @@ class PagedCacheManager(CacheManager):
             if block:
                 block.touch()
                 self.stats.hits += 1
+                self.record_prefix_refetch(block_hash)
                 return block
 
             self.stats.misses += 1
@@ -1903,6 +1912,7 @@ class PagedCacheManager(CacheManager):
             # in the hash map until LRU eventually reaches them.
             evicted_parent_hash = curr.block_hash
             if curr.block_hash is not None:
+                self._record_evicted_prefix(curr.block_hash, curr.token_count)
                 self.cached_block_hash_to_block.pop(curr.block_hash, None)
             self.stats.total_tokens_cached -= curr.token_count
             curr.reset_hash()
@@ -1977,6 +1987,29 @@ class PagedCacheManager(CacheManager):
         self._flush_content_invalidated()
         return evicted
 
+    def _init_eviction_ledger(self, cap: int = 8192) -> None:
+        self._evicted_prefix_ledger: OrderedDict[BlockHash, tuple[int, float]] = (
+            OrderedDict()
+        )
+        self._evicted_prefix_ledger_cap = cap
+
+    def _record_evicted_prefix(self, block_hash: BlockHash, tokens: int) -> None:
+        ledger = self._evicted_prefix_ledger
+        ledger[block_hash] = (tokens, time.monotonic())
+        while len(ledger) > self._evicted_prefix_ledger_cap:
+            ledger.popitem(last=False)
+
+    def record_prefix_refetch(self, block_hash: BlockHash) -> None:
+        entry = self._evicted_prefix_ledger.pop(block_hash, None)
+        if entry is None:
+            return
+        tokens, evicted_at = entry
+        self.stats.evicted_refetch_count += 1
+        self.stats.evicted_refetch_tokens += tokens
+        self.stats.evicted_refetch_latency_ms_sum += (
+            time.monotonic() - evicted_at
+        ) * 1000.0
+
     def handle_memory_pressure(self, requested_blocks: int) -> bool:
         """Handle memory pressure by evicting blocks."""
         with self._block_table_lock, self._hash_map_lock, self._free_queue_lock:
@@ -2019,6 +2052,7 @@ class PagedCacheManager(CacheManager):
             if evicted >= num_blocks:
                 break
             freed_parent_hash = block.block_hash
+            self._record_evicted_prefix(block.block_hash, block.token_count)
             self.cached_block_hash_to_block.pop(block.block_hash, block.block_id)
             self.stats.total_tokens_cached -= block.token_count
             block.reset_hash()
