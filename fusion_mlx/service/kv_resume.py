@@ -57,6 +57,8 @@ def persist_request_kv(
     model_name: str | None = None,
     kv_dtype: str = "bf16",
     prompt_token_ids: list[int] | None = None,
+    *,
+    model=None,
 ) -> str | None:
     """Persist a live KV cache to disk on disconnect/abort.
 
@@ -103,6 +105,10 @@ def persist_request_kv(
                 logger.debug(
                     "[kv_resume] prompt_hash skipped for %s: %s", request_id, hash_exc
                 )
+        if hasattr(type(model), "_fusion_checkpoint_cache"):
+            prompt_cache = model._fusion_checkpoint_cache(
+                prompt_cache, to_disk=True, expected_tokens=num_tokens
+            )
         path = write_checkpoint(
             list(prompt_cache),
             root=root,

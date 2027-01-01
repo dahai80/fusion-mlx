@@ -50,6 +50,14 @@ fusion-mlx doesn't just port existing runtimes to Metal - it builds capabilities
 that are only possible on Apple Silicon's unified memory (UMA) and that the
 x86+CUDA stack structurally cannot match. These are **landed and running today**:
 
+- **Vendored Qwen4 QSA index (#2180)** - stores one vector per token instead
+  of two. Aligned block ends hold pooled keys; other positions retain raw keys
+  for partial-block rollback. This halves index tensor bytes, not total memory.
+  The `qsa-packed-v2` paged prefix namespace prevents reuse of legacy blocks.
+  Disconnect checkpoints retain full-width lanes for older readers and are
+  repacked on resume; their disk size is not halved.
+  Rolling back the build selects the previous cache layout. No model conversion
+  or LastKV checkpoint is involved.
 - **UMA Radix text-KV cache (#178)** - radix-tree + LRU + pin/unpin over
   diffusion text encoders (UMT5/CLIP) with zero-copy reuse. Repeated prompts
   across multi-shot pipelines encode once; `/v1/cache/stats` surfaces it.

@@ -96,6 +96,169 @@ def test_qsa_selection_engages_past_budget():
     assert not mx.isnan(out).any().item()
 
 
+def _picked(indexer, x, cache=None):
+    ids, valid = indexer(x, cache)
+    return mx.sort(mx.where(valid, ids, -1), axis=-1)
+
+
+def test_qsa_compact_index_trim_and_replay():
+    from mlx_lm.models.cache import KVCache
+
+    mx.random.seed(2180)
+    model = tiny_model()
+    indexer = model.layers[3].self_attn.indexer
+    x = mx.random.normal((1, 271, TINY["hidden_size"]))
+    cache = KVCache()
+    indexer(x[:, :31], cache)
+    indexer(x[:, 31:257], cache)
+    for pos in (257, 256, 43, 42, 41, 40):
+        cache.trim(cache.offset - pos)
+        replay = mx.concatenate([x[:, :pos], -x[:, pos : pos + 7]], axis=1)
+        actual = _picked(indexer, replay[:, pos:], cache)
+        expected = _picked(indexer, replay)[:, pos:]
+        assert mx.array_equal(actual, expected).item(), pos
+        cache.trim(7)
+    assert cache.nbytes == cache.keys.shape[2] * indexer.head_dim * x.itemsize
+    assert cache.keys.shape[-1] == indexer.head_dim
+    assert cache.values.shape[-1] == 0
+
+
+def test_qsa_compact_index_namespace(mock_tokenizer):
+    from fusion_mlx.cache.model_fingerprint import model_path_signature
+    from fusion_mlx.scheduler import Scheduler, SchedulerConfig
+
+    model = tiny_model()
+    config = SchedulerConfig(
+        model_name="qwen4-tiny",
+        max_cache_blocks=8,
+        initial_cache_blocks=4,
+        hot_cache_only=True,
+    )
+    scheduler = Scheduler(model=model, tokenizer=mock_tokenizer, config=config)
+    try:
+        expected = model_path_signature(config.model_name) + ":qsa-packed-v2"
+        assert scheduler.paged_cache_manager.model_name == expected
+        assert scheduler._model_cache_sig == expected
+    finally:
+        scheduler.shutdown()
+
+
+def test_qsa_disconnect_roundtrip_and_legacy_resume(
+    tmp_path, monkeypatch, mock_tokenizer
+):
+    from fusion_mlx.request import Request, SamplingParams
+    from fusion_mlx.runtime import disk_kv_checkpoint
+    from fusion_mlx.scheduler import Scheduler, SchedulerConfig
+    from fusion_mlx.service.kv_resume import load_resumable_kv, persist_request_kv
+
+    monkeypatch.setenv("FUSION_MLX_KV_CHECKPOINT_INTERVAL", "32")
+    monkeypatch.setattr(disk_kv_checkpoint, "get_default_root", lambda: str(tmp_path))
+    mx.random.seed(2180)
+    model = tiny_model()
+    model.eval()
+    name = "qwen4-tiny"
+    tokens = list(range(46))
+    cache = model.make_cache()
+    mx.eval(model(mx.array([tokens[:43]]), cache))
+    index = cache[3][1]
+    packed = index.keys_and_values()[0]
+    config = SchedulerConfig(
+        model_name=name, hot_cache_only=True, max_cache_blocks=8, initial_cache_blocks=4
+    )
+    scheduler = Scheduler(model=model, tokenizer=mock_tokenizer, config=config)
+    try:
+
+        def request(rid):
+            return Request(
+                request_id=rid,
+                prompt=tokens,
+                sampling_params=SamplingParams(max_tokens=1),
+            )
+
+        first = request("original")
+        scheduler.add_request(first)
+        first.prompt_cache = cache
+        first.num_computed_tokens = 43
+        scheduler._do_abort_request(first.request_id)
+        saved = load_resumable_kv(first.request_id, name)
+        assert saved is not None and saved.token_offset == 43
+        legacy = saved.cache[3][1]
+        assert (
+            legacy.keys.shape[-1] == legacy.values.shape[-1] == TINY["indexer_head_dim"]
+        )
+        assert index.keys.shape[-1] == TINY["indexer_head_dim"]
+        assert index.values.shape[-1] == 0
+        # Only raw non-ends and pooled ends matter in a legacy checkpoint.
+        ends = (mx.arange(legacy.keys.shape[2]) % 4 == 3)[None, None, :, None]
+        legacy.keys = mx.where(ends, 0, legacy.keys)
+        legacy.values = mx.where(ends, legacy.values, 0)
+        assert persist_request_kv(
+            "legacy", saved.cache, 43, name, prompt_token_ids=tokens
+        )
+        expected = model(mx.array([tokens[43:]]), cache)
+        for rid in ("retry", "explicit"):
+            req = request(rid)
+            if rid == "explicit":
+                req.prompt_cache = load_resumable_kv("legacy", name).cache
+                req.cached_tokens = 43
+            scheduler.add_request(req)
+            assert req.cached_tokens == 43 and req.remaining_tokens == tokens[43:]
+            restored = req.prompt_cache[3][1]
+            assert mx.array_equal(restored.keys_and_values()[0], packed).item()
+            assert restored.keys_and_values()[1].shape[-1] == 0
+            actual = model(mx.array([req.remaining_tokens]), req.prompt_cache)
+            assert mx.array_equal(actual, expected).item()
+        corrupt = request("corrupt-offset")
+        corrupt.prompt_cache = load_resumable_kv("original", name).cache
+        layer = corrupt.prompt_cache[3]
+        full = layer[1]
+        corrupt.prompt_cache[3] = type(layer)(
+            layer[0],
+            type(full).from_state((full.keys[:, :, :0], full.values[:, :, :0], 0)),
+        )
+        corrupt.cached_tokens = 43
+        corrupt.remaining_tokens = tokens[43:]
+        scheduler.add_request(corrupt)
+        assert corrupt.cached_tokens == 0 and not corrupt.kv_resume_seeded
+        assert corrupt.remaining_tokens == tokens
+        invalid = request("invalid")
+        invalid.prompt_cache = saved.cache
+        invalid.prompt_cache[3][1].keys = legacy.keys[..., :15]
+        invalid.cached_tokens = 43
+        invalid.remaining_tokens = tokens[43:]
+        scheduler.add_request(invalid)
+        assert invalid.cached_tokens == 0 and not invalid.kv_resume_seeded
+        assert invalid.remaining_tokens == tokens
+    finally:
+        scheduler.shutdown()
+
+
+def test_qsa_compact_index_batch_padding_and_extract():
+    from mlx_lm.models.cache import BatchKVCache, KVCache
+
+    mx.random.seed(2180)
+    indexer = tiny_model().layers[3].self_attn.indexer
+    x = mx.random.normal((2, 53, TINY["hidden_size"]))
+    singles = [KVCache(), KVCache()]
+    for i, n in enumerate([40, 43]):
+        indexer(x[i : i + 1, :n], singles[i])
+    batch = BatchKVCache.merge(singles)
+    batch.prepare(right_padding=[2, 0])
+    indexer(mx.stack([x[0, 40:45], x[1, 43:48]]), batch)
+    batch.finalize()
+    ids, valid = indexer(mx.stack([x[0, 43:45], x[1, 48:50]]), batch)
+    for i, n in enumerate([45, 50]):
+        actual = mx.sort(mx.where(valid[i], ids[i] - (50 - n), -1), axis=-1)
+        expected = _picked(indexer, x[i : i + 1, :n])[0, -2:]
+        assert mx.array_equal(actual, expected).item(), i
+    batch.filter([0])
+    restored = batch.extract(0)
+    actual = _picked(indexer, x[:1, 45:], restored)
+    assert mx.array_equal(actual, _picked(indexer, x[:1])[:, 45:]).item()
+    assert restored.keys.shape[-1] == indexer.head_dim
+    assert restored.values.shape[-1] == 0
+
+
 def test_sanitize_merges_block_inject_and_splits_ngram_shards():
     model = tiny_model()
     weights = {}
@@ -278,6 +441,8 @@ def test_verify_split_rollback_bit_exact():
         _restore_or_trim_caches,
     )
 
+    # Keep the floating-point rollback comparison independent of test order.
+    mx.random.seed(0)
     model = tiny_mtp_model()
     mx.eval(model.parameters())
 
@@ -307,6 +472,8 @@ def test_chain_partial_accept_rollback_bit_exact():
         _restore_or_trim_caches,
     )
 
+    # Keep the floating-point rollback comparison independent of test order.
+    mx.random.seed(0)
     model = tiny_mtp_model()
     mx.eval(model.parameters())
 
