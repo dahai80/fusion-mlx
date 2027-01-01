@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from functools import partial
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request
@@ -220,7 +221,50 @@ async def resume_completion(
     """
     from ...service.kv_resume import load_resumable_kv
 
-    loaded = load_resumable_kv(body.previous_request_id, model_name=body.model)
+    # The checkpoint arrays must be created on the same thread that will
+    # consume them: mx.load binds the loaded arrays to the loading thread's
+    # stream, and the scheduler consumes resume_prompt_cache on the engine's
+    # single mlx executor thread. Loading here (event loop) makes the first
+    # prefill step fail with "There is no Stream(cpu, N) in current thread".
+    # Resolve the engine first and load on its executor thread.
+    from ._common import _release_engine, _resolve_engine
+
+    engine = await _resolve_engine(body.model)
+    executor = None
+    if engine is not None:
+        executor = getattr(engine, "_mlx_executor", None) or getattr(
+            getattr(engine, "_engine", None), "_mlx_executor", None
+        )
+        if executor is None:
+            logger.warning(
+                "Resume: engine for %s exposes no mlx executor; loading "
+                "checkpoint on the default pool (cross-thread stream risk)",
+                body.model,
+            )
+    loop = asyncio.get_running_loop()
+    loaded = await loop.run_in_executor(
+        executor,
+        partial(load_resumable_kv, body.previous_request_id, model_name=body.model),
+    )
+    try:
+        if loaded is None and engine is not None:
+            resolved_name = getattr(engine, "model_name", None)
+            if (
+                isinstance(resolved_name, str)
+                and resolved_name
+                and resolved_name != body.model
+            ):
+                loaded = await loop.run_in_executor(
+                    executor,
+                    partial(
+                        load_resumable_kv,
+                        body.previous_request_id,
+                        model_name=resolved_name,
+                    ),
+                )
+    finally:
+        if engine is not None:
+            await _release_engine(body.model)
     if loaded is None:
         raise HTTPException(
             status_code=409,

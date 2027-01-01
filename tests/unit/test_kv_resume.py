@@ -351,3 +351,118 @@ class TestNeverRaises:
             "fusion_mlx.runtime.disk_kv_checkpoint.cleanup_request", _boom
         )
         kv_resume.cleanup_resumable_kv("req-1", model_name="m")
+
+
+async def test_resume_route_resolves_path_backed_checkpoint(monkeypatch):
+    from types import SimpleNamespace
+
+    from fusion_mlx.api.openai import resume as resume_route
+
+    loaded = SimpleNamespace(cache=_fake_cache(2), token_offset=128)
+    lookups = []
+    releases = []
+    streamed = {}
+
+    def fake_load(request_id, model_name):
+        lookups.append((request_id, model_name))
+        return loaded if model_name == "/models/qwen" else None
+
+    async def fake_resolve(model_name):
+        assert model_name == "qwen"
+        return SimpleNamespace(model_name="/models/qwen")
+
+    async def fake_release(model_name):
+        releases.append(model_name)
+
+    async def fake_stream(request, **kwargs):
+        streamed.update(kwargs)
+        return "resumed"
+
+    monkeypatch.setattr(kv_resume, "load_resumable_kv", fake_load)
+    monkeypatch.setattr("fusion_mlx.api.openai._common._resolve_engine", fake_resolve)
+    monkeypatch.setattr("fusion_mlx.api.openai._common._release_engine", fake_release)
+    monkeypatch.setattr(resume_route, "_stream_chat", fake_stream)
+    request = resume_route.ResumeRequest(
+        previous_request_id="req-alias",
+        model="qwen",
+        messages=[{"role": "user", "content": "continue"}],
+        temperature=0,
+    )
+    assert await resume_route.resume_completion(request) == "resumed"
+    assert lookups == [("req-alias", "qwen"), ("req-alias", "/models/qwen")]
+    assert releases == ["qwen"]
+    assert streamed["resume_cached_tokens"] == 128
+    assert len(streamed["resume_prompt_cache"]) == 2
+
+
+async def test_resume_route_loads_checkpoint_on_engine_executor_thread(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from fusion_mlx.api.openai import resume as resume_route
+
+    ex = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-step")
+    engine = SimpleNamespace(model_name="qwen", _mlx_executor=ex)
+    seen = {}
+    releases = []
+    streamed = {}
+
+    def fake_load(request_id, model_name):
+        seen["load_thread"] = threading.get_ident()
+        seen["model_name"] = model_name
+        return SimpleNamespace(cache=_fake_cache(2), token_offset=128)
+
+    async def fake_resolve(model_name):
+        assert model_name == "qwen"
+        return engine
+
+    async def fake_release(model_name):
+        releases.append(model_name)
+
+    async def fake_stream(request, **kwargs):
+        streamed.update(kwargs)
+        return "resumed"
+
+    monkeypatch.setattr(kv_resume, "load_resumable_kv", fake_load)
+    monkeypatch.setattr("fusion_mlx.api.openai._common._resolve_engine", fake_resolve)
+    monkeypatch.setattr("fusion_mlx.api.openai._common._release_engine", fake_release)
+    monkeypatch.setattr(resume_route, "_stream_chat", fake_stream)
+    request = resume_route.ResumeRequest(
+        previous_request_id="req-42",
+        model="qwen",
+        messages=[{"role": "user", "content": "continue"}],
+        temperature=0,
+    )
+    try:
+        assert await resume_route.resume_completion(request) == "resumed"
+        ex.submit(
+            lambda: seen.setdefault("exec_thread", threading.get_ident())
+        ).result()
+    finally:
+        ex.shutdown()
+    assert seen["load_thread"] == seen["exec_thread"]
+    assert seen["model_name"] == "qwen"
+    assert releases == ["qwen"]
+    assert streamed["resume_cached_tokens"] == 128
+
+
+async def test_resume_route_returns_409_when_engine_checkpoint_missing(monkeypatch):
+    import pytest
+
+    from fusion_mlx.api.openai import resume as resume_route
+
+    async def fake_resolve(model_name):
+        return None
+
+    monkeypatch.setattr(kv_resume, "load_resumable_kv", lambda *a, **k: None)
+    monkeypatch.setattr("fusion_mlx.api.openai._common._resolve_engine", fake_resolve)
+    request = resume_route.ResumeRequest(
+        previous_request_id="req-missing",
+        model="qwen",
+        messages=[{"role": "user", "content": "continue"}],
+        temperature=0,
+    )
+    with pytest.raises(Exception) as excinfo:
+        await resume_route.resume_completion(request)
+    assert getattr(excinfo.value, "status_code", None) == 409
