@@ -1056,6 +1056,10 @@ class PagedSSDCacheManager:
         self._hot_cache: OrderedDict[bytes, dict] = OrderedDict()
         self._hot_cache_lock = threading.RLock()
         self._hot_cache_total_bytes = 0
+        # #2188: rate-limit for eviction visibility. Under a hot cache cap
+        # below the prompt working set, chain-head blocks evict first and
+        # every later prefix hit truncates to zero — silent at DEBUG.
+        self._last_hot_evict_log = 0.0
 
         self._disk_usage_cache_time = 0.0
         self._disk_usage_cache_value: int | None = None
@@ -2613,18 +2617,24 @@ class PagedSSDCacheManager:
                     - evict_entry.get("_estimated_bytes", 0),
                 )
                 self._stats["hot_cache_evictions"] += 1
-                logger.debug(
-                    "hot cache LRU evicted block %s (entry_bytes=%s, "
-                    "total_bytes=%s, entries=%s)",
-                    (
-                        evict_hash.hex()[:16]
-                        if isinstance(evict_hash, bytes)
-                        else evict_hash
-                    ),
-                    evict_entry.get("_estimated_bytes", 0),
-                    self._hot_cache_total_bytes,
-                    len(self._hot_cache),
-                )
+                now = time.monotonic()
+                if now - self._last_hot_evict_log >= 60.0:
+                    self._last_hot_evict_log = now
+                    logger.info(
+                        "hot cache LRU evicted block %s (entry_bytes=%s, "
+                        "hot_bytes=%s/%s, entries=%s); hot_cache_only mode: "
+                        "evicted data is not recoverable, prompts larger "
+                        "than the hot cache cap lose prefix reuse",
+                        (
+                            evict_hash.hex()[:16]
+                            if isinstance(evict_hash, bytes)
+                            else evict_hash
+                        ),
+                        evict_entry.get("_estimated_bytes", 0),
+                        self._hot_cache_total_bytes,
+                        self._hot_cache_max_bytes,
+                        len(self._hot_cache),
+                    )
                 if self._hot_cache_budget is not None:
                     self._hot_cache_budget.forget(self, evict_hash)
 

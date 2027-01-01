@@ -649,6 +649,27 @@ class TestBlockAwarePrefixCacheWithSSD:
         )
         prefix_cache_with_ssd.paged_ssd_cache.delete_block.assert_not_called()
 
+    def test_reconstruct_zero_resident_blocks_logs_warning(
+        self, prefix_cache_with_ssd, caplog
+    ):
+        """#2188: a prefix match whose block data is entirely gone (hot
+        cache evicted under a small cap) must not fall back to a full
+        re-prefill silently — it logs a warning naming the cap."""
+        import logging
+
+        table = prefix_cache_with_ssd.paged_cache.create_block_table("req-2188")
+        for _ in range(2):
+            block = prefix_cache_with_ssd.paged_cache.allocate_block()
+            block.block_hash = b"\xab" * 32
+            block.token_count = 4
+            prefix_cache_with_ssd.paged_cache.add_block_to_table(table, block, 4)
+        # Default mock returns (None, None) for every load: no resident data.
+        with caplog.at_level(logging.WARNING):
+            result = prefix_cache_with_ssd.reconstruct_cache(table)
+        assert result is None
+        assert "no resident block data" in caplog.text
+        assert "0/2" in caplog.text
+
     def test_minimax_m3_sliceable_nstate_blocks_round_trip(self, monkeypatch):
         mx = pytest.importorskip("mlx.core")
 

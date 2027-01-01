@@ -328,10 +328,18 @@ def _init_tiered_cache(self) -> None:
             self.block_aware_cache.set_paged_ssd_cache_manager(
                 self.paged_ssd_cache_manager
             )
+            per_block_bytes = expected_kv_bytes_per_token * max(
+                1, expected_block_size_tokens
+            )
+            est_blocks = (
+                hot_cache_max_bytes // per_block_bytes if per_block_bytes > 0 else 0
+            )
             logger.info(
                 f"pure-memory prefix cache enabled (#158): "
                 f"hot_cache_max={self._format_bytes(hot_cache_max_bytes)}, "
-                f"block_size={expected_block_size_tokens} tokens "
+                f"block_size={expected_block_size_tokens} tokens, "
+                f"~{est_blocks} blocks (~{est_blocks * expected_block_size_tokens} "
+                f"tokens) resident per prefix chain "
                 f"(no SSD dir; in-memory LRU)"
             )
         except Exception as e:

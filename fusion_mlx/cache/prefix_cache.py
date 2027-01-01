@@ -2570,10 +2570,24 @@ class BlockAwarePrefixCache(CacheManager):
                 block_table.num_tokens = 0
                 return None
             if valid_block_count < len(block_table.block_ids):
+                claimed_blocks = len(block_table.block_ids)
+                claimed_tokens = block_table.num_tokens
                 self.paged_cache.truncate_table_for_eviction(
                     block_table, valid_block_count, valid_token_count
                 )
                 if valid_block_count == 0:
+                    # #2188: a prefix match with no resident block data means
+                    # the hot cache cap is below the prompt working set —
+                    # surface it instead of silently falling back to a full
+                    # re-prefill.
+                    logger.warning(
+                        "Prefix match for %s has no resident block data "
+                        "(0/%d blocks loaded, %d tokens recomputed); hot "
+                        "cache cap likely below prompt working set",
+                        block_table.request_id,
+                        claimed_blocks,
+                        claimed_tokens,
+                    )
                     return None
 
                 logger.info(
