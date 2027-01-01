@@ -114,7 +114,13 @@ def routed_attention(
     valid_f = mx.array(valid).reshape(n, -1).astype(mx.bool_)
     sel = mx.zeros((n, t_own + t_don), dtype=mx.bool_)
     sel = mx.put_along_axis(sel, tok_f, valid_f, axis=1)
-    sel = mx.put_along_axis(sel, tok_f + t_own, valid_f, axis=1)
+    if t_don > 0:
+        # Donor pool only holds rows below t_don; selections beyond it are
+        # handled by the own-pool spill path, never by a clamped index.
+        valid_d = valid_f & (tok_f < t_don)
+        sel = mx.put_along_axis(
+            sel, mx.minimum(tok_f, t_don - 1) + t_own, valid_d, axis=1
+        )
     sel_own = sel[:, :t_own]
     sel_don = sel[:, t_own:]
     pos_own = mx.arange(t_own)
