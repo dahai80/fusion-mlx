@@ -16,6 +16,8 @@ source_of_truth:
 
 ## Unreleased
 
+- The vendored Qwen4 model now packs its QSA index by default, halving index storage while retaining partial-block rewind. Existing prefixes will be cold on the first run under the new cache identity (#2180).
+
 - Batched text chat accepts an optional versioned `kv_branch` eviction hint for private memory-only full KV caches. Set `FUSION_MLX_BRANCH_RETENTION=0` to restore LRU; omit the hint to restore response caching. Non-streaming batched generation now passes the resolved tenant to the core as streaming already does.
 - `FUSION_MLX_BATCH_BF16_STORE=1` batches storage views for plain BF16 KV pairs in memory-only hot stores. Unset it to restore per-tensor extraction.
 

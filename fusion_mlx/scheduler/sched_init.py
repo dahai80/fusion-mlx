@@ -415,6 +415,11 @@ def __init__(
             model_name=model_cache_name,
             initial_blocks=self.config.initial_cache_blocks,
         )
+        layout = getattr(model, "_fusion_kv_layout", None)
+        if isinstance(layout, str) and layout:
+            # Keep the weight fingerprint and isolate incompatible prefix snapshots.
+            self.paged_cache_manager.model_name += f":{layout}"
+            logger.info("Versioned prefix cache layout: %s", layout)
         # #2096: wire the KV demand admission gate to the live pool. The
         # gate reads env knobs at construction; without a pool it fails
         # open (defers nothing).

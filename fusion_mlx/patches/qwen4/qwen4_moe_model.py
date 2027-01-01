@@ -357,24 +357,34 @@ class QSAIndexer(nn.Module):
             rotary_dim, base=args.rope_theta, scale=self.compress_ratio
         )
 
-    def _update_cache(
-        self, raw_k: mx.array, cache: Any, pad: mx.array | None
-    ) -> mx.array:
+    def _update_cache(self, raw_k: mx.array, cache: Any, pad: mx.array | None) -> int:
         S = raw_k.shape[1]
         r = self.compress_ratio
-        keys = cache.update_and_fetch(raw_k[:, None], raw_k[:, None])[0][:, 0]
-        n = keys.shape[1]
-        start = n - S - (r - 1)
-        rows = keys[:, max(start, 0) :]
+        prev = cache.size()
+        start = prev - (r - 1)
+        rows = raw_k
+        if prev:
+            if cache.keys.shape[-1] != self.head_dim or cache.values.shape[-1] != 0:
+                raise ValueError(
+                    "Incompatible Qwen4 QSA index cache; rebuild the prefix"
+                )
+            tail = slice(max(start, 0), prev)
+            rows = mx.concatenate([cache.keys[:, 0, tail], rows], axis=1)
         if start < 0:
             rows = mx.pad(rows, [(0, 0), (-start, 0), (0, 0)])
         B, m, d = rows.shape
         windows = mx.as_strided(rows, (B, S, r, d), (m * d, d, d, 1))
-        pooled = windows.astype(mx.float32).mean(axis=2).astype(keys.dtype)
+        pooled = windows.astype(mx.float32).mean(axis=2).astype(raw_k.dtype)
         offset = start if pad is None else start - pad
         block_keys = self.rope(self.k_layernorm(pooled), offset=offset)
-        cache.values[..., n - S : n, :] = block_keys[:, None]
-        return keys
+        # Only aligned windows are read. After any trim, an unfinished block
+        # contains raw keys only, so pooling never consumes a previous block end.
+        ends = mx.arange(prev + 1, prev + S + 1)
+        if pad is not None:
+            ends = ends - pad[:, None]
+        packed = mx.where((ends % r == 0)[..., None], block_keys, raw_k)
+        cache.update_and_fetch(packed[:, None], packed[:, None, :, :0])
+        return prev + S
 
     def __call__(
         self, x: mx.array, cache: Any | None = None
@@ -388,9 +398,9 @@ class QSAIndexer(nn.Module):
 
         offset = cache.offset if cache is not None else 0
         pad = getattr(cache, "left_padding", None)
-        if cache is not None:
-            raw_k = self._update_cache(raw_k, cache, pad)
-        kv_len = raw_k.shape[1]
+        kv_len = (
+            raw_k.shape[1] if cache is None else self._update_cache(raw_k, cache, pad)
+        )
 
         if kv_len <= self.token_budget:
             return None
@@ -400,12 +410,13 @@ class QSAIndexer(nn.Module):
             blocks = raw_k[:, : n_blocks * r].reshape(B, n_blocks, r, self.head_dim)
             block_keys = blocks.astype(mx.float32).mean(axis=2).astype(raw_k.dtype)
             block_keys = self.block_rope(self.k_layernorm(block_keys))
-        elif pad is None:
-            block_keys = cache.values[:, 0, r - 1 : n_blocks * r : r]
         else:
-            ends = pad[:, None] + mx.arange(r - 1, n_blocks * r, r)
-            ends = mx.minimum(ends, kv_len - 1)[..., None]
-            block_keys = mx.take_along_axis(cache.values[:, 0], ends, axis=1)
+            if pad is None:
+                block_keys = cache.keys[:, 0, r - 1 : n_blocks * r : r]
+            else:
+                ends = pad[:, None] + mx.arange(r - 1, n_blocks * r, r)
+                ends = mx.minimum(ends, kv_len - 1)[..., None]
+                block_keys = mx.take_along_axis(cache.keys[:, 0], ends, axis=1)
 
         q = self.q_layernorm(q).transpose(0, 2, 1, 3)
         q = self.rope(q, offset=offset).astype(mx.float32)
@@ -1104,6 +1115,8 @@ class Qwen4MoeModel(nn.Module):
 
 
 class Model(nn.Module):
+    _fusion_kv_layout = "qsa-packed-v2"
+
     def __init__(self, args: ModelArgs):
         super().__init__()
         self.args = args
@@ -1201,6 +1214,66 @@ class Model(nn.Module):
     @property
     def layers(self) -> list[DecoderLayer]:
         return self.model.layers
+
+    def _fusion_checkpoint_cache(self, cache, *, to_disk, expected_tokens=None):
+        # Disconnect snapshots have no paged namespace. Keep both lanes full
+        # width on disk for rollback. Legacy readers use only raw non-ends
+        # and pooled ends, so the same vector serves both lanes there.
+        result = list(cache)
+        d = self.args.text.indexer_head_dim
+        r = self.args.text.indexer_compress_ratio
+        if len(result) != len(self.layers):
+            raise ValueError("Unexpected Qwen4 checkpoint layer count")
+        if expected_tokens is not None and (
+            type(expected_tokens) is not int or expected_tokens < 0
+        ):
+            raise ValueError("Invalid Qwen4 checkpoint token offset")
+        for i, layer in enumerate(self.layers):
+            if layer.layer_type != "full_attention":
+                continue
+            main, index = result[i][0], result[i][1]
+            if (
+                type(index.offset) is not int
+                or index.offset < 0
+                or type(main.offset) is not int
+                or main.offset != index.offset
+                or (expected_tokens is not None and index.offset != expected_tokens)
+            ):
+                raise ValueError("Inconsistent Qwen4 checkpoint token offsets")
+            main_keys, main_values = main.keys_and_values()
+            if (
+                main_keys.ndim != 4
+                or main_values.ndim != 4
+                or main_keys.shape != main_values.shape
+                or main_keys.shape[0] != 1
+                or main_keys.shape[2] != index.offset
+            ):
+                raise ValueError("Inconsistent Qwen4 main checkpoint tensors")
+            keys, values = index.keys_and_values()
+            if (
+                keys.ndim != 4
+                or values.ndim != 4
+                or keys.shape[:3] != (1, 1, index.offset)
+                or values.shape[:3] != (1, 1, index.offset)
+            ):
+                raise ValueError("Inconsistent Qwen4 index checkpoint tensors")
+            widths = (keys.shape[-1], values.shape[-1])
+            if widths == (d, 0):
+                if not to_disk:
+                    continue
+                values = keys
+            elif widths == (d, d) and not to_disk:
+                ends = (mx.arange(index.offset) % r == r - 1)[:, None]
+                keys = mx.where(ends, values, keys)
+                values = values[..., :0]
+            else:
+                raise ValueError(
+                    f"Incompatible Qwen4 checkpoint index widths: {widths}"
+                )
+            result[i] = CacheList(
+                main, KVCache.from_state((keys, values, index.offset))
+            )
+        return result
 
     def make_cache(self) -> list[Any]:
         caches = []

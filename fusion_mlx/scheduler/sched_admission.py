@@ -333,6 +333,23 @@ def add_request(self, request: Request) -> None:
                     request.cached_tokens :
                 ]
 
+    if request.prompt_cache is not None and request.cached_tokens > 0:
+        model = getattr(self, "model", None)
+        if hasattr(type(model), "_fusion_checkpoint_cache"):
+            try:
+                request.prompt_cache = model._fusion_checkpoint_cache(
+                    request.prompt_cache,
+                    to_disk=False,
+                    expected_tokens=request.cached_tokens,
+                )
+            except (AttributeError, IndexError, TypeError, ValueError) as exc:
+                logger.warning("Ignoring incompatible resume checkpoint: %s", exc)
+                request.prompt_cache = None
+                request.cached_tokens = 0
+                request.remaining_tokens = None
+                request.kv_resume_seeded = False
+                request.cache_source = ""
+
     # #1862 serve wiring: content-addressed warm start. After a mid-prompt
     # edit the chained paged hashes miss every later block; the content
     # index still matches them and the adapter assembles a full-prefix cache

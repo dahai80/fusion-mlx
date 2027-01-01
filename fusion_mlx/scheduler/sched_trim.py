@@ -443,6 +443,7 @@ def _do_abort_request(self, request_id: str) -> bool:
                     request_id,
                     live_cache,
                     live_tokens,
+                    model=getattr(self, "model", None),
                     model_name=getattr(
                         getattr(self, "config", None), "model_name", None
                     ),
