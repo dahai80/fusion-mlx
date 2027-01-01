@@ -36,13 +36,19 @@ def metrics_client():
     test sees fresh counters.
     """
     from fusion_mlx.config import reset_config
-    from fusion_mlx.routes_internal.metrics import _reset_accumulator_for_tests, router
+    from fusion_mlx.routes_internal.metrics import (
+        _SCHED_COUNTER_CARRY,
+        _reset_accumulator_for_tests,
+        router,
+    )
     from fusion_mlx.server_metrics import get_server_metrics
 
     cfg = reset_config()
     cfg.model_name = "qwen3.5-4b"
     cfg.api_key = "test-secret"  # #344: /metrics now gated; functional tests pass via FUSION_ALLOW_ANONYMOUS (conftest).
     _reset_accumulator_for_tests()
+    _SCHED_COUNTER_CARRY._carry.clear()
+    _SCHED_COUNTER_CARRY._last.clear()
     sm = get_server_metrics()
     sm.clear_metrics()
 
@@ -51,6 +57,8 @@ def metrics_client():
     yield SimpleNamespace(client=TestClient(app), cfg=cfg, sm=sm)
     reset_config()
     _reset_accumulator_for_tests()
+    _SCHED_COUNTER_CARRY._carry.clear()
+    _SCHED_COUNTER_CARRY._last.clear()
     sm.clear_metrics()
 
 
@@ -286,6 +294,32 @@ def test_metrics_prefix_cache_series_from_ssd_cache_stats(metrics_client, monkey
     assert 'fusion_mlx_prefix_cache_hits_total{engine="m1"} 11' in body
     assert 'fusion_mlx_prefix_cache_misses_total{engine="m1"} 7' in body
     assert 'fusion_mlx_prefix_cache_hit_rate{engine="m1"} 0.6111' in body
+
+
+def test_metrics_evicted_refetch_series_from_cache_counters(
+    metrics_client, monkeypatch
+):
+    # P0 loss ledger (#2185): pressure-evicted prefix refetch accounting
+    # must be observable over /metrics, not only in-process counters.
+    sched = SimpleNamespace(
+        get_ssd_cache_stats=lambda: {
+            "cache_counters": {
+                "evicted_refetch_count": 3,
+                "evicted_refetch_tokens": 12288,
+                "evicted_refetch_latency_ms_sum": 45.5,
+            }
+        }
+    )
+    _set_pool(monkeypatch, _fake_pool({"m1": _entry(_stub_engine(scheduler=sched))}))
+    body = metrics_client.client.get("/metrics").text
+    assert 'fusion_mlx_paged_cache_evicted_refetch_count_total{engine="m1"} 3' in body
+    assert (
+        'fusion_mlx_paged_cache_evicted_refetch_tokens_total{engine="m1"} 12288' in body
+    )
+    assert (
+        'fusion_mlx_paged_cache_evicted_refetch_latency_ms_sum{engine="m1"} 45.5'
+        in body
+    )
 
 
 def test_metrics_queue_gauges_prefer_lockfree_snapshot(metrics_client, monkeypatch):
