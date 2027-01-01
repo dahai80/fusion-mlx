@@ -1429,6 +1429,53 @@ def _render_prefix_cache_metrics() -> list[str]:
                             labels,
                         )
                     )
+                # P0 loss ledger (#2185): pressure-evicted prefix refetch
+                # accounting, rendered independently of prefix_cache presence.
+                counters = cstats.get("cache_counters")
+                if isinstance(counters, dict):
+                    refetch_count = _SCHED_COUNTER_CARRY.report(
+                        str(_mid),
+                        "evicted_refetch_count",
+                        float(counters.get("evicted_refetch_count", 0) or 0),
+                    )
+                    refetch_tokens = _SCHED_COUNTER_CARRY.report(
+                        str(_mid),
+                        "evicted_refetch_tokens",
+                        float(counters.get("evicted_refetch_tokens", 0) or 0),
+                    )
+                    refetch_ms = _SCHED_COUNTER_CARRY.report(
+                        str(_mid),
+                        "evicted_refetch_latency_ms_sum",
+                        float(counters.get("evicted_refetch_latency_ms_sum", 0) or 0),
+                    )
+                    if refetch_count or refetch_tokens:
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_paged_cache_evicted_refetch_count_total",
+                                "counter",
+                                "Prefix blocks refetched after pressure eviction.",
+                                int(refetch_count),
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_paged_cache_evicted_refetch_tokens_total",
+                                "counter",
+                                "Tokens reprefilled for prefixes refetched after eviction.",
+                                int(refetch_tokens),
+                                labels,
+                            )
+                        )
+                        lines.extend(
+                            _fmt_metric(
+                                "fusion_mlx_paged_cache_evicted_refetch_latency_ms_sum",
+                                "counter",
+                                "Cumulative eviction-to-refetch latency in ms.",
+                                refetch_ms,
+                                labels,
+                            )
+                        )
                 pc = cstats.get("prefix_cache")
                 if not isinstance(pc, dict):
                     continue

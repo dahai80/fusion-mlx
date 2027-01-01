@@ -735,6 +735,7 @@ def get_ssd_cache_stats(self) -> dict[str, Any] | None:
     counters = self._collect_cache_counters()
     if counters:
         stats["cache_rates"] = self._cache_rate_tracker.snapshot_and_get_rates(counters)
+        stats["cache_counters"] = counters
 
     # D2.1: tiered coordinator stats (hot/cold/promote/demote).
     if self._tiered_cache_manager is not None:
@@ -766,6 +767,7 @@ def get_ssd_cache_stats_snapshot(self) -> dict[str, Any] | None:
         counters = self._collect_cache_counters()
         if counters:
             stats["cache_rates"] = tracker.snapshot_and_get_rates(counters)
+            stats["cache_counters"] = counters
     if self._tiered_cache_manager is not None:
         try:
             stats["tiered"] = self._tiered_cache_manager.get_tier_stats()

@@ -334,6 +334,10 @@ def _build_runtime_cache_observability(
         if cache_rates:
             model_payload["cache_rates"] = cache_rates
 
+        cache_counters = runtime_stats.get("cache_counters")
+        if cache_counters:
+            model_payload["cache_counters"] = cache_counters
+
         payload["models"].append(model_payload)
         payload["total_num_files"] += model_payload["num_files"]
         payload["total_size_bytes"] += model_payload["total_size_bytes"]
