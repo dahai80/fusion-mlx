@@ -41,6 +41,9 @@ def _register_module() -> None:
     import mlx_lm.models as models_pkg
 
     models_pkg.qwen4_moe = module
+    # Upstream mlx-lm names this architecture qwen4_exp (Preview checkpoints
+    # carry model_type "qwen4_exp"); register the same module under both.
+    models_pkg.qwen4_exp = module
     logger.info("Registered %s from %s", qualname, file_path.name)
 
 
