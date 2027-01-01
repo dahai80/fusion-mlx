@@ -170,10 +170,10 @@ def _settle_tagged_prefix(self, request: Request, tagged_candidate: int = 0) -> 
         request.request_id,
         prefix_id,
         request.cached_prefix_tokens,
-        (now - request.arrival_time) * 1000.0,
-        request.cache_recovery_source,
-        request.cache_recovery_ms,
-        request.tokens_recomputed,
+        (now - getattr(request, "arrival_time", now)) * 1000.0,
+        getattr(request, "cache_recovery_source", ""),
+        getattr(request, "cache_recovery_ms", 0.0),
+        getattr(request, "tokens_recomputed", 0),
     )
 
 
