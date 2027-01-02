@@ -66,9 +66,9 @@ class TestTrainingPreloadPatches:
 
         kinds = [c[0] for c in calls]
         assert "preload" in kinds, "pre-load patches never ran in training path"
-        assert kinds.index("preload") < kinds.index("load"), (
-            "pre-load patches must run BEFORE mlx_lm load"
-        )
+        assert kinds.index("preload") < kinds.index(
+            "load"
+        ), "pre-load patches must run BEFORE mlx_lm load"
         assert calls[kinds.index("preload")][1] == str(model_dir)
 
     def test_both_execution_modes_share_core(self):
