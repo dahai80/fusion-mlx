@@ -1245,6 +1245,43 @@ class TestCacheListHandlerWithMLX:
         for call_args in mock_debug.call_args_list:
             assert "from_state() unavailable or failed" not in str(call_args)
 
+    def test_reconstruct_cache_kvcache_stale_meta_offset_clamped(self, handler, mx):
+        """Stale KVCache sub-meta offset larger than the stored buffer must
+        not survive reconstruction. A restored offset > keys.shape[2] makes
+        the next update_and_fetch clamp its destination slice to the buffer
+        length and die with a broadcast shape error (engine 500 on partial
+        prefix reuse after walk-back truncation). The buffer is the source
+        of truth for sliceable sub-caches."""
+        keys1 = mx.zeros((1, 8, 32, 64))
+        values1 = mx.zeros((1, 8, 32, 64))
+        keys2 = mx.zeros((1, 8, 32, 64))
+        values2 = mx.zeros((1, 8, 32, 64))
+
+        state = {
+            "sub_states": [(keys1, values1), (keys2, values2)],
+        }
+        # Meta claims 96 logical tokens while the stored buffer only holds 32
+        # (walk-back truncation replaced meta states after the buffers were
+        # persisted trimmed to their block boundary).
+        meta_state = (
+            ["KVCache", "KVCache"],
+            [(96,), (96,)],
+        )
+
+        cache = handler.reconstruct_cache(state, meta_state)
+
+        assert cache is not None
+        assert len(cache.caches) == 2
+        for sub in cache.caches:
+            assert sub.offset <= sub.keys.shape[2]
+
+        # The restored cache must accept the next prefill chunk without a
+        # broadcast shape error.
+        new_k = mx.zeros((1, 8, 16, 64))
+        new_v = mx.zeros((1, 8, 16, 64))
+        k, v = cache.caches[0].update_and_fetch(new_k, new_v)
+        assert k.shape[2] == 48
+
     def test_reconstruct_cache_mixed_types(self, handler, mx):
         """Test reconstructing CacheList with ArraysCache + KVCache."""
         # ArraysCache sub-state: list of arrays

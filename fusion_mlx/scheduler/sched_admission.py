@@ -19,6 +19,7 @@ import time
 logger = logging.getLogger(__name__)
 from typing import Any
 
+from ..cache.validate import log_reject_restored_cache, validate_restored_cache
 from ..prefill_progress import get_prefill_tracker
 from ..request import Request, RequestOutput, RequestStatus
 from ..speculative.vlm_mtp import VLMMTPDrafter
@@ -562,6 +563,20 @@ def add_request(self, request: Request) -> None:
                         reconstructed = self.block_aware_cache.reconstruct_cache(
                             block_table
                         )
+                    if reconstructed:
+                        # Corrupted restores (racy walk-back truncation +
+                        # CacheList last-block interplay) crash the next
+                        # update_and_fetch with a broadcast shape error.
+                        # Validate before accepting; on failure fall through
+                        # to the reconstruction-failed path (full reprocess).
+                        _recon_problems = validate_restored_cache(
+                            reconstructed, block_table.num_tokens
+                        )
+                        if _recon_problems:
+                            log_reject_restored_cache(
+                                request.request_id, _recon_problems
+                            )
+                            reconstructed = None
                     if reconstructed:
                         request.prompt_cache = reconstructed
                         request.block_table = block_table
