@@ -951,7 +951,7 @@ def _merge_boundary_with_full_cache(
     return merged
 
 
-def _validate_cache(self, cache: Any) -> bool:
+def _validate_cache(self, cache: Any, expected_tokens: int | None = None) -> bool:
     """
     Validate that a cache object is usable.
 
@@ -960,11 +960,31 @@ def _validate_cache(self, cache: Any) -> bool:
 
     Args:
         cache: The cache object to validate
+        expected_tokens: Token count the cache is claimed to cover; when
+            given, primary KVCache offsets must match it exactly
 
     Returns:
         True if cache is valid and usable
     """
     if cache is None:
+        return False
+
+    # Offset/buffer consistency: a restored cache whose logical offset
+    # exceeds its key buffer (or carries offset with keys=None) makes the
+    # next update_and_fetch clamp its destination slice and die with a
+    # broadcast shape error. Reject here so the caller falls back to a
+    # clean full prefill instead of crashing the engine step.
+    from ..cache.validate import validate_restored_cache
+
+    problems = validate_restored_cache(
+        cache if isinstance(cache, list) else [cache],
+        expected_tokens if expected_tokens is not None else -1,
+    )
+    if problems:
+        logger.warning(
+            "Invalid cache rejected (offset/buffer desync): %s",
+            "; ".join(problems),
+        )
         return False
 
     # Check if it's a list of cache layers
