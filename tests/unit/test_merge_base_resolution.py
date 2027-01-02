@@ -73,7 +73,7 @@ class TestMergePreloadPatches:
             calls.append(("patches", path))
 
         def fake_load(*args, **kwargs):
-            calls.append(("load", args[0]))
+            calls.append(("load", args[0], kwargs))
             raise RuntimeError("stop before real load")
 
         monkeypatch.setattr(
@@ -89,7 +89,8 @@ class TestMergePreloadPatches:
         except RuntimeError as exc:
             assert "stop before real load" in str(exc)
 
-        assert calls == [
-            ("patches", "/tmp/fake-base"),
-            ("load", "/tmp/fake-base"),
-        ]
+        assert calls[0] == ("patches", "/tmp/fake-base")
+        assert calls[1][0] == "load" and calls[1][1] == "/tmp/fake-base"
+        # Worker thread cannot run the transformers trust-remote-code SIGALRM
+        # prompt; the merge load must opt in explicitly like the serving path.
+        assert calls[1][2].get("tokenizer_config", {}).get("trust_remote_code") is True

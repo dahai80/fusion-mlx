@@ -384,8 +384,14 @@ def _run_merge_sync(
         output_path,
         dequantize,
     )
+    # trust_remote_code=True: this merge runs in a worker thread where the
+    # transformers custom-code SIGALRM prompt path cannot run (signal only
+    # works in the main thread). Opt in explicitly like the serving path.
     model, tokenizer, config = load(
-        base_model, adapter_path=adapter_path, return_config=True
+        base_model,
+        adapter_path=adapter_path,
+        return_config=True,
+        tokenizer_config={"trust_remote_code": True},
     )
 
     fused_linears = [
