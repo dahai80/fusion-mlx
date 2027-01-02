@@ -64,3 +64,13 @@ def test_non_int_offset_ignored():
         values = None
 
     assert validate_restored_cache([Weird()], 1024) == []
+
+
+def test_unknown_expected_tokens_skips_strict_check():
+    # expected_tokens < 0 means the caller cannot pin the token count
+    # (_validate_cache without a request context): structural corruption
+    # still rejects, the strict offset==expected check must not fire.
+    cache = [KVCache(1024, (1, 8, 1024, 128))]
+    assert validate_restored_cache(cache, -1) == []
+    bad = [KVCache(1100, (1, 8, 1024, 128))]
+    assert validate_restored_cache(bad, -1)

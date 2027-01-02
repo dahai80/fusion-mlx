@@ -58,7 +58,12 @@ def validate_restored_cache(cache_list: Any, expected_tokens: int) -> list[str]:
                 f"buffer {shape[2]}"
             )
             continue
-        if is_primary and cls_name == "KVCache" and offset != expected_tokens:
+        if (
+            is_primary
+            and cls_name == "KVCache"
+            and expected_tokens >= 0
+            and offset != expected_tokens
+        ):
             problems.append(
                 f"layer {idx} sub {sub_idx} ({cls_name}): offset {offset} != "
                 f"expected {expected_tokens} tokens (truncated or stale restore)"

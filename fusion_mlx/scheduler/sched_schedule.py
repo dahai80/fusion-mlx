@@ -583,7 +583,10 @@ def _schedule_waiting(
         cache_to_use = request.prompt_cache  # May be None
 
         # Validate cache before using it
-        if cache_to_use is not None and not self._validate_cache(cache_to_use):
+        if cache_to_use is not None and not self._validate_cache(
+            cache_to_use,
+            int(getattr(request, "cached_tokens", 0) or 0),
+        ):
             logger.debug(
                 f"Request {request.request_id}: invalid cache detected, "
                 f"proceeding without cache"
