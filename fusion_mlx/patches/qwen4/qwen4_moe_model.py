@@ -21,6 +21,9 @@ from typing import Any
 import mlx.core as mx
 import mlx.nn as nn
 
+from fusion_mlx.patches.qwen4.lastkv_blend import load_blend_params
+from fusion_mlx.patches.qwen4.lastkv_zones import routed_attention
+
 from .base import (
     BaseModelArgs,
     create_attention_mask,
@@ -85,6 +88,15 @@ class TextArgs(BaseModelArgs):
     sparse_attention: bool = True
     sparse_prefill_min_context: int = 32768
     sparse_prefill_fused: bool = False
+    lastkv_chunk_size: int = 0
+    lastkv_sink_tokens: int = 0
+    lastkv_donor_layers: list[int] = field(default_factory=list)
+    lastkv_alphas_path: str | None = None
+    lastkv_use_cross_head_dual_donor: bool = False
+    lastkv_use_dyn_adapter: bool = False
+    lastkv_dyn_adapter_rank: int = 0
+    lastkv_use_kv_adapter: bool = False
+    lastkv_use_prev_chunk_blend: bool = False
     mtp: dict[str, Any] = field(default_factory=dict)
     mtp_num_hidden_layers: int = 0
     rope_theta: float = field(init=False)
@@ -489,6 +501,12 @@ class Attention(nn.Module):
         self.indexer = QSAIndexer(args)
         self.sparse_attention = args.sparse_attention
         self.sparse_prefill_min_context = args.sparse_prefill_min_context
+        # LastKV routed attention state; donor cache and per-consumer blend
+        # params are wired by Model.make_cache for indexed_attention layers.
+        self.lastkv_chunk = int(getattr(args, "lastkv_chunk_size", 0) or 0)
+        self.lastkv_sink = int(getattr(args, "lastkv_sink_tokens", 0) or 0)
+        self.lastkv_donor_kv = None
+        self.lastkv_params = None
 
     def __call__(
         self,
@@ -525,6 +543,53 @@ class Attention(nn.Module):
             and not self.training
             and S == 1
         )
+
+        donor_kv = self.lastkv_donor_kv
+        if donor_kv is not None and selection is not None:
+            # LastKV routed attention: selected tokens are split by the
+            # sliding_1c zone rule between this consumer's own KV (full
+            # horizon in the correctness configuration) and the shared
+            # donor-layer KV read through the blend adapter.
+            if B != 1:
+                raise ValueError("LastKV routed attention requires batch size 1")
+            if self.lastkv_params is None:
+                raise ValueError("LastKV consumer has no blend params loaded")
+            q_r = q.transpose(0, 2, 1, 3)
+            own_k = kv_cache.keys[0].transpose(1, 0, 2)
+            own_v = kv_cache.values[0].transpose(1, 0, 2)
+            if donor_kv.keys is None:
+                # Donor layer has not run yet in this sequence's first step;
+                # the empty pool spills every donor-zone token back to own.
+                don_k = mx.zeros(
+                    (0, own_k.shape[1], own_k.shape[-1]), dtype=own_k.dtype
+                )
+                don_v = mx.zeros_like(don_k)
+            else:
+                don_k = donor_kv.keys[0].transpose(1, 0, 2)
+                don_v = donor_kv.values[0].transpose(1, 0, 2)
+            end = kv_cache.offset
+            q_pos = mx.arange(end - S, end)[None, :]
+            tok, valid = selection
+            out = routed_attention(
+                q_r,
+                own_k,
+                own_v,
+                don_k,
+                don_v,
+                tok,
+                valid,
+                q_pos,
+                self.lastkv_params,
+                self.lastkv_chunk,
+                self.lastkv_sink,
+                donor_avail=don_k.shape[0],
+            )
+            kv_cache.keys = mx.depends(
+                kv_cache.keys, (idx_cache.keys, idx_cache.values)
+            )
+            # routed_attention already returns (B, S, H, D): reshape only.
+            out = out.reshape(B, S, -1)
+            return self.o_proj(out * mx.sigmoid(gate))
 
         if sparse:
             keys, values = (
@@ -1074,8 +1139,17 @@ class Qwen4MoeModel(nn.Module):
             DecoderLayer(args, layer_idx=i) for i in range(args.num_hidden_layers)
         ]
         self.hyper_connection_mixer = GatedResidual(args, use_combine=False)
-        self.first_attention = args.layer_types.index("full_attention")
+        if "full_attention" in args.layer_types:
+            self.first_attention = args.layer_types.index("full_attention")
+        elif "indexed_attention" in args.layer_types:
+            # LastKV Preview: no full_attention layers; the first
+            # indexed_attention consumer drives causal mask creation.
+            self.first_attention = args.layer_types.index("indexed_attention")
+        else:
+            raise ValueError("no attention layers in layer_types")
         self.first_linear = args.layer_types.index("linear_attention")
+        self._lastkv_donor_layers = list(getattr(args, "lastkv_donor_layers", []) or [])
+        self._lastkv_alphas_path = getattr(args, "lastkv_alphas_path", None)
 
     def __call__(
         self,
@@ -1276,12 +1350,45 @@ class Model(nn.Module):
         return result
 
     def make_cache(self) -> list[Any]:
-        caches = []
+        inner = getattr(self, "model", self)
+        donor_layers = list(getattr(inner, "_lastkv_donor_layers", []) or [])
+        lastkv_on = False
         for layer in self.layers:
-            if layer.layer_type == "full_attention":
-                caches.append(CacheList(KVCache(), KVCache()))
-            else:
+            attn = getattr(layer, "self_attn", None)
+            if attn is not None and attn.lastkv_chunk > 0:
+                lastkv_on = True
+        if not lastkv_on:
+            caches = []
+            for layer in self.layers:
+                if layer.layer_type == "full_attention":
+                    caches.append(CacheList(KVCache(), KVCache()))
+                else:
+                    caches.append(ArraysCache(2 if layer.ple is None else 4))
+            return caches
+        # LastKV Preview layout: indexed_attention layers get a real KV pair;
+        # the donor layer's KV cache is shared read-only with the consumers.
+        caches: list[Any] = []
+        donor_kv = None
+        alphas_path = getattr(inner, "_lastkv_alphas_path", None)
+        consumers = [
+            i
+            for i, layer in enumerate(self.layers)
+            if layer.layer_type == "indexed_attention" and i not in donor_layers
+        ]
+        params = load_blend_params(alphas_path, consumers) if alphas_path else None
+        for i, layer in enumerate(self.layers):
+            if layer.layer_type == "linear_attention":
                 caches.append(ArraysCache(2 if layer.ple is None else 4))
+                continue
+            caches.append(CacheList(KVCache(), KVCache()))
+            if i in donor_layers:
+                donor_kv = caches[i][0]
+        for i, layer in enumerate(self.layers):
+            attn = getattr(layer, "self_attn", None)
+            if attn is not None and i not in donor_layers:
+                attn.lastkv_donor_kv = donor_kv
+                attn.lastkv_params = params[i] if params else None
+                logger.info("wired LastKV consumer layer %d to donor cache", i)
         return caches
 
 

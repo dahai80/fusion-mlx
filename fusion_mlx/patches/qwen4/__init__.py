@@ -41,6 +41,12 @@ def _register_module() -> None:
     import mlx_lm.models as models_pkg
 
     models_pkg.qwen4_moe = module
+    # Upstream mlx-lm names this architecture qwen4_exp (Preview checkpoints
+    # carry model_type "qwen4_exp"); register the same module under both.
+    # import_module resolves submodules through sys.modules, so the alias
+    # needs a sys.modules entry, not just a package attribute.
+    sys.modules["mlx_lm.models.qwen4_exp"] = module
+    models_pkg.qwen4_exp = module
     logger.info("Registered %s from %s", qualname, file_path.name)
 
 

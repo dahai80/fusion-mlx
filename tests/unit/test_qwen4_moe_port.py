@@ -59,6 +59,29 @@ def test_patch_registers_qwen4_moe():
     assert hasattr(models_pkg, "qwen4_moe")
 
 
+def test_patch_registers_qwen4_exp_alias():
+    # Upstream mlx-lm names this architecture qwen4_exp (Preview checkpoints
+    # carry model_type "qwen4_exp"); both names must resolve to the port,
+    # including through import_module (how mlx_lm._get_classes loads it).
+    import importlib
+
+    import mlx_lm.models as models_pkg
+
+    assert models_pkg.qwen4_exp is models_pkg.qwen4_moe
+    assert importlib.import_module("mlx_lm.models.qwen4_exp") is models_pkg.qwen4_moe
+
+
+def test_qwen4_type_detection():
+    from fusion_mlx.utils.model_loading import _is_qwen4_type
+
+    assert _is_qwen4_type("qwen4_moe", {})
+    assert _is_qwen4_type("qwen4_exp", {})
+    assert _is_qwen4_type("qwen4_exp_text", {})
+    assert _is_qwen4_type("llama", {"text_config": {"model_type": "qwen4_moe"}})
+    assert not _is_qwen4_type("llama", {})
+    assert not _is_qwen4_type("llama", {"text_config": {"model_type": "llama"}})
+
+
 def test_prefill_and_decode_shapes():
     model = tiny_model()
     mx.eval(model.parameters())
