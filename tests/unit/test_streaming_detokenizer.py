@@ -20,6 +20,8 @@ _NETWORK_MARKERS = (
     "unreachable",
     "localentrynotfound",
     "couldn't connect",
+    "ssl",
+    "eof",
 )
 
 
@@ -174,7 +176,7 @@ class TestSchedulerDetokenizer:
 
         class MockScheduler:
             def __init__(self):
-                self.tokenizer = AutoTokenizer.from_pretrained(
+                self.tokenizer = _hf_tokenizer_or_skip(
                     "mlx-community/Qwen3-0.6B-8bit"
                 )
                 self._detokenizer_pool = {}
@@ -254,6 +256,9 @@ class TestOptimizedDetokenizer:
         """Load tokenizer via mlx_lm to get TokenizerWrapper with optimized detokenizer."""
         from mlx_lm import load
 
+        # Cache gate: same offline-determinism contract as #2143 — only
+        # reach the network on a cold cache, skip on hub failure.
+        _hf_tokenizer_or_skip("mlx-community/Qwen3-0.6B-8bit")
         _, tokenizer = load("mlx-community/Qwen3-0.6B-8bit")
         return tokenizer
 
