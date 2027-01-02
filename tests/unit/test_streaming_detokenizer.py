@@ -29,40 +29,36 @@ def _hf_tokenizer_or_skip(alias):
     # #2143: the runner network path is shared with prod training/serving
     # and degrades under load; a cold HF metadata fetch then blocked in
     # sock.connect for the full pytest-timeout (no effective connect
-    # timeout). Try the warm local hub cache first and only reach the
-    # network on a cache miss, so CI is offline-deterministic.
+    # timeout). Cache-only, like test_tokenizer_gemma4_hybrid.py: a cache
+    # miss surfaces LocalEntryNotFoundError and skips; never touch the
+    # network from this suite.
     try:
         return AutoTokenizer.from_pretrained(alias, local_files_only=True)
-    except Exception:
-        pass
-    try:
-        return AutoTokenizer.from_pretrained(alias)
     except Exception as e:
         msg = str(e).lower()
         if any(m in msg for m in _NETWORK_MARKERS):
-            pytest.skip(f"HF hub unreachable for {alias}: {e}")
+            pytest.skip(f"HF hub unavailable for {alias}: {e}")
         raise
 
 
-def test_hf_tokenizer_helper_tries_local_cache_first(monkeypatch):
-    # #2143 regression pin: the helper must attempt local_files_only=True
-    # before any network call so a degraded runner network cannot hang the
-    # fixture for the full pytest-timeout.
+def test_hf_tokenizer_helper_is_cache_only(monkeypatch):
+    # #2143 regression pin: the helper must never reach the network. A
+    # cache miss skips; a network fallback would block in sock.connect
+    # for the full pytest-timeout on a degraded runner.
     calls = []
 
     def _fake_from_pretrained(alias, **kwargs):
         calls.append((alias, kwargs))
-        if kwargs.get("local_files_only"):
-            raise OSError("not in local cache (simulated)")
-        return "network-tokenizer"
+        raise OSError("LocalEntryNotFoundError: not in local cache")
 
     monkeypatch.setattr(
         "tests.unit.test_streaming_detokenizer.AutoTokenizer.from_pretrained",
         _fake_from_pretrained,
     )
-    assert _hf_tokenizer_or_skip("fake/model") == "network-tokenizer"
+    with pytest.raises(pytest.skip.Exception):
+        _hf_tokenizer_or_skip("fake/model")
+    assert len(calls) == 1
     assert calls[0][1].get("local_files_only") is True
-    assert calls[1][1].get("local_files_only") is None
 
 
 class TestStreamingDetokenizer:
