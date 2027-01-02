@@ -783,8 +783,12 @@ class BatchedEngine(BaseEngine):
             # the load thread so mutated weights bind to the same stream as
             # prefill/decode (#KV-0 same-thread rule). Settings-driven;
             # None/absent is a no-op.
-            from ..utils.model_loading import apply_post_load_transforms
+            from ..utils.model_loading import (
+                apply_post_load_transforms,
+                resolve_lastkv_alphas_path,
+            )
 
+            resolve_lastkv_alphas_path(model, load_path)
             model = apply_post_load_transforms(model, self._overlay_scheduler_lsa())
             elapsed = time.monotonic() - start
             self._model_load_duration = elapsed

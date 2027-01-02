@@ -253,6 +253,24 @@ def _apply_lsa_wrap(model: Any, model_settings: Any) -> Any:
     return model
 
 
+def resolve_lastkv_alphas_path(model: Any, model_dir: str | Path) -> None:
+    # Phase E (LastKV Preview serving): config.json carries
+    # lastkv_alphas_path relative to the model dir, but the vendored port
+    # has no model-dir context (the offline gate overrides it post-load,
+    # the serve path does not). Absolutize in place; leave unknown values
+    # untouched so genuine errors still surface in mx.load.
+    inner = getattr(model, "model", model)
+    al = getattr(inner, "_lastkv_alphas_path", None)
+    if not al:
+        return
+    al_path = Path(al)
+    if al_path.is_absolute() or al_path.is_file():
+        return
+    candidate = Path(model_dir) / al
+    if candidate.is_file():
+        inner._lastkv_alphas_path = str(candidate)
+
+
 def apply_post_load_transforms(model: Any, model_settings: Any | None = None) -> Any:
     # Centralized post-load transform entry point. Dispatches per-setting
     # transforms that mutate the loaded model in-place. Returns the model

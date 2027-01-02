@@ -516,3 +516,62 @@ def test_chain_partial_accept_rollback_bit_exact():
     mx.eval(post, ref_next)
     assert mx.abs(post - ref_next).max().item() < 1e-2
     assert (mx.argmax(post) == mx.argmax(ref_next)).item()
+
+
+def test_sanitize_drops_mtp_weights_without_mtp_config():
+    # Phase E (engine serving of the LastKV Preview checkpoint): the
+    # checkpoint ships native mtp.* tensors but no mtp config block, and
+    # the engine load path never injects one (unlike the offline gate).
+    # Strict load_weights would reject the unexpected keys, so sanitize
+    # must drop them whenever the model built no MTP head.
+    model = tiny_model()
+    weights = {
+        "mtp.embed_tokens.weight": mx.zeros((4, 8)),
+        "mtp.layers.0.eh_proj.weight": mx.zeros((4, 8)),
+        "model.embed_tokens.weight": mx.zeros((4, 8)),
+    }
+    out = model.sanitize(weights)
+    assert "model.embed_tokens.weight" in out
+    assert not any(k.startswith("mtp.") for k in out)
+
+
+def test_transformers_qwen4_exp_config_accepts_indexed_attention():
+    # Phase E: the engine tokenizer load path goes through transformers
+    # AutoConfig, whose strict qwen4_exp validation rejects the Preview
+    # checkpoint's indexed_attention layer type. The vendored patch must
+    # relax exactly that whitelist entry.
+    # Construction runs the strict dataclass validators (the AutoConfig
+    # path); do not call the original method directly — it is not what the
+    # load path executes.
+    from transformers.models.qwen4_exp import configuration_qwen4_exp as c4e
+
+    cfg = c4e.Qwen4ExpTextConfig(
+        layer_types=["linear_attention", "indexed_attention"],
+        num_hidden_layers=2,
+        hc_count=2,
+        num_experts=4,
+        num_experts_per_tok=2,
+    )
+    assert list(cfg.layer_types) == ["linear_attention", "indexed_attention"]
+
+
+def test_lastkv_alphas_path_absolutized_post_load(tmp_path):
+    # Phase E: config.json carries lastkv_alphas_path relative to the model
+    # dir; the vendored port has no model-dir context and the gate override
+    # does not run on the serve path. The engine post-load hook must
+    # absolutize it or the first prefill fails in mx.load.
+    from fusion_mlx.utils.model_loading import resolve_lastkv_alphas_path
+
+    model = tiny_model()
+    model.model._lastkv_alphas_path = "lastkv_alphas.safetensors"
+    (tmp_path / "lastkv_alphas.safetensors").write_bytes(b"x")
+    resolve_lastkv_alphas_path(model, tmp_path)
+    assert model.model._lastkv_alphas_path == str(
+        tmp_path / "lastkv_alphas.safetensors"
+    )
+
+    model.model._lastkv_alphas_path = "missing.safetensors"
+    resolve_lastkv_alphas_path(model, tmp_path)
+    assert model.model._lastkv_alphas_path == "missing.safetensors"
+
+    resolve_lastkv_alphas_path(tiny_model(), tmp_path)
