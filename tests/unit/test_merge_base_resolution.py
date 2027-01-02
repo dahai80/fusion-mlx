@@ -1,0 +1,61 @@
+from pathlib import Path
+
+
+class TestMergeBaseResolution:
+    def test_local_dir_passes_through(self, tmp_path, monkeypatch):
+        from fusion_mlx.api import convert_routes
+
+        monkeypatch.setattr(convert_routes, "_merge_base_local_candidates", lambda: [])
+        assert convert_routes._resolve_merge_base(str(tmp_path)) == str(tmp_path)
+
+    def test_bare_id_resolves_under_allowed_model_dirs(self, tmp_path, monkeypatch):
+        from fusion_mlx.api import convert_routes
+
+        models_dir = tmp_path / "models"
+        model_dir = models_dir / "My-Model-4bit"
+        model_dir.mkdir(parents=True)
+        monkeypatch.setattr(
+            convert_routes,
+            "_merge_base_local_candidates",
+            lambda: [models_dir],
+        )
+        resolved = convert_routes._resolve_merge_base("My-Model-4bit")
+        assert Path(resolved).is_dir()
+        assert Path(resolved).name == "My-Model-4bit"
+
+    def test_unknown_name_returns_original_for_hf_path(self, tmp_path, monkeypatch):
+        from fusion_mlx.api import convert_routes
+
+        monkeypatch.setattr(
+            convert_routes, "_merge_base_local_candidates", lambda: [tmp_path]
+        )
+        assert (
+            convert_routes._resolve_merge_base("mlx-community/Qwen3-0.6B-4bit")
+            == "mlx-community/Qwen3-0.6B-4bit"
+        )
+
+    def test_first_matching_dir_wins(self, tmp_path, monkeypatch):
+        from fusion_mlx.api import convert_routes
+
+        d1 = tmp_path / "a"
+        d2 = tmp_path / "b"
+        want = d1 / "M"
+        want.mkdir(parents=True)
+        (d2 / "M").mkdir(parents=True)
+        monkeypatch.setattr(
+            convert_routes,
+            "_merge_base_local_candidates",
+            lambda: [d1, d2],
+        )
+        assert Path(convert_routes._resolve_merge_base("M")) == want
+
+    def test_merge_route_uses_resolver(self):
+        # Pin: the merge-adapter route must resolve the base through
+        # _resolve_merge_base so bare model ids discovered under
+        # <models> dirs become local paths before mlx_lm.load.
+        import inspect
+
+        from fusion_mlx.api import convert_routes
+
+        src = inspect.getsource(convert_routes.merge_adapter)
+        assert "_resolve_merge_base(resolve_model(" in src
