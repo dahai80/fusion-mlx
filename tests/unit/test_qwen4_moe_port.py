@@ -566,7 +566,9 @@ def test_lastkv_alphas_path_absolutized_post_load(tmp_path):
     model.model._lastkv_alphas_path = "lastkv_alphas.safetensors"
     (tmp_path / "lastkv_alphas.safetensors").write_bytes(b"x")
     resolve_lastkv_alphas_path(model, tmp_path)
-    assert model.model._lastkv_alphas_path == str(tmp_path / "lastkv_alphas.safetensors")
+    assert model.model._lastkv_alphas_path == str(
+        tmp_path / "lastkv_alphas.safetensors"
+    )
 
     model.model._lastkv_alphas_path = "missing.safetensors"
     resolve_lastkv_alphas_path(model, tmp_path)
