@@ -777,6 +777,14 @@ def execute_training_core(
     )
 
     # Load model + tokenizer
+    # Apply the same pre-load patch dispatch the serving path uses, BEFORE
+    # mlx_lm.load: training runs in its own interpreter (thread path AND
+    # spawned child share this core) where mlx_lm has no vendored
+    # registration for models like qwen4_moe / qwen4_exp — load would die
+    # with "Model type qwen4_moe not supported." Idempotent.
+    from ..utils.model_loading import maybe_apply_pre_load_patches
+
+    maybe_apply_pre_load_patches(model_path)
     logger.info(f"Loading model for training: {model_path}")
     model, tokenizer = load(model_path, tokenizer_config={"trust_remote_code": True})
 
@@ -1822,8 +1830,7 @@ class FineTuneService:
                 unknown_cfg = set(item.get("config", {})) - _CONFIG_FIELDS
                 if unknown_cfg:
                     logger.warning(
-                        "Job %s: dropping unknown config keys from persisted "
-                        "entry: %s",
+                        "Job %s: dropping unknown config keys from persisted entry: %s",
                         item.get("job_id", "?"),
                         sorted(unknown_cfg),
                     )

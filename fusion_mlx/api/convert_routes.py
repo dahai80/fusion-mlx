@@ -369,6 +369,14 @@ def _run_merge_sync(
     from mlx.utils import tree_flatten, tree_unflatten
     from mlx_lm.utils import dequantize_model, load, save, upload_to_hub
 
+    # Apply the same pre-load patch dispatch the serving path uses, BEFORE
+    # mlx_lm.load: a vendored model type like qwen4_moe has no mlx_lm
+    # registration in this interpreter, so load would die with
+    # "Model type qwen4_moe not supported." Idempotent.
+    from ..utils.model_loading import maybe_apply_pre_load_patches
+
+    maybe_apply_pre_load_patches(base_model)
+
     logger.info(
         "merge-adapter: base=%s adapter=%s -> %s (dequantize=%s)",
         base_model,
@@ -376,8 +384,14 @@ def _run_merge_sync(
         output_path,
         dequantize,
     )
+    # trust_remote_code=True: this merge runs in a worker thread where the
+    # transformers custom-code SIGALRM prompt path cannot run (signal only
+    # works in the main thread). Opt in explicitly like the serving path.
     model, tokenizer, config = load(
-        base_model, adapter_path=adapter_path, return_config=True
+        base_model,
+        adapter_path=adapter_path,
+        return_config=True,
+        tokenizer_config={"trust_remote_code": True},
     )
 
     fused_linears = [
@@ -412,6 +426,30 @@ def _run_merge_sync(
     return str(save_path)
 
 
+def _merge_base_local_candidates() -> list[str]:
+    # Model directories a bare model id may resolve against for merge.
+    # Mirrors model_aliases._allowed_model_dirs so merge-adapter accepts the
+    # same local model ids the rest of the engine does.
+    from ..model_aliases import _allowed_model_dirs
+
+    return _allowed_model_dirs()
+
+
+def _resolve_merge_base(base_model: str) -> str:
+    # mlx_lm.load treats a bare name as an HF repo id and hits
+    # snapshot_download, which fails offline even when the model is cached
+    # locally under a models dir (base-path multi-model serve mode). Resolve
+    # a non-directory base to a local model dir first; unknown names pass
+    # through unchanged so real HF repo paths still download.
+    if Path(base_model).is_dir():
+        return base_model
+    for d in _merge_base_local_candidates():
+        candidate = Path(d) / base_model
+        if candidate.is_dir():
+            return str(candidate)
+    return base_model
+
+
 @router.post("/merge-adapter")
 async def merge_adapter(
     request: MergeAdapterRequest,
@@ -422,7 +460,7 @@ async def merge_adapter(
         raise HTTPException(503, detail="Convert/merge executor unavailable")
     from ..model_aliases import resolve_model
 
-    base_model = resolve_model(request.model)
+    base_model = _resolve_merge_base(resolve_model(request.model))
     save_path = request.output_path or f"{Path(request.model).name}-fused"
     logger.info(
         "merge-adapter job: model=%s resolved=%s adapter=%s",
