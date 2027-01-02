@@ -59,3 +59,37 @@ class TestMergeBaseResolution:
 
         src = inspect.getsource(convert_routes.merge_adapter)
         assert "_resolve_merge_base(resolve_model(" in src
+
+
+class TestMergePreloadPatches:
+    def test_run_merge_sync_applies_preload_patches_before_load(self, monkeypatch):
+        import mlx_lm.utils
+
+        from fusion_mlx.api import convert_routes
+
+        calls = []
+
+        def fake_patches(path):
+            calls.append(("patches", path))
+
+        def fake_load(*args, **kwargs):
+            calls.append(("load", args[0]))
+            raise RuntimeError("stop before real load")
+
+        monkeypatch.setattr(
+            "fusion_mlx.utils.model_loading.maybe_apply_pre_load_patches",
+            fake_patches,
+        )
+        monkeypatch.setattr(mlx_lm.utils, "load", fake_load)
+
+        try:
+            convert_routes._run_merge_sync(
+                "/tmp/fake-base", "/tmp/fake-adapter", "/tmp/fake-out", False, None
+            )
+        except RuntimeError as exc:
+            assert "stop before real load" in str(exc)
+
+        assert calls == [
+            ("patches", "/tmp/fake-base"),
+            ("load", "/tmp/fake-base"),
+        ]

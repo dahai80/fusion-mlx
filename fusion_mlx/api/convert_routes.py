@@ -369,6 +369,14 @@ def _run_merge_sync(
     from mlx.utils import tree_flatten, tree_unflatten
     from mlx_lm.utils import dequantize_model, load, save, upload_to_hub
 
+    # Apply the same pre-load patch dispatch the serving path uses, BEFORE
+    # mlx_lm.load: a vendored model type like qwen4_moe has no mlx_lm
+    # registration in this interpreter, so load would die with
+    # "Model type qwen4_moe not supported." Idempotent.
+    from ..utils.model_loading import maybe_apply_pre_load_patches
+
+    maybe_apply_pre_load_patches(base_model)
+
     logger.info(
         "merge-adapter: base=%s adapter=%s -> %s (dequantize=%s)",
         base_model,
