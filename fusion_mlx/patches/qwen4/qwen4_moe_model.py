@@ -567,8 +567,11 @@ class Attention(nn.Module):
             else:
                 don_k = donor_kv.keys[0].transpose(1, 0, 2)
                 don_v = donor_kv.values[0].transpose(1, 0, 2)
+            # offset may be a python int (plain KVCache) or an mx.array
+            # (engine cache wrappers); array arithmetic avoids a scalar
+            # sync per layer per step in the engine path.
             end = kv_cache.offset
-            q_pos = mx.arange(end - S, end)[None, :]
+            q_pos = (mx.arange(S) + (end - S))[None, :]
             tok, valid = selection
             out = routed_attention(
                 q_r,
@@ -1071,13 +1074,23 @@ def sanitize(model, weights: dict[str, mx.array]) -> dict[str, mx.array]:
                 weights[q] = weights[q] * ws
 
     out = {}
+    text_args = getattr(getattr(model, "args", None), "text", None)
+    mtp_layers = int(getattr(text_args, "mtp_num_hidden_layers", 0) or 0) or len(
+        getattr(text_args, "mtp", None) or {}
+    )
     for k, v in weights.items():
         # The vision tower is not part of this text-only port (P4 cancelled:
         # upstream qwen4_exp is text-only too). The MTP head tensors ship
         # natively under the mtp.* prefix and match the MTPHead tree path,
         # so they pass through untouched (fold-one / block_inject merge
-        # below apply to them exactly as to the backbone).
+        # below apply to them exactly as to the backbone). When the config
+        # declares no MTP head (the Preview checkpoint omits the mtp block
+        # and the engine load path never injects one), the tensors have no
+        # module to land in and strict load_weights would reject them —
+        # drop them instead.
         if k.startswith(("model.visual.", "visual.", "vision_tower.")):
+            continue
+        if mtp_layers < 1 and k.startswith("mtp."):
             continue
 
         if k.startswith("model.language_model."):
