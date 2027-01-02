@@ -587,7 +587,8 @@ class Attention(nn.Module):
             kv_cache.keys = mx.depends(
                 kv_cache.keys, (idx_cache.keys, idx_cache.values)
             )
-            out = out.transpose(0, 2, 1, 3).reshape(B, S, -1)
+            # routed_attention already returns (B, S, H, D): reshape only.
+            out = out.reshape(B, S, -1)
             return self.o_proj(out * mx.sigmoid(gate))
 
         if sparse:

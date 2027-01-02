@@ -301,3 +301,39 @@ class TestRoutedAttention:
             q1, own_k[[2000]], own_v[[2000]], don_k[[1024]], don_v[[1024]], own, don, p
         )
         np.testing.assert_allclose(np.array(out)[0, 0], ref, atol=2e-2, rtol=1e-2)
+
+    def test_clamped_invalid_selection_keeps_selected_key(self):
+        from fusion_mlx.patches.qwen4.lastkv_zones import routed_attention
+
+        rng = np.random.default_rng(13)
+        p = identity_params()
+        T = 8
+        q1 = rng.standard_normal((H, D)).astype(np.float32)
+        own_k = rng.standard_normal((T, HKV, D)).astype(np.float32)
+        own_v = rng.standard_normal((T, HKV, D)).astype(np.float32)
+        k_don = mx.zeros((0, HKV, D))
+        v_don = mx.zeros((0, HKV, D))
+        tok = np.array([[7, 7, 7, 7, 7, 7, 7, 3]])
+        valid = np.array([[True] + [False] * 6 + [True]])
+        out = routed_attention(
+            mx.array(q1)[None, None],
+            mx.array(own_k),
+            mx.array(own_v),
+            k_don,
+            v_don,
+            mx.array(tok),
+            mx.array(valid),
+            mx.array([[T - 1]]),
+            p,
+            C,
+            S,
+        )
+        sel = np.array([3, 7])
+        q64 = q1.astype(np.float64)
+        ko = own_k[sel].astype(np.float64)[:, np.arange(H) // 8]
+        vo = own_v[sel].astype(np.float64)[:, np.arange(H) // 8]
+        s = np.einsum("hd,khd->hk", q64, ko) * D**-0.5
+        p_att = np.exp(s - s.max(-1, keepdims=True))
+        p_att /= p_att.sum(-1, keepdims=True)
+        ref = np.einsum("hk,khd->hd", p_att, vo)
+        np.testing.assert_allclose(np.array(out)[0, 0], ref, atol=2e-2, rtol=1e-2)

@@ -112,15 +112,21 @@ def routed_attention(
         donor_avail = t_don
     tok_f = tok.reshape(n, -1)
     valid_f = mx.array(valid).reshape(n, -1).astype(mx.bool_)
-    sel = mx.zeros((n, t_own + t_don), dtype=mx.bool_)
-    sel = mx.put_along_axis(sel, tok_f, valid_f, axis=1)
+    # Scatter only True entries. Invalid selections share clamped indices, so
+    # scattering their False would race with a genuine True at the same column
+    # and nondeterministically drop a selected key from the softmax. Unused
+    # entries are routed to a dump column instead of writing False.
+    dump = t_own + t_don
+    own_idx = mx.where(valid_f & (tok_f < t_own), tok_f, dump)
+    sel = mx.zeros((n, dump + 1), dtype=mx.bool_)
+    sel = mx.put_along_axis(sel, own_idx, mx.ones_like(own_idx), axis=1)
     if t_don > 0:
         # Donor pool only holds rows below t_don; selections beyond it are
         # handled by the own-pool spill path, never by a clamped index.
         valid_d = valid_f & (tok_f < t_don)
-        sel = mx.put_along_axis(
-            sel, mx.minimum(tok_f, t_don - 1) + t_own, valid_d, axis=1
-        )
+        don_idx = mx.where(valid_d, tok_f + t_own, dump)
+        sel = mx.put_along_axis(sel, don_idx, mx.ones_like(don_idx), axis=1)
+    sel = sel[:, :dump]
     sel_own = sel[:, :t_own]
     sel_don = sel[:, t_own:]
     pos_own = mx.arange(t_own)
