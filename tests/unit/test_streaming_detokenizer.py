@@ -172,13 +172,10 @@ class TestSchedulerDetokenizer:
     @pytest.fixture
     def scheduler_mock(self):
         """Create a mock scheduler with detokenizer pool."""
-        from transformers import AutoTokenizer
 
         class MockScheduler:
             def __init__(self):
-                self.tokenizer = _hf_tokenizer_or_skip(
-                    "mlx-community/Qwen3-0.6B-8bit"
-                )
+                self.tokenizer = _hf_tokenizer_or_skip("mlx-community/Qwen3-0.6B-8bit")
                 self._detokenizer_pool = {}
 
             def _get_detokenizer(self, request_id):
