@@ -359,6 +359,39 @@ async def cancel_quantize_job(
 # fast; large bases are bounded by the hub's 300s client timeout.
 
 
+def _copy_lastkv_aux_weights(
+    base_model: str, config: dict[str, Any], save_path: Path
+) -> None:
+    # LastKV fused exports keep lastkv_alphas_path (blend params relative to
+    # the base model dir) in config.json, but mlx_lm.save writes only weights,
+    # config, and tokenizer. Serving the merged model then dies with
+    # "[load_safetensors] Failed to open file lastkv_alphas.safetensors"
+    # because the aux file never made it into the output dir. Copy it when
+    # the base dir carries it; anything else stays a logged no-op so
+    # non-LastKV and HF-repo bases are untouched.
+    import shutil
+
+    name = config.get("lastkv_alphas_path")
+    if not name:
+        return
+    src = Path(name)
+    if not src.is_absolute():
+        src = Path(base_model) / name
+    if not src.is_file():
+        logger.warning(
+            "merge-adapter: config references %s but %s has no such file; "
+            "merged model may fail to serve",
+            name,
+            base_model,
+        )
+        return
+    dst = save_path / src.name
+    if dst.exists():
+        return
+    shutil.copy2(src, dst)
+    logger.info("merge-adapter: copied LastKV aux weights %s -> %s", src, dst)
+
+
 def _run_merge_sync(
     base_model: str,
     adapter_path: str,
@@ -417,6 +450,7 @@ def _run_merge_sync(
     save_path = Path(output_path)
     save(save_path, base_model, model, tokenizer, config, donate_model=False)
     logger.info("merge-adapter: wrote fused model to %s", save_path)
+    _copy_lastkv_aux_weights(base_model, config, save_path)
 
     if upload_repo is not None:
         upload_to_hub(str(save_path), upload_repo)

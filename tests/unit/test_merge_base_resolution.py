@@ -94,3 +94,48 @@ class TestMergePreloadPatches:
         # Worker thread cannot run the transformers trust-remote-code SIGALRM
         # prompt; the merge load must opt in explicitly like the serving path.
         assert calls[1][2].get("tokenizer_config", {}).get("trust_remote_code") is True
+
+
+class TestMergeLastkvAuxWeights:
+    def test_copies_lastkv_alphas_from_base_dir(self, tmp_path):
+        import shutil as _shutil
+
+        from fusion_mlx.api.convert_routes import _copy_lastkv_aux_weights
+
+        base = tmp_path / "base"
+        out = tmp_path / "out"
+        base.mkdir()
+        out.mkdir()
+        (base / "lastkv_alphas.safetensors").write_bytes(b"alphas")
+        config = {"lastkv_alphas_path": "lastkv_alphas.safetensors"}
+
+        _copy_lastkv_aux_weights(str(base), config, out)
+
+        assert (out / "lastkv_alphas.safetensors").read_bytes() == b"alphas"
+        assert _shutil
+        assert config["lastkv_alphas_path"] == "lastkv_alphas.safetensors"
+
+    def test_noop_without_lastkv_key(self, tmp_path):
+        from fusion_mlx.api.convert_routes import _copy_lastkv_aux_weights
+
+        base = tmp_path / "base"
+        out = tmp_path / "out"
+        base.mkdir()
+        out.mkdir()
+
+        _copy_lastkv_aux_weights(str(base), {}, out)
+
+        assert list(out.iterdir()) == []
+
+    def test_warns_and_skips_when_base_file_missing(self, tmp_path):
+        from fusion_mlx.api.convert_routes import _copy_lastkv_aux_weights
+
+        base = tmp_path / "base"
+        out = tmp_path / "out"
+        base.mkdir()
+        out.mkdir()
+        config = {"lastkv_alphas_path": "lastkv_alphas.safetensors"}
+
+        _copy_lastkv_aux_weights(str(base), config, out)
+
+        assert list(out.iterdir()) == []
